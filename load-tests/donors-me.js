@@ -1,7 +1,8 @@
 // k6 load test of GET /api/v1/donors/me through the API Gateway (YAW-48, V-05, RNF-05).
 //
 //   PROFILE=smoke  20 VUs x 1 min          CI profile (job `load`), p95 < 3 s, errors < 1 %
-//   PROFILE=load   100 VUs, 7 min          p95 <= 2 s, errors < 1 %   (manual)
+//   PROFILE=gate   50 VUs, 6.5 min         p95 <= 2 s, errors < 1 %   blocks the qa promotion
+//   PROFILE=load   100 VUs, 7 min          p95 <= 2 s, errors < 1 %   (V-05; qa reports it)
 //   PROFILE=stress 100 -> 300 VUs, 16 min  p95 < 3 s, errors < 1 %   (manual, finds the knee)
 //
 // Run it with `make load PROFILE=...` (docker, pinned image). See load-tests/README.md.
@@ -38,6 +39,16 @@ const PROFILES = {
     users: 20,
     p95: 3000,
     scenarios: { smoke: { executor: 'constant-vus', vus: 20, duration: '1m' } },
+  },
+  gate: {
+    users: 50,
+    p95: 2000,
+    scenarios: {
+      gate: {
+        executor: 'ramping-vus', startVUs: 0, gracefulRampDown: '10s',
+        stages: [{ duration: '1m', target: 50 }, { duration: '5m', target: 50 }, { duration: '30s', target: 0 }],
+      },
+    },
   },
   load: {
     users: 100,

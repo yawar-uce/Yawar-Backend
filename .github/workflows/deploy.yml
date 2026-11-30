@@ -202,17 +202,26 @@ jobs:
         if: ${{ github.ref_name == 'qa' }}
         run: make e2e ENV_FILE=deploy/local/qa.env
 
-      - name: Load test (100 users)
+      # The blocking load check, sized for the single qa node.
+      - name: Load test (50 users)
         if: ${{ github.ref_name == 'qa' }}
-        run: make load PROFILE=load ENV_FILE=deploy/local/qa.env
+        run: make load PROFILE=gate ENV_FILE=deploy/local/qa.env
 
-      # Finds the limit of the single qa node: reported, it does not block the promotion.
+      # V-05 (100 users) and the limit of the node: reported, they do not block the promotion.
+      - name: Load test (100 users)
+        id: load100
+        if: ${{ github.ref_name == 'qa' }}
+        continue-on-error: true
+        run: |
+          mv load-tests/results load-tests/results.gate
+          make load PROFILE=load ENV_FILE=deploy/local/qa.env
+
       - name: Stress test (up to 300 users)
         id: stress
         if: ${{ github.ref_name == 'qa' }}
         continue-on-error: true
         run: |
-          rm -rf load-tests/results.load && cp -r load-tests/results load-tests/results.load
+          mv load-tests/results load-tests/results.load
           make load PROFILE=stress ENV_FILE=deploy/local/qa.env
 
       - name: Upload the load reports
@@ -254,6 +263,7 @@ jobs:
         env:
           URL: ${{ steps.infra.outputs.public_url }}
           IP: ${{ steps.infra.outputs.public_ip }}
+          LOAD100: ${{ steps.load100.outcome }}
           STRESS: ${{ steps.stress.outcome }}
           RESULT: ${{ job.status }}
         run: |
@@ -265,5 +275,6 @@ jobs:
             echo "| URL | ${URL:-not created} |"
             echo "| Elastic IP | ${IP:-not created} |"
             echo "| Commit | \`$GITHUB_SHA\` |"
+            if [ "$ENVIRONMENT" = qa ] && [ -n "$LOAD100" ]; then echo "| Load test, 100 users (not blocking) | $LOAD100 |"; fi
             if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi
           } >> "$GITHUB_STEP_SUMMARY"

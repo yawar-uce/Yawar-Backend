@@ -51,8 +51,8 @@ gh secret set SMTP_PASSWORD --env production
    passwords, generated once) and runs `helm upgrade --install`. The config token and the SMTP password travel in an
    encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n (up, and closed without login).
-7. **qa-verify** (qa): Active Directory federation (on the node), API end-to-end tests, load test (100 users) and stress
-   test (up to 300 users; reported, it does not block). Then it keeps the images as the artifact `verified-images`
+7. **qa-verify** (qa): Active Directory federation (on the node), API end-to-end tests, load test with 50 users (blocking), then the 100-user and
+   stress tests (up to 300 users), which are reported and do not block. Then it keeps the images as the artifact `verified-images`
    (30 days).
 8. Writes the URL and the Elastic IP to the job summary.
 

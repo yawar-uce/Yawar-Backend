@@ -6,7 +6,7 @@ k6 load test of `GET /api/v1/donors/me` through the API Gateway to ms-donors (YA
 ```bash
 make up PROFILE=platform     # stack: Keycloak, API Gateway, ms-donors and shared infrastructure
 make keycloak-import
-make load                    # smoke; make load PROFILE=load or PROFILE=stress for the longer ones
+make load                    # smoke; PROFILE=gate, load or stress for the longer ones
 ```
 k6 runs from a pinned Docker image with the host network. Reports: `load-tests/results/summary.md` and
 `summary.json` (git-ignored). A failed threshold ends with a non-zero exit code.
@@ -14,10 +14,12 @@ k6 runs from a pinned Docker image with the host network. Reports: `load-tests/r
 | Profile | Load | Passes when |
 |---|---|---|
 | `smoke` (CI) | 20 users, 1 min | p95 < 3 s, errors < 1 % |
-| `load` | up to 100 users, about 7 min | p95 <= 2 s, errors < 1 % |
+| `gate` (blocks the qa promotion) | up to 50 users, about 7 min | p95 <= 2 s, errors < 1 % |
+| `load` (V-05) | up to 100 users, about 7 min | p95 <= 2 s, errors < 1 % |
 | `stress` | 100 to 300 users, about 16 min | p95 < 3 s, errors < 1 % |
 
-Only `smoke` has been run so far. 200 and 304 count as success; 429 and 5xx are errors. A failed token
+The qa deployment ([deploy.yml](../.github/workflows/deploy.yml)) runs `gate`, which blocks, then `load` and
+`stress`, which are only reported. 200 and 304 count as success; 429 and 5xx are errors. A failed token
 refresh or a failed cleanup also fails the run.
 
 ## Users and safety
