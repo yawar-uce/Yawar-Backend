@@ -289,7 +289,7 @@ jobs:
             docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
           fi
 
-  # Docker image of every module with a Dockerfile + Trivy image scan (V-03). No push: CD (YAW-16) pushes to ECR.
+  # Docker image of every module with a Dockerfile + Trivy image scan (V-03). No push: that is the `publish` job.
   images:
     needs: ci
     runs-on: ubuntu-latest
@@ -313,3 +313,58 @@ jobs:
         env:
           TAG: ${{ github.sha }}
         run: .github/scripts/build-images.sh
+
+  # CD (YAW-16): on merge to dev or qa, every image goes to Amazon ECR tagged with the commit SHA (immutable). It is
+  # scanned on this runner before the push (V-03). A promotion merge with the same files reuses the dev image.
+  # The AWS Academy credentials are secrets of the GitHub environment and expire with the lab session: refresh them
+  # with `make aws-secrets` and re-run the job. `deployment: false`: publishing deploys nothing, so no GitHub
+  # deployment is recorded and Jira does not move the task to In DEV / QA.
+  publish:
+    needs: ci
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/qa') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ${{ github.ref_name }}
+      deployment: false
+    steps:
+      - name: Check for the AWS credentials
+        id: aws
+        env:
+          ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        run: |
+          if [ -n "$ACCESS_KEY_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Images not published::The environment ${GITHUB_REF_NAME} has no AWS secrets. Run 'make aws-secrets' and re-run this job."
+            echo "**Images not published to ECR:** the environment \`${GITHUB_REF_NAME}\` has no AWS secrets." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Depth 2: the parents of a merge commit, to find the image that can be reused.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: ${{ steps.aws.outputs.configured == 'true' }}
+        with:
+          fetch-depth: 2
+
+      - name: Day of the Trivy database cache
+        id: day
+        if: ${{ steps.aws.outputs.configured == 'true' }}
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy vulnerability database
+        if: ${{ steps.aws.outputs.configured == 'true' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ steps.day.outputs.day }}
+          restore-keys: trivy-db-${{ runner.os }}-
+
+      - name: Build, scan and push the images to ECR
+        if: ${{ steps.aws.outputs.configured == 'true' }}
+        env:
+          TAG: ${{ github.sha }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+        run: .github/scripts/push-images.sh

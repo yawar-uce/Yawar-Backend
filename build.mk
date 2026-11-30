@@ -60,6 +60,13 @@ coverage: ## All tests + JaCoCo gate; prints line coverage and the HTML report p
 _verify:
 	$(call mvn_scoped,verify)
 
+##@ CD (YAW-16)
+
+# AWS_ENVS (default "dev qa") and AWS_PROFILE (default "default") override the target environments and credentials.
+.PHONY: aws-secrets
+aws-secrets: ## Copy the current AWS lab credentials to the GitHub environment secrets
+	@.github/scripts/aws-secrets.sh
+
 ##@ End-to-end tests (YAW-47, need the running stack)
 
 # Runs e2e-tests/ against the stack of `make up PROFILE=platform` + `make keycloak-import`. The Keycloak admin

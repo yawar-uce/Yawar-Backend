@@ -76,12 +76,28 @@ Runs on every pull request and push to `dev`, `qa` and `production`:
 | `load` | same stack as `e2e` → `make load` (k6 smoke, 20 users × 1 min); table in the job summary; artifact `load-test-reports` | p95 ≥ 3 s or errors ≥ 1 % (reported on its own, not part of `ci`) |
 | `images` | `.github/scripts/build-images.sh`: builds the image of every module with a Dockerfile (repository root as context when it copies `yawar-platform`) and scans it with Trivy; runs after `ci` | HIGH/CRITICAL image vulnerability with a fix (V-03) |
 
-Images are tagged `yawar/<module>:<commit SHA>` and not pushed here: pushing to ECR and deploying is CD (YAW-16).
+Images are tagged `yawar/<module>:<commit SHA>`; the `images` job does not push them.
 Both Trivy scans use Trivy 0.70.0; every action is pinned by commit SHA and the gitleaks download is checksum-verified.
 Runs of a pull request cancel the previous run of that pull request; runs on `dev`, `qa` and `production` are never
 cancelled.
 Run the same checks locally: `.github/scripts/coverage-summary.sh` after `make coverage`, and
 `.github/scripts/build-images.sh [module]` (Docker must be running).
+
+### Publishing to Amazon ECR
+
+On every push to `dev` and `qa`, once `ci` passes, the `publish` job runs `.github/scripts/push-images.sh`: each image
+is built, scanned with Trivy and pushed to `yawar/<module>`, tagged with the commit SHA. A tag that already exists is
+skipped, and a promotion merge with the same files as the `dev` commit tags that image again instead of rebuilding it.
+The ECR repositories must already exist (Terraform, YAW-24). Nothing is deployed yet.
+
+The job reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the GitHub environment of the
+branch (region: variable `AWS_REGION`, default `us-east-1`). AWS Academy renews them on every lab session:
+
+1. Start the lab and copy its credentials (AWS Details) to `~/.aws/credentials`.
+2. `make aws-secrets` (environments `dev` and `qa`; needs `gh` with admin access).
+3. Re-run the `publish` job if it failed.
+
+Without secrets the job only warns that nothing was published; with expired ones it fails.
 
 ## Local environment
 
