@@ -19,7 +19,7 @@ data reaches n8n or the mailbox (LOPDP).
 | | local | qa | production |
 |---|---|---|---|
 | Editor | http://localhost:5678 | `https://<host>/n8n/` | `https://<host>/n8n/` |
-| Login | `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` in `deploy/local/.env` | Secret `n8n-secrets` | Secret `n8n-secrets` |
+| Login | `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` in `deploy/local/.env` | environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` | environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` |
 | Mail | Mailpit http://localhost:8025 | Gmail, Secret `n8n-smtp` | Gmail, Secret `n8n-smtp` |
 | Recipient | `N8N_ADMIN_EMAIL` | environment secret `N8N_ADMIN_EMAIL` | environment secret `N8N_ADMIN_EMAIL` |
 
@@ -30,15 +30,12 @@ make up PROFILE="platform automation"     # keys N8N_* of .env.example; the defa
 Open http://localhost:5678 and log in (default `admin@yawar.lab` / `Change-me-n8n-1`).
 
 ## qa and production
-The deployment installs n8n with the chart. The host is the URL in the summary of the `deploy` run. The login is
-generated once; read it on the control-plane node (SSH as in [DEPLOYMENT.md](../../docs/DEPLOYMENT.md), or SSM Session
-Manager), with `yawar-production` for production:
-```bash
-for key in N8N_OWNER_EMAIL N8N_OWNER_PASSWORD; do
-  sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-qa get secret n8n-secrets \
-    -o go-template="{{.data.$key | base64decode}}{{\"\n\"}}"
-done
-```
+The deployment installs n8n with the chart. The host is the URL in the summary of the `deploy` run. Log in with the
+secrets `N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD` of the GitHub environment
+([DEPLOYMENT.md](../../docs/DEPLOYMENT.md)). The password needs 8 to 64 characters with at least one number and one
+uppercase letter; the run stops at its first step otherwise ([check-owner.sh](check-owner.sh)). To change the login,
+change the secrets and deploy again: the Secret `n8n-secrets` is updated and n8n restarts with the new owner login.
+
 ### Email
 n8n sends through `smtp.gmail.com:587` (STARTTLS) with the account of the environment secrets `SMTP_USER` and
 `SMTP_PASSWORD` (a Google [app password](../keycloak/README.md#create-the-secret)) to the address of the secret
@@ -73,8 +70,8 @@ Manual import (an n8n started without `start.mjs`): create a RabbitMQ and an SMT
 new workflow, select the credentials in the first and last node, replace the two placeholders and **Publish**.
 
 ## Operation
-- The owner account comes from the environment: change the password in the Secret (or `.env`) and restart; it cannot be
-  changed in the editor. Do not change `N8N_ENCRYPTION_KEY`: the stored credentials become unreadable.
+- The owner account comes from the environment and cannot be changed in the editor: change the environment secrets and
+  deploy (local: `.env` and restart). Do not change `N8N_ENCRYPTION_KEY`: the stored credentials become unreadable.
 - Restart in Kubernetes: `kubectl -n <namespace> rollout restart statefulset n8n`. Every new deployment restarts it.
 - Logs: `kubectl -n <namespace> logs statefulset/n8n -c n8n` (`-c rabbitmq-setup`, `-c proxy`).
 - A failed email shows as a failed execution; the message is not delivered again, use **Retry** on the execution.

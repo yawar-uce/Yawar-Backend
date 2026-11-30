@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Creates the Kubernetes Secrets of the chart deploy/helm/yawar in a namespace, once: an existing Secret is never
-# changed, and passwords shared by several Secrets are read back from the ones that exist. Passwords are generated
+# Creates the Kubernetes Secrets of the chart deploy/helm/yawar in a namespace, once: an existing Secret is not
+# changed (except the ones filled from the variables below), and passwords shared by several Secrets are read back. Passwords are generated
 # here, travel only on stdin and are never printed.
 #
 # Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
@@ -9,7 +9,8 @@
 #        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n) and,
 #                          in production, keycloak-smtp. Required in production while those Secrets do not exist.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
-#        N8N_OWNER_EMAIL   login of n8n, stored when n8n-secrets is created (default admin@yawar.lab)
+#        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
+#                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
 set -euo pipefail
 
 env=${1:-}
@@ -49,6 +50,13 @@ create() { # <name> KEY VALUE ...
   echo "secret $1: created"
 }
 
+upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
+  local verb=create
+  if exists "$1"; then verb=replace; fi
+  manifest "$@" | k "$verb" -f - >/dev/null
+  echo "secret $1: ${verb}d"
+}
+
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
@@ -58,6 +66,15 @@ config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
 config_admin=$(keep config-server-secrets CONFIG_ADMIN_PASSWORD "$(random)")
 eureka=$(keep discovery-service-secrets EUREKA_PASSWORD "$(random)")
 keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
+# The encryption key must never change: n8n could not read its stored credentials any more.
+n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
+n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
+n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
+n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
+login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
+if [ -n "$login_given" ]; then # checked before anything is written
+  N8N_OWNER_EMAIL=$n8n_email N8N_OWNER_PASSWORD=$n8n_password "$here/../../n8n/check-owner.sh"
+fi
 
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
@@ -89,15 +106,9 @@ create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_
 create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
-create n8n-secrets N8N_ENCRYPTION_KEY "$(random)" N8N_OWNER_EMAIL "${N8N_OWNER_EMAIL:-admin@yawar.lab}" \
-  N8N_OWNER_PASSWORD "$(ad_password)" N8N_RABBITMQ_PASSWORD "$(random)"
-
-upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
-  local verb=create
-  if exists "$1"; then verb=replace; fi
-  manifest "$@" | k "$verb" -f - >/dev/null
-  echo "secret $1: ${verb}d"
-}
+n8n_secrets=(n8n-secrets N8N_ENCRYPTION_KEY "$n8n_key" N8N_OWNER_EMAIL "$n8n_email"
+  N8N_OWNER_PASSWORD "$n8n_password" N8N_RABBITMQ_PASSWORD "$n8n_rabbit")
+if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_secrets[@]}"; fi
 
 if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
   from=${SMTP_FROM:-$SMTP_USER}

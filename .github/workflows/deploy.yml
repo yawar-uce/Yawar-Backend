@@ -45,16 +45,19 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
+          N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
+          N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
         run: |
           missing=()
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN \
-            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL; do
+            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::error::Missing in the GitHub environment $ENVIRONMENT: ${missing[*]} (docs/DEPLOYMENT.md)."
             exit 1
           fi
+          deploy/n8n/check-owner.sh
           aws sts get-caller-identity >/dev/null ||
             { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=$ENVIRONMENT' and re-run."; exit 1; }
 
@@ -138,10 +141,13 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_FROM: ${{ vars.SMTP_FROM }}
           N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
+          N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
+          N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
         run: |
           umask 077
           python3 -I -c 'import json, os, sys
-          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "N8N_ADMIN_EMAIL")
+          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "N8N_ADMIN_EMAIL",
+                   "N8N_OWNER_EMAIL", "N8N_OWNER_PASSWORD")
           value = json.dumps({n: os.environ.get(n, "") for n in names})
           print(json.dumps({"Name": os.environ["INPUT_PARAMETER"], "Type": "SecureString", "Overwrite": True, "Value": value}))' \
             > "$RUNNER_TEMP/input.json"

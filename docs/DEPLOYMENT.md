@@ -29,12 +29,15 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `CONFIG_GIT_TOKEN` | secret | both | read-only fine-grained token of `yawar-uce/yawar-config` |
 | `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
+| `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
 | `SMTP_FROM` | variable | both (optional) | sender, if it differs from `SMTP_USER` |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
 ```bash
 gh secret set ADMIN_CIDR --env qa           # <your-ip>/32
+gh secret set N8N_OWNER_EMAIL --env qa
+gh secret set N8N_OWNER_PASSWORD --env qa
 gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
 gh secret set SMTP_USER --env qa             # same three for production
 gh secret set SMTP_PASSWORD --env qa
@@ -51,8 +54,9 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    production: copies the verified images into its ECR and checks that the digests are the ones of qa.
 5. On the control-plane node through SSM (no SSH): waits for the cluster, checks out this public repository at the
    commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
-   passwords, generated once; the SMTP Secrets are rewritten on every deployment) and runs `helm upgrade --install`.
-   The config token, the SMTP account and the recipient travel in an encrypted SSM parameter that is deleted afterwards.
+   passwords, generated once; the SMTP Secrets and the n8n login are rewritten on every deployment) and runs
+   `helm upgrade --install`.
+   The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n (up, and closed without login).
 7. **qa-verify** (qa): Active Directory federation (on the node), then, with the donor notifications of n8n paused,
    API end-to-end tests, load test with 50 users (blocking), then the 100-user and
