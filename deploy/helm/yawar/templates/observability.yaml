@@ -1,0 +1,183 @@
+{{- if .Values.global.observability }}
+{{- $url := include "yawar.publicUrl" . }}
+{{- $obs := .Values.observability }}
+{{- $alloy := .Files.Get "files/observability/config.alloy" | required "files/observability/config.alloy is missing" }}
+# OTLP collector, Loki, Tempo, Prometheus and Grafana in one pod (grafana/otel-lgtm).
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  labels: {{- include "yawar.labels" "otel-collector" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: otel-collector }
+  ports:
+    - { name: otlp-grpc, port: 4317 }
+    - { name: otlp-http, port: 4318 }
+    - { name: loki, port: 3100 }        # pod logs, from Alloy
+    - { name: grafana, port: 3000 }     # behind the Ingress (/grafana)
+---
+# Loki, Tempo and Prometheus have no login: only pods of the platform may send telemetry, and the query ports of Tempo
+# and Prometheus are closed. Grafana has its own login and is reached by the Ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector
+  labels: {{- include "yawar.labels" "otel-collector" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: otel-collector }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/part-of: yawar }
+      ports: [{ port: 4317 }, { port: 4318 }, { port: 3100 }]
+    - ports: [{ port: 3000 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: otel-collector
+  labels: {{- include "yawar.labels" "otel-collector" | nindent 4 }}
+spec:
+  serviceName: otel-collector
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: otel-collector }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "otel-collector" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001 }
+      containers:
+        - name: otel-lgtm
+          image: {{ $obs.image }}
+          ports: [{ containerPort: 3000 }, { containerPort: 3100 }, { containerPort: 4317 }, { containerPort: 4318 }]
+          env:
+            {{- include "yawar.secretEnv" (list "GF_SECURITY_ADMIN_USER" "grafana-secrets" "GF_SECURITY_ADMIN_USER") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "GF_SECURITY_ADMIN_PASSWORD" "grafana-secrets" "GF_SECURITY_ADMIN_PASSWORD") | nindent 12 }}
+            # The image lets anyone in as administrator unless this is off.
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "false" }
+            - { name: GF_SERVER_ROOT_URL, value: "{{ $url }}/grafana/" }
+            - { name: GF_SERVER_SERVE_FROM_SUB_PATH, value: "true" }
+            - { name: GF_SECURITY_COOKIE_SECURE, value: "{{ hasPrefix "https://" $url }}" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }
+            # Data sources that are not used, each one a process of its own.
+            - { name: GF_PLUGINS_DISABLE_PLUGINS, value: {{ join "," $obs.disabledPlugins | quote }} }
+            - name: LOKI_EXTRA_ARGS
+              value: >-
+                -store.retention={{ $obs.retention }} -compactor.retention-enabled=true
+                -compactor.delete-request-store=filesystem -compactor.working-directory=/data/loki/compactor
+                -reporting.enabled=false
+            - name: TEMPO_EXTRA_ARGS
+              value: >-
+                -backend-scheduler.provider.work.compaction.block-retention={{ $obs.retention }}
+                -backend-worker.compaction.block-retention={{ $obs.retention }} -reporting.enabled=false
+            - name: PROMETHEUS_EXTRA_ARGS
+              value: "--storage.tsdb.retention.time={{ $obs.retention }} --storage.tsdb.retention.size={{ $obs.metricsMaxSize }}"
+          # The script of the image: every component answers.
+          startupProbe:
+            exec: { command: [/otel-lgtm/docker/healthcheck.sh] }
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 120
+          readinessProbe:
+            exec: { command: [/otel-lgtm/docker/healthcheck.sh] }
+            periodSeconds: 20
+            timeoutSeconds: 10
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml $obs.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tempo-live, mountPath: /var/tempo }     # traces not yet written to /data
+      volumes:
+        - { name: tempo-live, emptyDir: {} }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ $obs.storage }} } }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alloy-config
+  labels: {{- include "yawar.labels" "alloy" | nindent 4 }}
+data:
+  config.alloy: {{- toYaml $alloy | indent 1 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alloy
+  labels: {{- include "yawar.labels" "alloy" | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Read the pods and their logs of this namespace, nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: alloy
+  labels: {{- include "yawar.labels" "alloy" | nindent 4 }}
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [pods/log], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: alloy
+  labels: {{- include "yawar.labels" "alloy" | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: alloy }
+subjects:
+  - { kind: ServiceAccount, name: alloy, namespace: {{ .Release.Namespace }} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alloy
+  labels: {{- include "yawar.labels" "alloy" | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: alloy }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "alloy" | nindent 8 }}
+      annotations:
+        checksum/config: {{ $alloy | sha256sum }}
+    spec:
+      serviceAccountName: alloy
+      automountServiceAccountToken: true     # the Kubernetes API is its log source
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 473, runAsGroup: 473, fsGroup: 473 }
+      containers:
+        - name: alloy
+          image: {{ $obs.logs.image }}
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --storage.path=/var/lib/alloy
+            - --server.http.listen-addr=0.0.0.0:12345
+            - --disable-reporting
+          ports: [{ containerPort: 12345 }]
+          env:
+            - { name: GOMEMLIMIT, value: 200MiB }
+          readinessProbe:
+            httpGet: { path: /-/ready, port: 12345 }
+          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml $obs.logs.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/alloy, readOnly: true }
+            - { name: data, mountPath: /var/lib/alloy }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap: { name: alloy-config }
+        - { name: data, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+{{- end }}

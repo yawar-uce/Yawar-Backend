@@ -24,6 +24,8 @@ sambaAd:
   resources: { requests: { cpu: 50m } }
 web:
   resources: { requests: { cpu: 10m } }
+observability:
+  resources: { requests: { cpu: 25m } }
 mailpit:
   enabled: true
 n8n:                      # sends real email (Keycloak keeps Mailpit)

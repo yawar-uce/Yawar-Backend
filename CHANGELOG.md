@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- Logs, traces and metrics in the cluster (YAW-19): `grafana/otel-lgtm` as the service `otel-collector`, pod logs sent to Loki by Alloy, Grafana at `<URL>/grafana/` with the administrator of the Secret `grafana-secrets`, 72 hours of retention. The services no longer log OTLP export errors, and export nothing with `global.observability=false` (kind).
 - The n8n login of qa and production comes from the environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD`, checked against the password rules of n8n before deploying and applied to the existing owner (YAW-218).
 - n8n in qa and production sends real email through `smtp.gmail.com:587` (Secret `n8n-smtp` from the environment secrets `SMTP_USER` / `SMTP_PASSWORD`) to the address in the secret `N8N_ADMIN_EMAIL`; the deployment requires the three in both environments and pauses the notifications during the qa tests. Keycloak in qa keeps Mailpit (YAW-218).
 - The qa promotion is blocked by a 50-user load test (`PROFILE=gate`); the 100-user and stress tests are reported. CI and the qa deployment cache the Maven distribution and the image build layers against Maven Central failures (YAW-48).
