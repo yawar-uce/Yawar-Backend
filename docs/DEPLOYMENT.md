@@ -30,7 +30,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
-| `SMTP_FROM` | variable | both (optional) | sender, if it differs from `SMTP_USER` |
+| `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
@@ -58,9 +58,11 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    `helm upgrade --install`.
    The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n and Grafana (up, and closed without login).
-7. **qa-verify** (qa): Active Directory federation (on the node), then, with the donor notifications of n8n paused,
-   API end-to-end tests, load test with 50 users (blocking), then the 100-user and
-   stress tests (up to 300 users), which are reported and do not block. Then it keeps the images as the artifact `verified-images`
+   Then, on the node: the donor queue of n8n is bound and consumed, and its workflow is active with the addresses of the
+   environment ([deploy/n8n/README.md](../deploy/n8n/README.md#operation)).
+7. **qa-verify** (qa): Active Directory federation (on the node), then, with n8n stopped, API end-to-end tests, load
+   test with 50 users (blocking), then the 100-user and stress tests (up to 300 users), which are reported and do not
+   block; n8n starts again once the outbox is drained and its queue emptied. Then it keeps the images as the artifact `verified-images`
    (30 days).
 8. Writes the URL and the Elastic IP to the job summary.
 
@@ -92,6 +94,8 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
 | web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
 | node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
 | no qa deployment has the same files | promote through `qa` first; the artifact lasts 30 days |
+| `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
+| `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 
 SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
