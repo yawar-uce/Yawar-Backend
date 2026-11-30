@@ -49,6 +49,27 @@ jobs:
           ignore-unfixed: true
           skip-dirs: '**/target'
 
+  # Infrastructure code (YAW-219): format, validation and tests with a mocked AWS provider. Nothing is applied here.
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Install Terraform
+        env:
+          TERRAFORM_VERSION: 1.17.2
+          TERRAFORM_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
+        run: |
+          curl -sSLo terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform -d "$RUNNER_TEMP/terraform"
+          rm terraform.zip
+          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
+
+      - name: Format, validate and test
+        run: make tf-check
+
   # Lint of the committed API contracts (RNF-10, V-02). That the running services match them is checked by the
   # *ContractIT tests of the `functional` job.
   contracts:

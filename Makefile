@@ -69,4 +69,5 @@ include build.mk
 include deploy/kind/kind.mk
 include deploy/keycloak/keycloak.mk
 include deploy/ad/ad.mk
+include infra/terraform/terraform.mk
 include load-tests/load.mk

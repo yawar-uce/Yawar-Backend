@@ -14,7 +14,7 @@ deploy/kind/                 local Kubernetes cluster (kind)
 deploy/helm/                 Helm: umbrella chart yawar (qa, production) + shared chart yawar-service
 deploy/keycloak/             Keycloak realm configuration as code, per environment
 deploy/ad/                   Samba AD (staff directory, domain yawar.lab)
-infra/terraform/             AWS (aws-lab) and k8s-platform roots, modules, tests
+infra/terraform/             AWS: module yawar-k8s, environments qa and production, tests
 docs/                        branching, ADRs (docs/adr), QA plans and reports (docs/qa)
 .github/                     workflows, rulesets, PR template
 Makefile                     single entry point (`make help`)
@@ -69,6 +69,7 @@ Runs on every pull request and push to `dev`, `qa` and `production`:
 | Job | Steps | Gate |
 |---|---|---|
 | `security` | gitleaks (whole history), Trivy filesystem scan; `check-executable-scripts.sh` requires mode 100755 on every tracked `*.sh` | secrets, HIGH/CRITICAL dependency with a fix (V-03); a shell script without the executable bit |
+| `terraform` | `make tf-check`: `terraform fmt`, `validate` and `test` with a mocked AWS provider, and the unit tests of the nightly-stop Lambda (nothing is applied) | unformatted, invalid or failing infrastructure code |
 | `unit` (UT) | `./mvnw verify -DskipITs -Djacoco.skip=true`: surefire `*Test` of every module; results table in the job page, JUnit XML artifact `unit-test-reports` | test failures |
 | `functional` (FT) | `./mvnw verify`: failsafe `*IT`, `*AcceptanceIT`, `*ContractIT` with Testcontainers (the cheap unit tests run again so JaCoCo merges both); results table, coverage table, artifacts `functional-test-reports` and `coverage-reports` | test failures, coverage < 70 % per module (V-01) |
 | `ci` | the required status check: passes only if `security`, `unit` and `functional` succeeded (it reports a failure, not "skipped", when one fails) | gate |
