@@ -57,7 +57,7 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    passwords, generated once; the SMTP Secrets and the n8n login are rewritten on every deployment) and runs
    `helm upgrade --install`.
    The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
-6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n (up, and closed without login).
+6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n and Grafana (up, and closed without login).
 7. **qa-verify** (qa): Active Directory federation (on the node), then, with the donor notifications of n8n paused,
    API end-to-end tests, load test with 50 users (blocking), then the 100-user and
    stress tests (up to 300 users), which are reported and do not block. Then it keeps the images as the artifact `verified-images`
@@ -67,6 +67,16 @@ gh secret set N8N_ADMIN_EMAIL --env qa
 ## n8n
 Both environments run n8n at `<URL>/n8n/` with the demo workflow *donor registers → email to the administrator*. How to
 log in, set the recipient and show it working: [deploy/n8n/README.md](../deploy/n8n/README.md).
+
+## Logs, traces and metrics
+Grafana is at `<URL>/grafana/` in both environments, user `admin`. The password is generated on the first deployment;
+read it on the control-plane node (see "When it fails" for SSH):
+
+```bash
+sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get secret grafana-secrets \
+  -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d; echo
+```
+What to query and how long it is kept: [chart, "Observability"](../deploy/helm/yawar/README.md#observability).
 
 ## First deployment
 - The ECR repositories are created by step 3, so the `publish` job of Yawar-Frontend fails before it. Merge the

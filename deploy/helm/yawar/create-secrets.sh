@@ -82,6 +82,7 @@ create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" 
 create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
 create redis-secrets REDIS_PASSWORD "$redis"
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
+create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
 
 if exists samba-ad-secrets; then
   echo "secret samba-ad-secrets: kept"

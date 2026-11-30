@@ -3,14 +3,15 @@
 Umbrella chart of one Yawar environment (YAW-219): `config-server`, `discovery-service`, `api-gateway` and `ms-donors`
 (shared chart [`../yawar-service`](../yawar-service/README.md), one alias each) plus Keycloak and its realm config Job,
 PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (nginx), Mailpit (qa only), n8n
-([demo workflow](../../n8n/README.md)) and the Ingress (`/` web, `/api` and `/ws` API Gateway, `/auth` Keycloak,
-`/n8n` n8n). Release name `yawar`, one namespace per environment.
+([demo workflow](../../n8n/README.md)), logs, traces and metrics ([Observability](#observability)) and the Ingress
+(`/` web, `/api` and `/ws` API Gateway, `/auth` Keycloak, `/n8n` n8n, `/grafana` Grafana). Release name `yawar`, one
+namespace per environment.
 
 | Values file | Namespace | Differences |
 |---|---|---|
 | `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit for Keycloak, one replica of everything; n8n sends real email (Secret `n8n-smtp`) |
 | `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, real email: Keycloak from the Secret `keycloak-smtp` |
-| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n |
+| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n, no observability |
 
 ## Required values
 | Value | Example |
@@ -43,6 +44,7 @@ login when it is given).
 |---|---|
 | `postgres-secrets`, `rabbitmq-secrets`, `redis-secrets` | database, broker and cache credentials |
 | `keycloak-secrets` | Keycloak administrator |
+| `grafana-secrets` | Grafana administrator |
 | `samba-ad-secrets` | AD administrator, `svc.keycloak` and `passwords.env` with the 10 staff passwords |
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service |
@@ -50,6 +52,32 @@ login when it is given).
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
+
+## Observability
+With `global.observability` (the default; `false` on kind) the chart adds:
+
+- `otel-collector` ([grafana/otel-lgtm](https://github.com/grafana/docker-otel-lgtm)): OpenTelemetry collector, Loki,
+  Tempo, Prometheus and Grafana in one pod. The API Gateway and ms-donors send it traces and metrics by OTLP.
+- `alloy`: sends the logs of every pod of the namespace to Loki. It reads them through the Kubernetes API with a Role
+  limited to the pods and their logs of that namespace.
+
+With `false` the services export nothing, and logs are read with `kubectl logs`.
+
+**Grafana** is at `<publicUrl>/grafana/`, user `admin`, password in the Secret `grafana-secrets` (no anonymous access).
+In *Explore*:
+
+| Data source | Query to start with |
+|---|---|
+| Loki | `{service_name="ms-donors"}` (also `keycloak`, `api-gateway`, `n8n`, ...) |
+| Tempo | search by service name `api-gateway` or `ms-donors` |
+| Prometheus | `http_server_requests_milliseconds_count`, `jvm_memory_used_bytes` |
+
+The dashboards that come with the image expect other HTTP metric names than the ones of Spring, so their HTTP panels
+stay empty; a Yawar dashboard is pending (YAW-92).
+
+Data is kept 72 hours (`observability.retention`; metrics also at most 1 GB) on a volume of 5 GiB. Requests: 640 MiB
+for `otel-collector` and 64 MiB for `alloy`; measured locally under 100 traces, logs and metric points per second:
+about 500 MiB and 40 MiB.
 
 ## Realm config Job
 `keycloak-config` runs after every install and upgrade (Helm hook) with `IMPORT_CACHE_ENABLED=false`, imports
@@ -66,4 +94,3 @@ Remove it with `helm -n yawar-qa uninstall yawar` (volumes and Secrets stay) or 
 
 ## Pending
 - The ClusterIssuer `letsencrypt-prod` and the Ingress controller come with the cluster (YAW-215, YAW-219).
-- No OpenTelemetry collector yet: the services log export errors for `otel-collector:4318`.

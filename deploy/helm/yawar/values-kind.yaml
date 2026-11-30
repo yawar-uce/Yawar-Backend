@@ -3,6 +3,7 @@
 global:
   publicUrl: http://localhost
   image: { tag: local }
+  observability: false    # large images, left out of the smoke test (--set global.observability=true to try it)
 config-server:
   env:
     CONFIG_SERVER_PROFILES: native
