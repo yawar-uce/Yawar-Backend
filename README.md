@@ -84,24 +84,9 @@ cancelled.
 Run the same checks locally: `.github/scripts/coverage-summary.sh` after `make coverage`, and
 `.github/scripts/build-images.sh [module]` (Docker must be running).
 
-### Publishing to Amazon ECR
-
-Only `qa` and `production` use AWS; `dev` never does. On every push to `qa`, once `ci` passes, the `publish` job runs
-`.github/scripts/push-images.sh`: the image of every module with a Dockerfile, and `samba-ad` (`deploy/ad/`), is built,
-scanned with Trivy and pushed to `yawar/<name>`, tagged with the commit SHA. A tag that already exists is skipped.
-`production` does not build: the deployment workflow (pending) will copy the same digests to the ECR of its account. The
-ECR repositories must already exist (Terraform, YAW-24). Keycloak and keycloak-config-cli are used as published
-upstream. The web image is published by Yawar-Frontend (YAW-17). Nothing is deployed yet.
-
-The job reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the GitHub environment `qa`
-(region: variable `AWS_REGION`, default `us-east-1`). AWS Academy renews them on every lab session:
-
-1. Start the lab and copy its credentials (AWS Details) to `~/.aws/credentials`.
-2. `make aws-secrets ENV=qa` (environment `qa` of the backend and frontend repositories; needs `gh` with admin access).
-   `ENV=production` stores the credentials of account B in the backend repository.
-3. Re-run the `publish` job if it failed.
-
-Without secrets the job only warns that nothing was published; with expired ones it fails.
+### Deployment
+Merging into `qa` or `production` deploys that environment (`.github/workflows/deploy.yml`); `dev` never touches AWS.
+Each session: Start Lab, `make aws-secrets ENV=qa|production`, merge. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Local environment
 

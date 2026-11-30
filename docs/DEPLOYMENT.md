@@ -1,0 +1,77 @@
+# Deployment
+
+Merging into `qa` or `production` deploys that environment from GitHub Actions
+([deploy.yml](../.github/workflows/deploy.yml)). Nothing is applied from a laptop.
+
+| | qa | production |
+|---|---|---|
+| AWS Academy account | A | B |
+| Nodes | one `t3.large` | three `t3.large` + bastion, stopped every night at 00:00 (Ecuador) |
+| Approval | none | required reviewer of the GitHub environment |
+| Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |
+| After the deployment | `qa-verify` | smoke test |
+
+## What you do each session
+1. **Start Lab** (the account of the environment) and copy its credentials (AWS Details) to `~/.aws/credentials`.
+2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend.
+3. **Merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and Yawar-Backend. To deploy the
+   same commit again (new lab session, stopped instances), run the workflow `deploy` on that branch
+   (Actions → deploy → Run workflow) or re-run its failed jobs.
+
+The URL and the Elastic IP are in the summary of the run. They stay the same between sessions.
+
+## One-time setup
+GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
+
+| Name | Kind | Environment | Value |
+|---|---|---|---|
+| `ADMIN_CIDR` | variable | both | your public IP as `x.x.x.x/32` (the only address with SSH). Change it when your IP changes |
+| `CONFIG_GIT_TOKEN` | secret | both | read-only fine-grained token of `yawar-uce/yawar-config` |
+| `SMTP_USER`, `SMTP_PASSWORD` | secrets | production | Gmail address and [app password](../deploy/keycloak/README.md) |
+| `SMTP_FROM` | variable | production (optional) | sender, if it differs from `SMTP_USER` |
+| `AWS_REGION` | variable | optional | default `us-east-1` |
+| `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
+
+```bash
+gh variable set ADMIN_CIDR --env qa --body "<your-ip>/32"
+gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
+gh secret set SMTP_PASSWORD --env production
+```
+`production` already requires a reviewer; both environments accept only their own branch.
+
+## What the workflow does
+1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
+2. production: finds the successful qa run with the same files and downloads its images.
+3. Creates the Terraform state bucket if missing and applies `infra/terraform/envs/<environment>`; this also starts
+   stopped instances.
+4. qa: pushes the missing images (`.github/scripts/push-images.sh`) and waits for `yawar/web:<frontend qa commit>`.
+   production: copies the verified images into its ECR and checks that the digests are the ones of qa.
+5. On the control-plane node through SSM (no SSH): waits for the cluster, checks out this public repository at the
+   commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
+   passwords, generated once) and runs `helm upgrade --install`. The config token and the SMTP password travel in an
+   encrypted SSM parameter that is deleted afterwards.
+6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API.
+7. **qa-verify** (qa): Active Directory federation (on the node), API end-to-end tests, load test (100 users) and stress
+   test (up to 300 users; reported, it does not block). Then it keeps the images as the artifact `verified-images`
+   (30 days).
+8. Writes the URL and the Elastic IP to the job summary.
+
+## First deployment
+- The ECR repositories are created by step 3, so the `publish` job of Yawar-Frontend fails before it. Merge the
+  frontend promotion too, and when the backend run is waiting for the web image (15 minutes), re-run the frontend job.
+  If the wait ran out, re-run the backend run afterwards.
+- A new node needs about 10 minutes to install Kubernetes.
+
+## When it fails
+| Message | Do |
+|---|---|
+| credentials are expired | Start Lab, `make aws-secrets ENV=<environment>`, re-run |
+| `ci` did not succeed | fix or re-run `ci`, then re-run the deployment |
+| web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
+| node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
+| no qa deployment has the same files | promote through `qa` first; the artifact lasts 30 days |
+
+SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
+Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
+
+To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them.

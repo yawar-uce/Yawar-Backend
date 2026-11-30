@@ -1,0 +1,253 @@
+name: deploy
+
+# Deploys an environment when its branch changes: qa (AWS Academy account A) and production (account B, after the
+# approval of the environment). See docs/DEPLOYMENT.md. Terraform runs only here.
+on:
+  push:
+    branches: [qa, production]
+  workflow_dispatch:       # run it from the qa or production branch (new lab session, retry)
+
+permissions:
+  contents: read
+  actions: read            # wait for ci, find the verified qa run, download its images
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ github.ref_name == 'qa' || github.ref_name == 'production' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: ${{ github.ref_name }}
+      url: ${{ steps.infra.outputs.public_url }}
+    env:
+      ENVIRONMENT: ${{ github.ref_name }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      INPUT_PARAMETER: /yawar/${{ github.ref_name }}/deploy-input
+      OUTPUT_PARAMETER: /yawar/${{ github.ref_name }}/verify-credentials
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0     # production compares its files with the verified qa commits
+
+      - name: Check the environment settings
+        env:
+          ADMIN_CIDR: ${{ vars.ADMIN_CIDR }}
+          CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          missing=()
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "$ENVIRONMENT" = production ]; then
+            for name in SMTP_USER SMTP_PASSWORD; do [ -n "${!name}" ] || missing+=("$name"); done
+          fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing in the GitHub environment $ENVIRONMENT: ${missing[*]} (docs/DEPLOYMENT.md)."
+            exit 1
+          fi
+          aws sts get-caller-identity >/dev/null ||
+            { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=$ENVIRONMENT' and re-run."; exit 1; }
+
+      - name: Wait for ci of this commit
+        run: .github/scripts/wait-for-ci.sh "$GITHUB_SHA"
+
+      - name: Find the qa run that verified these files
+        id: verified
+        if: ${{ github.ref_name == 'production' }}
+        run: |
+          id=$(.github/scripts/find-verified-run.sh)
+          echo "run_id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Download the images verified in qa
+        if: ${{ github.ref_name == 'production' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images
+          run-id: ${{ steps.verified.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Install Terraform
+        run: .github/scripts/install-terraform.sh
+
+      # Creates what is missing and starts instances that the lab (or the nightly stop) stopped.
+      - name: Apply the infrastructure
+        id: infra
+        env:
+          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR }}
+          TF_VAR_region: ${{ env.AWS_REGION }}
+          TF_IN_AUTOMATION: "true"
+        run: |
+          bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
+          tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
+          tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
+          tf apply -input=false -auto-approve
+          for name in public_url public_ip control_plane_instance_id ecr_registry; do
+            echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
+          done
+
+      # qa: images that ci already pushed for this commit are kept; missing ones are built, scanned and pushed.
+      - name: Publish the images of this commit
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          TAG: ${{ github.sha }}
+        run: .github/scripts/push-images.sh
+
+      - name: Choose the images
+        id: images
+        env:
+          REGISTRY: ${{ steps.infra.outputs.ecr_registry }}
+        run: |
+          if [ "$ENVIRONMENT" = qa ]; then
+            web=$(.github/scripts/wait-for-web-image.sh)
+            tag=$GITHUB_SHA
+          else
+            # No rebuild on promotion: the same digests, copied into this account.
+            .github/scripts/image-bundle.sh import "$RUNNER_TEMP/verified-images"
+            tag=$(awk -F'\t' '$1 == "api-gateway" {print $2}' "$RUNNER_TEMP/verified-images/images.tsv")
+            web=$(awk -F'\t' '$1 == "web" {print $2}' "$RUNNER_TEMP/verified-images/images.tsv")
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the secrets to the node
+        env:
+          CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ vars.SMTP_FROM }}
+        run: |
+          umask 077
+          python3 -I -c 'import json, os, sys
+          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM")
+          value = json.dumps({n: os.environ.get(n, "") for n in names})
+          print(json.dumps({"Name": os.environ["INPUT_PARAMETER"], "Type": "SecureString", "Overwrite": True, "Value": value}))' \
+            > "$RUNNER_TEMP/input.json"
+          aws ssm put-parameter --cli-input-json "file://$RUNNER_TEMP/input.json" >/dev/null
+          rm "$RUNNER_TEMP/input.json"
+
+      - name: Deploy with Helm on the node
+        env:
+          TIMEOUT_S: "3000"
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-deploy.sh \
+            "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}" \
+            "REGISTRY=${{ steps.infra.outputs.ecr_registry }}" "IMAGE_TAG=${{ steps.images.outputs.tag }}" \
+            "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER"
+
+      - name: Smoke test
+        run: deploy/aws/smoke.sh "$ENVIRONMENT" "${{ steps.infra.outputs.public_url }}"
+
+      # ---- qa-verify ----
+      - name: Active Directory federation
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-verify-ad.sh \
+            "ENVIRONMENT=qa" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}"
+
+      - name: Read the test credentials
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          set -o pipefail
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-export.sh \
+            "ENVIRONMENT=qa" "AWS_REGION=$AWS_REGION" "OUTPUT_PARAMETER=$OUTPUT_PARAMETER"
+          umask 077
+          value=$(aws ssm get-parameter --name "$OUTPUT_PARAMETER" --with-decryption --query Parameter.Value --output text)
+          aws ssm delete-parameter --name "$OUTPUT_PARAMETER"
+          url="${{ steps.infra.outputs.public_url }}"
+          # A file for make (e2e, load); the password is masked in the logs.
+          printf '%s' "$value" | URL="$url" python3 -I -c 'import json, os, shlex, sys
+          c = json.load(sys.stdin)
+          print("::add-mask::" + c["KEYCLOAK_ADMIN_PASSWORD"], file=sys.stderr)
+          c.update(KEYCLOAK_URL=os.environ["URL"] + "/auth", GATEWAY_URL=os.environ["URL"], REALM="yawar-qa",
+                   E2E_ALLOW_REMOTE_KEYCLOAK="true", LOAD_ALLOW_REMOTE_KEYCLOAK="true")
+          for k, v in c.items():
+              print(f"{k}={shlex.quote(v)}")' 2>&1 >deploy/local/qa.env | cat
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
+        if: ${{ github.ref_name == 'qa' }}
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: End-to-end tests
+        if: ${{ github.ref_name == 'qa' }}
+        run: make e2e ENV_FILE=deploy/local/qa.env
+
+      - name: Load test (100 users)
+        if: ${{ github.ref_name == 'qa' }}
+        run: make load PROFILE=load ENV_FILE=deploy/local/qa.env
+
+      # Finds the limit of the single qa node: reported, it does not block the promotion.
+      - name: Stress test (up to 300 users)
+        id: stress
+        if: ${{ github.ref_name == 'qa' }}
+        continue-on-error: true
+        run: |
+          rm -rf load-tests/results.load && cp -r load-tests/results load-tests/results.load
+          make load PROFILE=stress ENV_FILE=deploy/local/qa.env
+
+      - name: Upload the load reports
+        if: ${{ !cancelled() && github.ref_name == 'qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: qa-load-reports
+          path: load-tests/results*/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Only after every blocking check passed: what production will receive.
+      - name: Save the verified images
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          REGISTRY: ${{ steps.infra.outputs.ecr_registry }}
+        run: |
+          .github/scripts/image-bundle.sh export "$RUNNER_TEMP/verified-images" \
+            "${{ steps.images.outputs.tag }}" "${{ steps.images.outputs.web }}"
+
+      - name: Keep the verified images for production
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Remove the secrets
+        if: ${{ always() }}
+        run: |
+          rm -f deploy/local/qa.env "$RUNNER_TEMP/input.json"
+          for name in "$INPUT_PARAMETER" "$OUTPUT_PARAMETER"; do aws ssm delete-parameter --name "$name" >/dev/null 2>&1 || true; done
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          URL: ${{ steps.infra.outputs.public_url }}
+          IP: ${{ steps.infra.outputs.public_ip }}
+          STRESS: ${{ steps.stress.outcome }}
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "## Deployment to $ENVIRONMENT: $RESULT"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| URL | ${URL:-not created} |"
+            echo "| Elastic IP | ${IP:-not created} |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

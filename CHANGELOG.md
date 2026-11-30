@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- Automated deployment (`deploy.yml`, YAW-16): Terraform, images, Secrets and Helm through SSM on merge to `qa` or `production`, qa-verify (AD, end-to-end, load, stress) and production with the digests verified in qa; `docs/DEPLOYMENT.md`. The image publishing moved from `ci.yml` into it.
 - CI job `load` no longer fails with about half of the requests rejected when the stack is slow to start (the warm-up waits for 25 successful calls in a row), and caches its image build layers against Maven Central 429s (YAW-48).
 - Terraform for AWS Academy (YAW-219, YAW-22): module `yawar-k8s` (kubeadm on EC2, Elastic IP, ECR, private downloads bucket, ingress-nginx and cert-manager), environments `qa` (one t3.large) and `production` (three nodes, bastion, nightly stop), state bucket bootstrap, `make tf-check` and CI job `terraform`; the qa CPU requests fit one node.
 - The chart configures the web container at start (`API_URL`, `KEYCLOAK_URL`, `REALM`, `CLIENT_ID` per environment) and uses the nginx configuration of the web image (YAW-17).
