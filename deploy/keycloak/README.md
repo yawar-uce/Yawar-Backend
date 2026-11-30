@@ -8,6 +8,7 @@ The import is idempotent: editing a file and re-running it updates the realm in 
 |---|---|---|---|
 | `realms/yawar-dev.yaml` | `yawar-dev` | `http://localhost:5173` | Mailpit (local) |
 | `realms/yawar-qa.yaml` | `yawar-qa` | `https://yawar-qa-<ip>.sslip.io` (QA Secret / Helm values) | Mailpit (in-cluster) |
+| `realms/yawar-production.yaml` | `yawar-production` | public HTTPS URL (`KC_WEB_URL`, production values) | `smtp.gmail.com:587`, STARTTLS + auth (Secret `keycloak-smtp`) |
 
 ## What the realm defines
 - **Sign-up and login:** self-registration with email as username, email verification, password reset,
@@ -52,6 +53,66 @@ The QA Keycloak runs behind the Ingress on `https://yawar-qa-<ip>.sslip.io/auth`
 `KC_HTTP_RELATIVE_PATH=/auth`, `KC_HOSTNAME=https://yawar-qa-<ip>.sslip.io/auth` and `KC_PROXY_HEADERS=xforwarded`,
 and a Job that runs keycloak-config-cli with `realms/yawar-qa.yaml`. The API Gateway then uses the issuer
 `https://yawar-qa-<ip>.sslip.io/auth/realms/yawar-qa`.
+
+## Production email (pending deployment, YAW-29)
+`realms/yawar-production.yaml` has the settings of the QA realm with its own name, default role and email: a change to
+the realm goes into all three files. It sends real mail through `smtp.gmail.com:587` with STARTTLS and authentication
+(`ssl` stays `false`: it means implicit TLS, port 465). QA keeps the in-cluster Mailpit; never give QA these values.
+
+All five values come from the Kubernetes Secret `keycloak-smtp` (namespace `yawar-production`). The password is never
+committed: not in a realm file, Helm values, a manifest or an `.env` file.
+
+| Key | Value |
+|---|---|
+| `KC_SMTP_HOST` | `smtp.gmail.com` |
+| `KC_SMTP_PORT` | `587` |
+| `KC_SMTP_FROM` | sender address: the Gmail account itself or one of its verified "Send mail as" addresses |
+| `KC_SMTP_USER` | full Gmail address |
+| `KC_SMTP_PASSWORD` | Google **app password** (16 letters, typed without spaces), not the account password |
+
+### Create the Secret
+1. In the sending Google account turn on 2-Step Verification and create an app password
+   (https://myaccount.google.com/apppasswords).
+2. In bash, check that `kubectl config current-context` is the **production** cluster, then:
+
+```bash
+kubectl create namespace yawar-production   # only if it does not exist yet
+read -rp 'Gmail address: ' SMTP_USER
+read -rsp 'App password (16 letters, no spaces): ' SMTP_PASSWORD; echo
+printf '%s' "$SMTP_PASSWORD" | kubectl -n yawar-production create secret generic keycloak-smtp \
+  --from-literal=KC_SMTP_HOST=smtp.gmail.com \
+  --from-literal=KC_SMTP_PORT=587 \
+  --from-literal=KC_SMTP_FROM="$SMTP_USER" \
+  --from-literal=KC_SMTP_USER="$SMTP_USER" \
+  --from-file=KC_SMTP_PASSWORD=/dev/stdin
+unset SMTP_PASSWORD
+```
+
+The password is not echoed, does not enter the shell history and is not a command-line argument.
+`kubectl -n yawar-production describe secret keycloak-smtp` lists the keys and their sizes without showing the values
+(`KC_SMTP_PASSWORD` must be 16 bytes).
+
+### Use it in the config Job
+keycloak-config-cli reads the values when it imports the realm, so the Secret goes to its Job. Besides the variables
+of the `keycloak-config` service in `deploy/local/docker-compose.yml` (Keycloak URL and admin, import file
+`yawar-production.yaml`, `KC_WEB_URL`, …), the container needs:
+
+```yaml
+envFrom:
+  - secretRef:
+      name: keycloak-smtp
+env:
+  - name: IMPORT_VARSUBSTITUTION_ENABLED
+    value: "true"
+  - name: IMPORT_CACHE_ENABLED   # without this a new password is ignored while the realm file is unchanged
+    value: "false"
+```
+
+- A missing key stops the import: `Cannot resolve variable 'env:KC_SMTP_PASSWORD'`.
+- Values are substituted into double-quoted YAML strings, so they must not contain `"` or `\`.
+- **Rotate the password:** `kubectl -n yawar-production delete secret keycloak-smtp`, create it again as above and
+  re-run the Job.
+- **Check:** register a test account with a mailbox you control and confirm that the verification email arrives.
 
 ## Local use
 ```bash
