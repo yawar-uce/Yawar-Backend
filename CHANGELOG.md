@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- The qa promotion is blocked by a 50-user load test (`PROFILE=gate`); the 100-user and stress tests are reported. CI and the qa deployment cache the Maven distribution and the image build layers against Maven Central failures (YAW-48).
 - n8n in local (compose profile `automation`), qa and production (`<URL>/n8n/`, login from the Secret `n8n-secrets`) with the demo workflow *DonorRegistered → email to the administrator*, imported on start; qa sends to Mailpit, production through the Gmail Secret `keycloak-smtp` (YAW-218).
 - Automated deployment (`deploy.yml`, YAW-16): Terraform, images, Secrets and Helm through SSM on merge to `qa` or `production`, qa-verify (AD, end-to-end, load, stress) and production with the digests verified in qa; `docs/DEPLOYMENT.md`. The image publishing moved from `ci.yml` into it.
 - CI job `load` no longer fails with about half of the requests rejected when the stack is slow to start (the warm-up waits for 25 successful calls in a row), and caches its image build layers against Maven Central 429s (YAW-48).

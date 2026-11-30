@@ -7,10 +7,10 @@ K6_IMAGE ?= grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff09370
 load-pull: ## Download the pinned k6 image
 	@docker pull -q $(K6_IMAGE)
 
-# PROFILE=smoke (default) | load | stress. The admin credentials reach k6 as environment variables, never as arguments.
+# PROFILE=smoke (default) | gate | load | stress. The admin credentials reach k6 as environment variables, never as arguments.
 .PHONY: load
 load: export LOAD_PROFILE := $(PROFILE)
-load: $(ENV_FILE) ## k6 load test of GET /donors/me through the gateway (PROFILE=smoke|load|stress)
+load: $(ENV_FILE) ## k6 load test of GET /donors/me through the gateway (PROFILE=smoke|gate|load|stress)
 	@mkdir -p load-tests/results
 	@set -a && . ./$(ENV_FILE) && set +a && \
 	  PROFILE=$${LOAD_PROFILE:-smoke} \
