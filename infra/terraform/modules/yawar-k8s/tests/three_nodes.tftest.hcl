@@ -31,6 +31,8 @@ variables {
   node_count = 3
   bastion    = true
   admin_cidr = "198.51.100.7/32"
+
+  downloads_bucket = "yawar-production-downloads-123456789012"
 }
 
 run "three_nodes_with_bastion" {

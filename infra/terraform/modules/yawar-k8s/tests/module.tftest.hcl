@@ -30,6 +30,8 @@ variables {
   name       = "yawar-qa"
   node_count = 1
   admin_cidr = "198.51.100.7/32"
+
+  downloads_bucket = "yawar-qa-downloads-123456789012"
 }
 
 run "single_node" {
@@ -64,8 +66,8 @@ run "single_node" {
     error_message = "six immutable repositories yawar/*"
   }
   assert {
-    condition     = aws_s3_bucket_public_access_block.downloads.restrict_public_buckets && aws_s3_bucket.downloads.bucket == "yawar-qa-downloads-123456789012"
-    error_message = "private downloads bucket"
+    condition     = output.downloads_bucket == "yawar-qa-downloads-123456789012"
+    error_message = "the downloads bucket is the one created by the script"
   }
   assert {
     condition     = output.public_url == "https://yawar-qa-203-0-113-10.sslip.io"

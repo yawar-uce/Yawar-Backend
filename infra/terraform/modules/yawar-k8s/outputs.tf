@@ -24,7 +24,9 @@ output "ecr_registry" {
 }
 
 output "downloads_bucket" {
-  value = aws_s3_bucket.downloads.bucket
+  value = var.downloads_bucket
 }
+
+data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}

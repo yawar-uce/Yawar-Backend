@@ -27,7 +27,8 @@ mock_provider "aws" {
 }
 
 variables {
-  admin_cidr = "198.51.100.7/32"
+  admin_cidr       = "198.51.100.7/32"
+  downloads_bucket = "yawar-qa-downloads-123456789012"
 }
 
 run "qa" {

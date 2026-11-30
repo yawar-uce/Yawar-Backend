@@ -12,3 +12,8 @@ variable "key_name" {
   type    = string
   default = "vockey"
 }
+
+variable "downloads_bucket" {
+  type        = string
+  description = "Name printed by ../../bootstrap-downloads.sh."
+}
