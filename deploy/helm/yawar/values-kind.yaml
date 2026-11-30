@@ -16,5 +16,7 @@ sambaAd:
   image: { tag: 4.17-debian12.13 }
 web:
   image: { tag: local }
+n8n:                      # large image, left out of the smoke test (--set n8n.enabled=true to try it)
+  enabled: false
 ingress:
   tls: { enabled: false }

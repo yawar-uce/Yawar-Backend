@@ -123,6 +123,17 @@ sambaAd:
 mailpit:                  # test mailbox, never in production
   enabled: false
   image: axllent/mailpit:v1.34.0
+n8n:                      # automation demo (YAW-218) at <publicUrl>/n8n/, login from the Secret n8n-secrets
+  enabled: false
+  image: n8nio/n8n:2.49.9
+  proxyImage: nginxinc/nginx-unprivileged:1.29-alpine   # sidecar that removes the /n8n prefix
+  storage: 1Gi
+  adminEmail: staff@yawar.lab   # recipient of the notifications; empty = the sender address
+  mailFrom: n8n@yawar.lab       # sender when smtpSecret is empty
+  smtpSecret: ""                # Secret with KC_SMTP_*; empty = Mailpit
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }   # about 500 MiB when idle
+    limits: { memory: 1280Mi }
 web:
   image: { repository: yawar/web, registry: "", tag: "" }   # Yawar-Frontend image; its tag is the frontend commit SHA
   replicaCount: 1

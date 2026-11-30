@@ -1,4 +1,5 @@
 {{- if eq (include "yawar.env" .) "production" }}
 {{- if .Values.mailpit.enabled }}{{ fail "mailpit must stay disabled in production" }}{{ end }}
 {{- if not .Values.keycloak.config.smtpSecret }}{{ fail "keycloak.config.smtpSecret is required in production" }}{{ end }}
+{{- if and .Values.n8n.enabled (not .Values.n8n.smtpSecret) }}{{ fail "n8n.smtpSecret is required in production" }}{{ end }}
 {{- end }}

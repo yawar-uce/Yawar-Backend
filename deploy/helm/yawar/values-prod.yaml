@@ -14,5 +14,9 @@ keycloak:
     smtpSecret: keycloak-smtp             # deploy/keycloak/README.md, "Production email"
 mailpit:
   enabled: false
+n8n:
+  enabled: true
+  smtpSecret: keycloak-smtp               # the Gmail account of the realm emails
+  adminEmail: ""                          # who is notified; empty = that Gmail account itself
 ingress:
   tls: { enabled: true, clusterIssuer: letsencrypt-prod }

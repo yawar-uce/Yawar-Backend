@@ -7,6 +7,7 @@
 # Env:   KUBE_CONTEXT      kubectl context (default: the current one)
 #        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
 #        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   production: creates or replaces keycloak-smtp
+#        N8N_OWNER_EMAIL   login of n8n, stored when n8n-secrets is created (default admin@yawar.lab)
 set -euo pipefail
 
 env=${1:-}
@@ -29,7 +30,7 @@ keep() { # <secret> <key> <fallback>
 }
 
 random() { local r; r=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 || true); printf '%s' "$r"; }
-ad_password() { printf 'Yw%s-7a' "$(random | head -c 16)"; } # AD complexity: upper, lower, digit, symbol
+ad_password() { printf 'Yw%s-7a' "$(random | head -c 16)"; } # upper, lower, digit, symbol (AD and n8n rules)
 
 manifest() { # <name> KEY VALUE ...
   printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  labels:\n    app.kubernetes.io/part-of: yawar\ndata:\n' "$1"
@@ -86,6 +87,8 @@ create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_
 create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create n8n-secrets N8N_ENCRYPTION_KEY "$(random)" N8N_OWNER_EMAIL "${N8N_OWNER_EMAIL:-admin@yawar.lab}" \
+  N8N_OWNER_PASSWORD "$(ad_password)" N8N_RABBITMQ_PASSWORD "$(random)"
 
 if [ "$env" = production ]; then
   if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
