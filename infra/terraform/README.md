@@ -1,6 +1,6 @@
 # infra/terraform
 
-AWS Academy infrastructure (YAW-219, YAW-22). **Applied only by CI** (the deployment workflow, pending), never from a
+AWS Academy infrastructure (YAW-219, YAW-22). **Applied only by CI** (`deploy.yml`, see [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md)), never from a
 laptop; locally only `make tf-check` (no credentials, nothing is created).
 
 | Path | Content |

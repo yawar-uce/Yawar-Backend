@@ -57,7 +57,7 @@ api-gateway:
     KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
     KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
     # Web app, desktop app (port 5180) and Android WebView.
-    CORS_ALLOWED_ORIGINS: "{{ .Values.global.publicUrl }},http://localhost:5180,http://localhost"
+    CORS_ALLOWED_ORIGINS: "{{ .Values.global.publicUrl }},http://localhost:5180,http://localhost,capacitor://localhost"
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
   envFromSecret: api-gateway-secrets

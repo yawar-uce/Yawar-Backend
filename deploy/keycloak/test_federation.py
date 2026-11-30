@@ -13,6 +13,8 @@ Exit code 0 when every check passes.
 import importlib.util
 import json
 import pathlib
+import os
+import shlex
 import subprocess
 import sys
 import urllib.parse
@@ -41,7 +43,9 @@ def staff():
 
 def password(user):
     key = user.replace(".", "_").upper() + "="
-    for line in (ROOT / "deploy/ad/.secrets/passwords.env").read_text().splitlines():
+    # AD_PASSWORDS_FILE: the file of another environment (Kubernetes, deploy/aws/node-verify-ad.sh).
+    passwords = pathlib.Path(os.environ.get("AD_PASSWORDS_FILE") or ROOT / "deploy/ad/.secrets/passwords.env")
+    for line in passwords.read_text().splitlines():
         if line.startswith(key):
             return line.split("=", 1)[1]
     sys.exit(f"no password for {user} in deploy/ad/.secrets/passwords.env (run make ad-seed)")
@@ -69,8 +73,11 @@ def sign_in(user, pw):
 
 
 def samba(*args):
-    cmd = ["docker", "compose", "--env-file", str(ROOT / "deploy/local/.env"), "-f",
-           str(ROOT / "deploy/local/docker-compose.yml"), "exec", "-T", "samba-ad", "samba-tool", *args]
+    # AD_SAMBA_CMD: how to run samba-tool outside the local compose stack, e.g. "kubectl ... exec ... -- samba-tool".
+    command = shlex.split(os.environ.get("AD_SAMBA_CMD", "")) or [
+        "docker", "compose", "--env-file", str(ROOT / "deploy/local/.env"), "-f",
+        str(ROOT / "deploy/local/docker-compose.yml"), "exec", "-T", "samba-ad", "samba-tool"]
+    cmd = [*command, *args]
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=ROOT).returncode == 0
 
 

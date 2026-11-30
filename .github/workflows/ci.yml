@@ -57,15 +57,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Install Terraform
-        env:
-          TERRAFORM_VERSION: 1.17.2
-          TERRAFORM_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
-        run: |
-          curl -sSLo terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
-          unzip -o terraform.zip terraform -d "$RUNNER_TEMP/terraform"
-          rm terraform.zip
-          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
+        run: .github/scripts/install-terraform.sh
 
       - name: Format, validate and test
         run: make tf-check
@@ -326,7 +318,7 @@ jobs:
             docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
           fi
 
-  # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: that is the `publish` job.
+  # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: deploy.yml publishes.
   images:
     needs: ci
     runs-on: ubuntu-latest
@@ -350,56 +342,3 @@ jobs:
         env:
           TAG: ${{ github.sha }}
         run: .github/scripts/build-images.sh
-
-  # CD (YAW-16): on merge to qa, every image goes to the Amazon ECR of account A tagged with the commit SHA
-  # (immutable). It is scanned on this runner before the push (V-03). dev never touches AWS; production does not build:
-  # it will receive the same digests.
-  # The AWS Academy credentials are secrets of the GitHub environment and expire with the lab session: refresh them
-  # with `make aws-secrets` and re-run the job. `deployment: false`: publishing deploys nothing, so no GitHub
-  # deployment is recorded and Jira does not move the task to In QA.
-  publish:
-    needs: ci
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/qa' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment:
-      name: qa
-      deployment: false
-    steps:
-      - name: Check for the AWS credentials
-        id: aws
-        env:
-          ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        run: |
-          if [ -n "$ACCESS_KEY_ID" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=Images not published::The environment ${GITHUB_REF_NAME} has no AWS secrets. Run 'make aws-secrets' and re-run this job."
-            echo "**Images not published to ECR:** the environment \`${GITHUB_REF_NAME}\` has no AWS secrets." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-        if: ${{ steps.aws.outputs.configured == 'true' }}
-
-      - name: Day of the Trivy database cache
-        id: day
-        if: ${{ steps.aws.outputs.configured == 'true' }}
-        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Trivy vulnerability database
-        if: ${{ steps.aws.outputs.configured == 'true' }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
-        with:
-          path: ~/.cache/trivy
-          key: trivy-db-${{ runner.os }}-${{ steps.day.outputs.day }}
-          restore-keys: trivy-db-${{ runner.os }}-
-
-      - name: Build, scan and push the images to ECR
-        if: ${{ steps.aws.outputs.configured == 'true' }}
-        env:
-          TAG: ${{ github.sha }}
-          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
-        run: .github/scripts/push-images.sh
