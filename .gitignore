@@ -44,3 +44,7 @@ deploy/ad/ca/*.pem
 # Helm dependencies built from ../yawar-service
 deploy/helm/yawar/charts/
 deploy/helm/yawar/Chart.lock
+
+# Terraform: packaged Lambda and module lock files (the roots commit theirs)
+infra/terraform/**/.build/
+infra/terraform/modules/**/.terraform.lock.hcl
