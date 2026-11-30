@@ -5,13 +5,15 @@
 #   --must-change      users must change the password at next login (default off: LDAP bind tests and the
 #                      Keycloak federation demo need usable passwords)
 # Generated passwords go to deploy/ad/.secrets/passwords.env (git-ignored, mode 600). Nothing is printed.
+# In Kubernetes (chart deploy/helm/yawar) it runs inside the samba-ad pod with AD_LOCAL=1, and AD_SECRETS_DIR holds a
+# passwords.env filled from a Secret: stored passwords are used for the users it creates.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 ENV_FILE="${ENV_FILE:-deploy/local/.env}"; case "$ENV_FILE" in /*) ;; *) ENV_FILE="$ROOT/$ENV_FILE" ;; esac
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$ROOT/deploy/local/docker-compose.yml")
-SECRETS="$DIR/.secrets"; PWFILE="$SECRETS/passwords.env"
+SECRETS="${AD_SECRETS_DIR:-$DIR/.secrets}"; PWFILE="$SECRETS/passwords.env"
 BASE_DN="DC=yawar,DC=lab"; OU_USERS="OU=Personal,OU=Yawar"; OU_GROUPS="OU=Grupos,OU=Yawar"
 RESET=0; MUST=0
 for a in "$@"; do
@@ -23,7 +25,7 @@ for a in "$@"; do
 done
 
 CHANGES=0
-ad() { "${COMPOSE[@]}" exec -T samba-ad "$@"; }
+if [ "${AD_LOCAL:-0}" = 1 ]; then ad() { "$@"; }; else ad() { "${COMPOSE[@]}" exec -T samba-ad "$@"; }; fi
 LDAPI=/var/lib/samba/private/sam.ldb
 sam() { ad samba-tool "$@"; }
 changed() { CHANGES=$((CHANGES + 1)); echo "  + $*"; }
@@ -42,6 +44,8 @@ setpw() { # user password [extra samba-tool flags]
   local u="$1" p="$2"; shift 2
   printf '%s\n%s\n' "$p" "$p" | ad samba-tool user setpassword "$u" "$@" >/dev/null 2>&1
 }
+# Password for an account being created: the stored one if any (never with --reset-passwords), else a new one.
+pw_new() { local p=""; [ "$RESET" = 1 ] || p="$(pw_get "$1")"; [ -n "$p" ] || p="$(genpw)"; printf '%s' "$p"; }
 pw_set() { local k; k="$(pw_key "$1")"; sed -i "/^${k}=/d" "$PWFILE"; printf '%s=%s\n' "$k" "$2" >> "$PWFILE"; }
 
 echo "Waiting for samba-ad ..."
@@ -63,9 +67,9 @@ done
 SVC_USER="svc.keycloak"; OU_SERVICES="OU=Servicios,OU=Yawar"
 if ! sam ou list | grep -qix "$OU_SERVICES"; then sam ou create "$OU_SERVICES" >/dev/null; changed "ou $OU_SERVICES"; fi
 if ! sam user list | grep -qx "$SVC_USER"; then
-  pw="$(genpw)"; pw_set "$SVC_USER" "$pw"
+  pw="$(pw_new "$SVC_USER")"; pw_set "$SVC_USER" "$pw"
   sam user create "$SVC_USER" --random-password --userou="$OU_SERVICES" --description="Keycloak LDAP federation (read-only)" >/dev/null
-  setpw "$SVC_USER" "$pw"
+  setpw "$SVC_USER" "$pw" || { sam user delete "$SVC_USER" >/dev/null; echo "cannot set the password of $SVC_USER" >&2; exit 1; }
   changed "service account $SVC_USER (password in .secrets/passwords.env)"
 elif [ "$RESET" = 1 ] || [ -z "$(pw_get "$SVC_USER")" ]; then
   pw="$(genpw)"; pw_set "$SVC_USER" "$pw"; setpw "$SVC_USER" "$pw"
@@ -95,9 +99,9 @@ while IFS=';' read -r -u 3 user group given sn site; do
   case "$user" in ''|\#*) continue ;; esac
   extra=(); [ "$MUST" = 1 ] && extra=(--must-change-at-next-login)
   if ! grep -qx "$user" <<<"$USERS"; then
-    pw="$(genpw)"; pw_set "$user" "$pw"   # stored first: a failure below never loses it
+    pw="$(pw_new "$user")"; pw_set "$user" "$pw"   # stored first: a failure below never loses it
     sam user create "$user" --random-password --userou="$OU_USERS" >/dev/null
-    setpw "$user" "$pw" "${extra[@]}"
+    setpw "$user" "$pw" "${extra[@]}" || { sam user delete "$user" >/dev/null; echo "cannot set the password of $user" >&2; exit 1; }
     changed "user $user (password in .secrets/passwords.env)"
   elif [ "$RESET" = 1 ] || [ -z "$(pw_get "$user")" ]; then
     pw="$(genpw)"; pw_set "$user" "$pw"

@@ -1,0 +1,66 @@
+{{- $env := include "yawar.env" . }}
+{{- $realm := printf "yawar-%s.yaml" $env }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  labels: {{- include "yawar.labels" "keycloak-config" | nindent 4 }}
+data:
+  {{ $realm }}: |
+    {{- .Files.Get (printf "files/realms/%s" $realm) | required (printf "realm file %s is missing" $realm) | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-config
+  labels: {{- include "yawar.labels" "keycloak-config" | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "keycloak-config" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 65534 }
+      containers:
+        - name: keycloak-config
+          image: {{ .Values.keycloak.config.image }}
+          {{- if or .Values.keycloak.config.smtpSecret .Values.keycloak.config.googleSecret }}
+          envFrom:
+            {{- with .Values.keycloak.config.smtpSecret }}
+            - secretRef: { name: {{ . }} }
+            {{- end }}
+            {{- with .Values.keycloak.config.googleSecret }}
+            - secretRef: { name: {{ . }}, optional: true }
+            {{- end }}
+          {{- end }}
+          env:
+            - { name: KEYCLOAK_URL, value: "http://keycloak:8080/auth" }
+            {{- include "yawar.secretEnv" (list "KEYCLOAK_USER" "keycloak-secrets" "KC_BOOTSTRAP_ADMIN_USERNAME") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "KEYCLOAK_PASSWORD" "keycloak-secrets" "KC_BOOTSTRAP_ADMIN_PASSWORD") | nindent 12 }}
+            - { name: KEYCLOAK_AVAILABILITYCHECK_ENABLED, value: "true" }
+            - { name: KEYCLOAK_AVAILABILITYCHECK_TIMEOUT, value: 600s }
+            - { name: IMPORT_FILES_LOCATIONS, value: "/config/{{ $realm }}" }
+            - { name: IMPORT_VARSUBSTITUTION_ENABLED, value: "true" }
+            - { name: IMPORT_MANAGED_REQUIRED_ACTION, value: no-delete }
+            # Without this a new SMTP password is ignored while the realm file is unchanged.
+            - { name: IMPORT_CACHE_ENABLED, value: "false" }
+            - { name: KC_WEB_URL, value: {{ include "yawar.publicUrl" . | quote }} }
+            - { name: KC_AD_ENABLED, value: "true" }
+            - { name: KC_AD_URL, value: "ldaps://samba-ad:636" }
+            - { name: KC_AD_BIND_DN, value: "CN=svc.keycloak,OU=Servicios,OU=Yawar,DC=yawar,DC=lab" }
+            {{- include "yawar.secretEnv" (list "KC_AD_BIND_PASSWORD" "samba-ad-secrets" "SVC_KEYCLOAK") | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: realm, mountPath: /config, readOnly: true }]
+      volumes:
+        - name: realm
+          configMap: { name: keycloak-realm }

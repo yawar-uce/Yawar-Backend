@@ -40,3 +40,7 @@ deploy/ad/.secrets
 
 # Lab CA exported by `make ad-cert` (public certificate, but specific to each lab volume)
 deploy/ad/ca/*.pem
+
+# Helm dependencies built from ../yawar-service
+deploy/helm/yawar/charts/
+deploy/helm/yawar/Chart.lock

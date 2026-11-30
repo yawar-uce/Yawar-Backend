@@ -48,11 +48,10 @@ The import is idempotent: editing a file and re-running it updates the realm in 
 
 - **Staff from Active Directory (HU-32, ADR-042):** LDAP provider `yawar-ad`, see "Staff accounts from Active Directory".
 
-## QA (pending, YAW-219 / YAW-13)
-The QA Keycloak runs behind the Ingress on `https://yawar-qa-<ip>.sslip.io/auth`: it needs
-`KC_HTTP_RELATIVE_PATH=/auth`, `KC_HOSTNAME=https://yawar-qa-<ip>.sslip.io/auth` and `KC_PROXY_HEADERS=xforwarded`,
-and a Job that runs keycloak-config-cli with `realms/yawar-qa.yaml`. The API Gateway then uses the issuer
-`https://yawar-qa-<ip>.sslip.io/auth/realms/yawar-qa`.
+## QA and production (Kubernetes)
+The chart [`deploy/helm/yawar`](../helm/yawar/README.md) (YAW-219) runs Keycloak behind the Ingress on
+`https://<host>/auth` and the Job `keycloak-config`, which applies `realms/yawar-<env>.yaml` after every install and
+upgrade. The API Gateway and ms-donors use the issuer `https://<host>/auth/realms/yawar-<env>`.
 
 ## Production email (pending deployment, YAW-29)
 `realms/yawar-production.yaml` has the settings of the QA realm with its own name, default role and email: a change to
@@ -92,26 +91,16 @@ The password is not echoed, does not enter the shell history and is not a comman
 `kubectl -n yawar-production describe secret keycloak-smtp` lists the keys and their sizes without showing the values
 (`KC_SMTP_PASSWORD` must be 16 bytes).
 
-### Use it in the config Job
-keycloak-config-cli reads the values when it imports the realm, so the Secret goes to its Job. Besides the variables
-of the `keycloak-config` service in `deploy/local/docker-compose.yml` (Keycloak URL and admin, import file
-`yawar-production.yaml`, `KC_WEB_URL`, …), the container needs:
+`SMTP_USER=… SMTP_PASSWORD=… deploy/helm/yawar/create-secrets.sh production` creates or replaces the same Secret.
 
-```yaml
-envFrom:
-  - secretRef:
-      name: keycloak-smtp
-env:
-  - name: IMPORT_VARSUBSTITUTION_ENABLED
-    value: "true"
-  - name: IMPORT_CACHE_ENABLED   # without this a new password is ignored while the realm file is unchanged
-    value: "false"
-```
+### Use by the config Job
+keycloak-config-cli reads the values when it imports the realm: `values-prod.yaml` gives the Secret to the Job
+(`keycloak.config.smtpSecret`), which runs with `IMPORT_CACHE_ENABLED=false`, otherwise a new password would be
+ignored while the realm file is unchanged.
 
 - A missing key stops the import: `Cannot resolve variable 'env:KC_SMTP_PASSWORD'`.
 - Values are substituted into double-quoted YAML strings, so they must not contain `"` or `\`.
-- **Rotate the password:** `kubectl -n yawar-production delete secret keycloak-smtp`, create it again as above and
-  re-run the Job.
+- **Rotate the password:** replace the Secret (script above) and run `helm upgrade` again.
 - **Check:** register a test account with a mailbox you control and confirm that the verification email arrives.
 
 ## Local use
