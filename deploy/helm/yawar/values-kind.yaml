@@ -3,6 +3,7 @@
 global:
   publicUrl: http://localhost
   image: { tag: local }
+  observability: false    # large images, left out of the smoke test (--set global.observability=true to try it)
 config-server:
   env:
     CONFIG_SERVER_PROFILES: native
@@ -18,5 +19,6 @@ web:
   image: { tag: local }
 n8n:                      # large image, left out of the smoke test (--set n8n.enabled=true to try it)
   enabled: false
+  smtpSecret: ""          # Mailpit
 ingress:
   tls: { enabled: false }

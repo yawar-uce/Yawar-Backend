@@ -3,6 +3,7 @@
 global:
   env: ""                 # qa | production: realm and RabbitMQ vhost yawar-<env>, config profile
   publicUrl: ""           # https://<host> of the web app, API (/api) and Keycloak (/auth)
+  observability: true     # logs, traces and metrics in the cluster (see "observability"); false: nothing is exported
   image:
     registry: ""          # <account>.dkr.ecr.<region>.amazonaws.com
     tag: ""               # commit SHA
@@ -59,6 +60,8 @@ api-gateway:
     # Web app, desktop app (port 5180) and Android WebView.
     CORS_ALLOWED_ORIGINS: "{{ .Values.global.publicUrl }},http://localhost:5180,http://localhost,capacitor://localhost"
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
     LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
   envFromSecret: api-gateway-secrets
   resources:
@@ -80,6 +83,8 @@ ms-donors:
     KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
     KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
     SWAGGER_UI_ENABLED: "false"
     LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
   envFromSecret: ms-donors-secrets
@@ -128,12 +133,26 @@ n8n:                      # automation demo (YAW-218) at <publicUrl>/n8n/, login
   image: n8nio/n8n:2.49.9
   proxyImage: nginxinc/nginx-unprivileged:1.29-alpine   # sidecar that removes the /n8n prefix
   storage: 1Gi
-  adminEmail: staff@yawar.lab   # recipient of the notifications; empty = the sender address
+  adminEmail: staff@yawar.lab   # recipient when smtpSecret is empty; empty = the sender address
   mailFrom: n8n@yawar.lab       # sender when smtpSecret is empty
-  smtpSecret: ""                # Secret with KC_SMTP_*; empty = Mailpit
+  smtpSecret: ""                # Secret with MAIL_* (server, account, recipient: create-secrets.sh); empty = Mailpit
   resources:
     requests: { cpu: 100m, memory: 512Mi }   # about 500 MiB when idle
     limits: { memory: 1280Mi }
+observability:            # used when global.observability is true (YAW-19); Grafana at <publicUrl>/grafana/
+  image: grafana/otel-lgtm:0.41.1     # service otel-collector: OTLP collector, Loki, Tempo, Prometheus, Grafana
+  retention: 72h                      # logs, traces and metrics
+  metricsMaxSize: 1GB
+  storage: 5Gi
+  disabledPlugins: [cloudwatch, elasticsearch, grafana-postgresql-datasource, influxdb, jaeger, mssql, mysql, opentsdb, stackdriver, zipkin]
+  resources:
+    requests: { cpu: 100m, memory: 640Mi }   # about 500 MiB measured
+    limits: { memory: 1536Mi }
+  logs:                               # Alloy: sends the pod logs to Loki
+    image: grafana/alloy:v1.22.0
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }
 web:
   image: { repository: yawar/web, registry: "", tag: "" }   # Yawar-Frontend image; its tag is the frontend commit SHA
   replicaCount: 1

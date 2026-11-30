@@ -16,7 +16,6 @@ mailpit:
   enabled: false
 n8n:
   enabled: true
-  smtpSecret: keycloak-smtp               # the Gmail account of the realm emails
-  adminEmail: ""                          # who is notified; empty = that Gmail account itself
+  smtpSecret: n8n-smtp                    # Gmail account and recipient, from the GitHub environment
 ingress:
   tls: { enabled: true, clusterIssuer: letsencrypt-prod }

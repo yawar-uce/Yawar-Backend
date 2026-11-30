@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Creates the Kubernetes Secrets of the chart deploy/helm/yawar in a namespace, once: an existing Secret is never
-# changed, and passwords shared by several Secrets are read back from the ones that exist. Passwords are generated
+# Creates the Kubernetes Secrets of the chart deploy/helm/yawar in a namespace, once: an existing Secret is not
+# changed (except the ones filled from the variables below), and passwords shared by several Secrets are read back. Passwords are generated
 # here, travel only on stdin and are never printed.
 #
 # Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
 # Env:   KUBE_CONTEXT      kubectl context (default: the current one)
 #        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
-#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   production: creates or replaces keycloak-smtp
-#        N8N_OWNER_EMAIL   login of n8n, stored when n8n-secrets is created (default admin@yawar.lab)
+#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n) and,
+#                          in production, keycloak-smtp. Required in production while those Secrets do not exist.
+#        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
+#        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
+#                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
 set -euo pipefail
 
 env=${1:-}
@@ -47,6 +50,13 @@ create() { # <name> KEY VALUE ...
   echo "secret $1: created"
 }
 
+upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
+  local verb=create
+  if exists "$1"; then verb=replace; fi
+  manifest "$@" | k "$verb" -f - >/dev/null
+  echo "secret $1: ${verb}d"
+}
+
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
@@ -56,6 +66,15 @@ config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
 config_admin=$(keep config-server-secrets CONFIG_ADMIN_PASSWORD "$(random)")
 eureka=$(keep discovery-service-secrets EUREKA_PASSWORD "$(random)")
 keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
+# The encryption key must never change: n8n could not read its stored credentials any more.
+n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
+n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
+n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
+n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
+login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
+if [ -n "$login_given" ]; then # checked before anything is written
+  N8N_OWNER_EMAIL=$n8n_email N8N_OWNER_PASSWORD=$n8n_password "$here/../../n8n/check-owner.sh"
+fi
 
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
@@ -63,6 +82,7 @@ create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" 
 create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
 create redis-secrets REDIS_PASSWORD "$redis"
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
+create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
 
 if exists samba-ad-secrets; then
   echo "secret samba-ad-secrets: kept"
@@ -87,20 +107,29 @@ create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_
 create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
-create n8n-secrets N8N_ENCRYPTION_KEY "$(random)" N8N_OWNER_EMAIL "${N8N_OWNER_EMAIL:-admin@yawar.lab}" \
-  N8N_OWNER_PASSWORD "$(ad_password)" N8N_RABBITMQ_PASSWORD "$(random)"
+n8n_secrets=(n8n-secrets N8N_ENCRYPTION_KEY "$n8n_key" N8N_OWNER_EMAIL "$n8n_email"
+  N8N_OWNER_PASSWORD "$n8n_password" N8N_RABBITMQ_PASSWORD "$n8n_rabbit")
+if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_secrets[@]}"; fi
 
-if [ "$env" = production ]; then
-  if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
-    verb=create
-    if exists keycloak-smtp; then verb=replace; fi
-    manifest keycloak-smtp KC_SMTP_HOST smtp.gmail.com KC_SMTP_PORT 587 KC_SMTP_FROM "${SMTP_FROM:-$SMTP_USER}" \
-      KC_SMTP_USER "$SMTP_USER" KC_SMTP_PASSWORD "$SMTP_PASSWORD" | k "$verb" -f - >/dev/null
-    echo "secret keycloak-smtp: ${verb}d"
-  elif exists keycloak-smtp; then
-    echo "secret keycloak-smtp: kept"
-  else
-    echo "keycloak-smtp is missing: set SMTP_USER and SMTP_PASSWORD (deploy/keycloak/README.md, \"Production email\")." >&2
-    exit 1
+if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
+  from=${SMTP_FROM:-$SMTP_USER}
+  upsert n8n-smtp MAIL_HOST smtp.gmail.com MAIL_PORT 587 MAIL_FROM "$from" MAIL_USER "$SMTP_USER" \
+    MAIL_PASSWORD "$SMTP_PASSWORD" MAIL_ADMIN "${N8N_ADMIN_EMAIL:-$SMTP_USER}"
+  # The realm of qa keeps the in-cluster Mailpit.
+  if [ "$env" = production ]; then
+    upsert keycloak-smtp KC_SMTP_HOST smtp.gmail.com KC_SMTP_PORT 587 KC_SMTP_FROM "$from" \
+      KC_SMTP_USER "$SMTP_USER" KC_SMTP_PASSWORD "$SMTP_PASSWORD"
   fi
+else
+  for name in n8n-smtp keycloak-smtp; do
+    if [ "$name" = keycloak-smtp ] && [ "$env" != production ]; then continue; fi
+    if exists "$name"; then
+      echo "secret $name: kept"
+    elif [ "$env" = production ]; then
+      echo "$name is missing: set SMTP_USER and SMTP_PASSWORD (deploy/keycloak/README.md, \"Production email\")." >&2
+      exit 1
+    else
+      echo "secret $name: not created (SMTP_USER and SMTP_PASSWORD are not set); n8n needs it unless n8n.smtpSecret is empty"
+    fi
+  done
 fi

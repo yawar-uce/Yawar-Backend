@@ -19,9 +19,9 @@ data reaches n8n or the mailbox (LOPDP).
 | | local | qa | production |
 |---|---|---|---|
 | Editor | http://localhost:5678 | `https://<host>/n8n/` | `https://<host>/n8n/` |
-| Login | `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` in `deploy/local/.env` | Secret `n8n-secrets` | Secret `n8n-secrets` |
-| Mail | Mailpit http://localhost:8025 | Mailpit in the cluster | Gmail, Secret `keycloak-smtp` |
-| Recipient | `N8N_ADMIN_EMAIL` | `n8n.adminEmail` in `values-qa.yaml` | `n8n.adminEmail` in `values-prod.yaml`; empty = the Gmail account itself |
+| Login | `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` in `deploy/local/.env` | environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` | environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD` |
+| Mail | Mailpit http://localhost:8025 | Gmail, Secret `n8n-smtp` | Gmail, Secret `n8n-smtp` |
+| Recipient | `N8N_ADMIN_EMAIL` | environment secret `N8N_ADMIN_EMAIL` | environment secret `N8N_ADMIN_EMAIL` |
 
 ## Local
 ```bash
@@ -30,16 +30,21 @@ make up PROFILE="platform automation"     # keys N8N_* of .env.example; the defa
 Open http://localhost:5678 and log in (default `admin@yawar.lab` / `Change-me-n8n-1`).
 
 ## qa and production
-The deployment installs n8n with the chart. The host is the URL in the summary of the `deploy` run. The login is
-generated once; read it on the control-plane node (SSH as in [DEPLOYMENT.md](../../docs/DEPLOYMENT.md), or SSM Session
-Manager), with `yawar-production` for production:
-```bash
-for key in N8N_OWNER_EMAIL N8N_OWNER_PASSWORD; do
-  sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-qa get secret n8n-secrets \
-    -o go-template="{{.data.$key | base64decode}}{{\"\n\"}}"
-done
-```
-qa mailbox, from your computer (keep it running and open http://localhost:8025):
+The deployment installs n8n with the chart. The host is the URL in the summary of the `deploy` run. Log in with the
+secrets `N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD` of the GitHub environment
+([DEPLOYMENT.md](../../docs/DEPLOYMENT.md)). The password needs 8 to 64 characters with at least one number and one
+uppercase letter; the run stops at its first step otherwise ([check-owner.sh](check-owner.sh)). To change the login,
+change the secrets and deploy again: the Secret `n8n-secrets` is updated and n8n restarts with the new owner login.
+
+### Email
+n8n sends through `smtp.gmail.com:587` (STARTTLS) with the account of the environment secrets `SMTP_USER` and
+`SMTP_PASSWORD` (a Google [app password](../keycloak/README.md#create-the-secret)) to the address of the secret
+`N8N_ADMIN_EMAIL`; the variable `SMTP_FROM` is optional. Set them in the GitHub environments `qa` and `production`
+([DEPLOYMENT.md](../../docs/DEPLOYMENT.md)). Each deployment writes them to the Secret `n8n-smtp` and restarts n8n.
+The repository is public: keep the addresses in secrets, which the run logs mask (the value of `SMTP_FROM` shows).
+
+Keycloak in qa does not use that account: its emails stay in Mailpit. From your computer (keep it running and open
+http://localhost:8025):
 ```bash
 ssh -i labsuser.pem -L 8025:127.0.0.1:8025 ubuntu@<Elastic IP> \
   sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-qa port-forward svc/mailpit 8025:8025
@@ -49,7 +54,8 @@ ssh -i labsuser.pem -L 8025:127.0.0.1:8025 ubuntu@<Elastic IP> \
 1. Log in to n8n and open the workflow **Notify staff when a donor registers**: it is published (active).
 2. In the web app, create an account (Register), confirm the email (local and qa: the link is in Mailpit; production:
    in the real mailbox) and sign in. The first visit creates the donor profile, which publishes `DonorRegistered`.
-3. Within a few seconds the email **Yawar: new donor registered** arrives at the recipient.
+3. Within a few seconds the email **Yawar: new donor registered** arrives at the recipient (local: Mailpit; qa and
+   production: the real mailbox, look in spam too).
 4. In n8n, **Executions** shows a green (successful) run; open it to see the three steps and their data.
 
 Evidence for YAW-218: a screenshot of that execution and one of the email.
@@ -64,10 +70,12 @@ Manual import (an n8n started without `start.mjs`): create a RabbitMQ and an SMT
 new workflow, select the credentials in the first and last node, replace the two placeholders and **Publish**.
 
 ## Operation
-- The owner account comes from the environment: change the password in the Secret (or `.env`) and restart; it cannot be
-  changed in the editor. Do not change `N8N_ENCRYPTION_KEY`: the stored credentials become unreadable.
+- The owner account comes from the environment and cannot be changed in the editor: change the environment secrets and
+  deploy (local: `.env` and restart). Do not change `N8N_ENCRYPTION_KEY`: the stored credentials become unreadable.
 - Restart in Kubernetes: `kubectl -n <namespace> rollout restart statefulset n8n`. Every new deployment restarts it.
 - Logs: `kubectl -n <namespace> logs statefulset/n8n -c n8n` (`-c rabbitmq-setup`, `-c proxy`).
 - A failed email shows as a failed execution; the message is not delivered again, use **Retry** on the execution.
-- Every new donor sends one email, also those that the load tests create (qa: Mailpit). Gmail limits the number of
-  messages per day.
+- Every new donor sends one email, and Gmail limits the messages per day. The `deploy` run therefore removes the
+  binding of the queue before the end-to-end and load tests of qa and restores it afterwards
+  ([node-notifications.sh](../aws/node-notifications.sh)): a donor who registers during those minutes sends nothing.
+  Running `make e2e` or `make load` against qa by hand does send email (up to 300 in the stress test).

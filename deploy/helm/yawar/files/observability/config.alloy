@@ -1,0 +1,50 @@
+// Sends the logs of every pod of the namespace to Loki (YAW-19). They are read through the Kubernetes API, so the
+// pod needs no access to the node disks and one replica covers every node.
+logging {
+  level = "warn"
+}
+
+discovery.kubernetes "pods" {
+  role = "pod"
+  namespaces {
+    own_namespace = true
+  }
+}
+
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+  // service_name is the label the traces use: the app name, or the container name for pods without it.
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "service_name"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex         = "(.+)"
+    target_label  = "service_name"
+  }
+}
+
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.write.lgtm.receiver]
+}
+
+loki.write "lgtm" {
+  endpoint {
+    url = "http://otel-collector:3100/loki/api/v1/push"
+  }
+}
