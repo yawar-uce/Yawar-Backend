@@ -149,6 +149,7 @@ and ms-donors; the images are built from the module folders), `ad` (Samba AD `ya
 discovery-service and the API Gateway only).
 The config server reads `~/yawar/yawar-config` (`CONFIG_SERVER_PROFILES=native`, default) or the private repo
 `yawar-uce/yawar-config` (`=git` plus `CONFIG_GIT_TOKEN` in `deploy/local/.env`).
+`automation` adds n8n with its demo workflow ([deploy/n8n](deploy/n8n/README.md)): `make up PROFILE="platform automation"`.
 
 ## Local Kubernetes (kind)
 

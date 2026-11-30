@@ -27,4 +27,6 @@ check "runtime configuration names $realm" 1 "$(curl -s -m 20 "$url/config.js" |
 check "token issuer" "$url/auth/realms/$realm" "$(curl -s -m 20 "$discovery" | python3 -I -c 'import json,sys;print(json.load(sys.stdin)["issuer"])')"
 # The gateway answers 401 without a token once it is up.
 check "API without token" 401 "$(status "$url/api/v1/donors/me")"
+check "n8n /n8n/" 200 "$(status "$url/n8n/healthz/readiness")"
+check "n8n without login" 401 "$(status "$url/n8n/rest/workflows")"
 exit "$failed"

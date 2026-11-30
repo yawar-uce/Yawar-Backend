@@ -50,11 +50,15 @@ gh secret set SMTP_PASSWORD --env production
    commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
    passwords, generated once) and runs `helm upgrade --install`. The config token and the SMTP password travel in an
    encrypted SSM parameter that is deleted afterwards.
-6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API.
+6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n (up, and closed without login).
 7. **qa-verify** (qa): Active Directory federation (on the node), API end-to-end tests, load test (100 users) and stress
    test (up to 300 users; reported, it does not block). Then it keeps the images as the artifact `verified-images`
    (30 days).
 8. Writes the URL and the Elastic IP to the job summary.
+
+## n8n
+Both environments run n8n at `<URL>/n8n/` with the demo workflow *donor registers → email to the administrator*. How to
+log in, set the recipient and show it working: [deploy/n8n/README.md](../deploy/n8n/README.md).
 
 ## First deployment
 - The ECR repositories are created by step 3, so the `publish` job of Yawar-Frontend fails before it. Merge the

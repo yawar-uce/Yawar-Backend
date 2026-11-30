@@ -23,7 +23,9 @@ spec:
     - host: {{ $host | quote }}
       http:
         paths:
-          {{- range $route := list (list "/auth" "keycloak" 8080) (list "/api" "api-gateway" 8000) (list "/ws" "api-gateway" 8000) (list "/" "web" 8080) }}
+          {{- $routes := list (list "/auth" "keycloak" 8080) (list "/api" "api-gateway" 8000) (list "/ws" "api-gateway" 8000) (list "/" "web" 8080) }}
+          {{- if .Values.n8n.enabled }}{{ $routes = prepend $routes (list "/n8n" "n8n" 8080) }}{{ end }}
+          {{- range $route := $routes }}
           - path: {{ index $route 0 }}
             pathType: Prefix
             backend:

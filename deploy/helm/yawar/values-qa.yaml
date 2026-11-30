@@ -26,5 +26,8 @@ web:
   resources: { requests: { cpu: 10m } }
 mailpit:
   enabled: true
+n8n:                      # sends to Mailpit
+  enabled: true
+  resources: { requests: { cpu: 25m, memory: 448Mi } }
 ingress:
   tls: { enabled: true, clusterIssuer: letsencrypt-prod }

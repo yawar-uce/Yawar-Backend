@@ -2,14 +2,15 @@
 
 Umbrella chart of one Yawar environment (YAW-219): `config-server`, `discovery-service`, `api-gateway` and `ms-donors`
 (shared chart [`../yawar-service`](../yawar-service/README.md), one alias each) plus Keycloak and its realm config Job,
-PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (nginx), Mailpit (qa only) and the Ingress
-(`/` web, `/api` and `/ws` API Gateway, `/auth` Keycloak). Release name `yawar`, one namespace per environment.
+PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (nginx), Mailpit (qa only), n8n
+([demo workflow](../../n8n/README.md)) and the Ingress (`/` web, `/api` and `/ws` API Gateway, `/auth` Keycloak,
+`/n8n` n8n). Release name `yawar`, one namespace per environment.
 
 | Values file | Namespace | Differences |
 |---|---|---|
 | `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit, one replica of everything |
-| `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, email from the Secret `keycloak-smtp` |
-| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration |
+| `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, email (Keycloak and n8n) from the Secret `keycloak-smtp` |
+| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n |
 
 ## Required values
 | Value | Example |
@@ -45,6 +46,7 @@ missing ones with random passwords and never changes an existing one (except `ke
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service |
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
+| `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL`, default `admin@yawar.lab`), its encryption key and broker password |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
 
 ## Realm config Job
