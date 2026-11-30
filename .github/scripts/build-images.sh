@@ -10,6 +10,7 @@
 # Usage: TAG=<sha> .github/scripts/build-images.sh [module ...]    (no arguments = every module)
 #        .github/scripts/build-images.sh --list                      (prints the modules, builds nothing)
 # Env:   TRIVY_IMAGE (default aquasec/trivy:0.70.0, pinned by digest), TRIVY_CACHE_DIR (default ~/.cache/trivy)
+#        BUILD_CACHE_DIR   layer cache of build-stack-images.sh: a module with a folder there is built from it (read only)
 set -euo pipefail
 
 TAG=${TAG:-local}
@@ -52,7 +53,13 @@ for module in "${modules[@]}"; do
   image="yawar/$module:$TAG"
 
   echo "::group::build $image (context: $context)"
-  docker build --pull -f "$dockerfile" -t "$image" "$context"
+  if [ -n "${BUILD_CACHE_DIR:-}" ] && [ -d "$BUILD_CACHE_DIR/$module" ]; then
+    docker buildx inspect yawar-cache >/dev/null 2>&1 || docker buildx create --name yawar-cache --driver docker-container >/dev/null
+    docker buildx build --builder yawar-cache --progress plain --pull --load \
+      --cache-from "type=local,src=$BUILD_CACHE_DIR/$module" -f "$dockerfile" -t "$image" "$context"
+  else
+    docker build --pull -f "$dockerfile" -t "$image" "$context"
+  fi
   echo "::endgroup::"
 
   echo "::group::trivy $image"

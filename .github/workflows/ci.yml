@@ -100,6 +100,13 @@ jobs:
           java-version: '21'
           cache: maven
 
+      # setup-java caches ~/.m2/repository only: without this every run downloads Maven itself from Maven Central.
+      - name: Cache of the Maven distribution
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
       # One reactor build from the root aggregator pom: yawar-platform first, then every service.
       - name: Unit tests
         run: ./mvnw -B -ntp verify -DskipITs -Djacoco.skip=true
@@ -131,6 +138,13 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+
+      # setup-java caches ~/.m2/repository only: without this every run downloads Maven itself from Maven Central.
+      - name: Cache of the Maven distribution
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: Integration, acceptance and contract tests (coverage ≥ 70 %, V-01)
         run: ./mvnw -B -ntp verify
@@ -208,13 +222,31 @@ jobs:
           java-version: '21'
           cache: maven
 
+      # setup-java caches ~/.m2/repository only: without this every run downloads Maven itself from Maven Central.
+      - name: Cache of the Maven distribution
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
       - name: Create deploy/local/.env with random secrets
         run: .github/scripts/e2e-env.sh
+
+      # Same cache as the load job (see there).
+      - name: Cache of the image build layers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          restore-keys: buildx-stack-${{ runner.os }}-
+
+      - name: Build the service images
+        run: .github/scripts/build-stack-images.sh
 
       - name: Start the stack
         run: |
           docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
-            up -d --build --wait --wait-timeout 600 \
+            up -d --no-build --wait --wait-timeout 600 \
             postgres rabbitmq redis keycloak config-server discovery-service ms-donors api-gateway
 
       - name: Import the Keycloak realm
@@ -338,7 +370,15 @@ jobs:
           key: trivy-db-${{ runner.os }}-${{ steps.day.outputs.day }}
           restore-keys: trivy-db-${{ runner.os }}-
 
+      # Layers saved by the e2e and load jobs: the images that have them are built without asking Maven Central.
+      - name: Restore the image build layers
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          restore-keys: buildx-stack-${{ runner.os }}-
+
       - name: Build images and scan them with Trivy
         env:
           TAG: ${{ github.sha }}
-        run: .github/scripts/build-images.sh
+        run: BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/build-images.sh

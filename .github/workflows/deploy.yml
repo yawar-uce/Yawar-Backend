@@ -97,12 +97,21 @@ jobs:
             echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
 
-      # qa: images that ci already pushed for this commit are kept; missing ones are built, scanned and pushed.
+      # Layers saved by ci: the images that have them are built without asking Maven Central.
+      - name: Restore the image build layers
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          restore-keys: buildx-stack-${{ runner.os }}-
+
+      # qa: images already in ECR for this commit are kept; missing ones are built, scanned and pushed.
       - name: Publish the images of this commit
         if: ${{ github.ref_name == 'qa' }}
         env:
           TAG: ${{ github.sha }}
-        run: .github/scripts/push-images.sh
+        run: BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/push-images.sh
 
       - name: Choose the images
         id: images
@@ -181,6 +190,13 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+
+      - name: Cache of the Maven distribution
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: End-to-end tests
         if: ${{ github.ref_name == 'qa' }}
