@@ -1,6 +1,7 @@
 # Yawar local environment: shared infrastructure for development.
 # Use the Makefile at the repository root (`make up`, `make ps`, `make down`, `make reset`).
 # Optional profiles: `platform` (config-server, discovery-service, api-gateway, ms-donors; `make up PROFILE=platform`),
+# `automation` (n8n, YAW-218: `make up PROFILE="platform automation"`, deploy/n8n/README.md),
 # `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
 
 name: ${COMPOSE_PROJECT_NAME:-yawar}
@@ -167,6 +168,63 @@ services:
       timeout: 5s
       retries: 10
       start_period: 5s
+
+  # n8n demo workflow (YAW-218, profile `automation`): http://localhost:5678, login N8N_OWNER_EMAIL /
+  # N8N_OWNER_PASSWORD. DonorRegistered on RabbitMQ -> email to N8N_ADMIN_EMAIL in Mailpit (deploy/n8n/README.md).
+  # n8n-setup creates its queue and its read-only broker user, then exits.
+  n8n-setup:
+    profiles: ["automation"]
+    image: n8nio/n8n:2.49.9
+    restart: "no"
+    entrypoint: ["node", "/opt/yawar/setup.mjs"]
+    environment:
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_USER}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      N8N_RABBITMQ_PASSWORD: ${N8N_RABBITMQ_PASSWORD:-change-me-n8n-rabbitmq}
+    volumes:
+      - ../n8n:/opt/yawar:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  n8n:
+    profiles: ["automation"]
+    image: n8nio/n8n:2.49.9
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "node", "/opt/yawar/start.mjs"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change-me-n8n-encryption-key}
+      N8N_INSTANCE_OWNER_EMAIL: ${N8N_OWNER_EMAIL:-admin@yawar.lab}
+      N8N_OWNER_PASSWORD: ${N8N_OWNER_PASSWORD:-Change-me-n8n-1}
+      N8N_RABBITMQ_PASSWORD: ${N8N_RABBITMQ_PASSWORD:-change-me-n8n-rabbitmq}
+      RABBITMQ_VHOST: yawar-dev
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_ADMIN: ${N8N_ADMIN_EMAIL:-staff@yawar.lab}
+      N8N_SECURE_COOKIE: "false"            # plain HTTP on localhost
+      N8N_PUBLIC_API_DISABLED: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      GENERIC_TIMEZONE: America/Guayaquil
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ../n8n:/opt/yawar:ro
+    depends_on:
+      n8n-setup:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz/readiness >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
 
   # Local observability: OpenTelemetry Collector + Grafana with Tempo (traces), Loki (logs) and
   # Prometheus (metrics) in one container. Services export OTLP to localhost:4317 (gRPC) / 4318 (HTTP).
@@ -373,3 +431,4 @@ volumes:
   mailpit-data:
   otel-lgtm-data:
   samba-ad-data:
+  n8n-data:

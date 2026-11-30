@@ -71,7 +71,7 @@ channels:
 operations:
   publishDonorRegistered:
     action: send
-    summary: Publish DonorRegistered (consumers ms-traceability, ms-analytics)
+    summary: Publish DonorRegistered (consumers ms-traceability, ms-analytics; n8n demo workflow, queue n8n.donor-registered)
     channel:
       $ref: '#/channels/donorRegistered'
     messages:

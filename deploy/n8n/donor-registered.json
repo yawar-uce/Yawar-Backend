@@ -1,0 +1,76 @@
+{
+  "id": "yawarDonorReg001",
+  "name": "Notify staff when a donor registers",
+  "active": false,
+  "nodes": [
+    {
+      "id": "6f0c1a52-1b7e-4a43-9d0e-0d9b1f7a1001",
+      "name": "DonorRegistered",
+      "type": "n8n-nodes-base.rabbitmqTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "queue": "n8n.donor-registered",
+        "options": {
+          "acknowledge": "executionFinishes",
+          "jsonParseBody": true,
+          "onlyContent": true,
+          "parallelMessages": 5
+        }
+      },
+      "credentials": { "rabbitmq": { "id": "yawarRabbitMq001", "name": "Yawar RabbitMQ" } }
+    },
+    {
+      "id": "6f0c1a52-1b7e-4a43-9d0e-0d9b1f7a1002",
+      "name": "Format message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [260, 0],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "subject",
+              "name": "subject",
+              "type": "string",
+              "value": "Yawar: new donor registered"
+            },
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "=New donor registered: {{ $json.payload.donorId }} at {{ $json.occurredAt }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6f0c1a52-1b7e-4a43-9d0e-0d9b1f7a1003",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [520, 0],
+      "parameters": {
+        "fromEmail": "__MAIL_FROM__",
+        "toEmail": "__ADMIN_EMAIL__",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": { "appendAttribution": false }
+      },
+      "credentials": { "smtp": { "id": "yawarSmtp0000001", "name": "Yawar SMTP" } }
+    }
+  ],
+  "connections": {
+    "DonorRegistered": { "main": [[{ "node": "Format message", "type": "main", "index": 0 }]] },
+    "Format message": { "main": [[{ "node": "Send Email", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {}
+}
