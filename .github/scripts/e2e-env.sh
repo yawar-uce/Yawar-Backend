@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Creates deploy/local/.env for the E2E run in CI from .env.example: every placeholder secret (change-me-*, CHANGE_ME)
 # gets a random value, which is registered as a masked value of the GitHub log. Values are never printed.
+# A placeholder written "Change-me..." asks for a password with upper case, lower case and a digit (n8n owner).
 # The config repository is the folder deploy/local/e2e-config of this repo (yawar-uce/yawar-config is private).
 # Usage: .github/scripts/e2e-env.sh [env-file-to-write]   (default deploy/local/.env)
 set -euo pipefail
@@ -14,8 +15,11 @@ while IFS= read -r line || [ -n "$line" ]; do
   if [[ $line =~ ^([A-Z0-9_]+)=(.*)$ ]]; then
     key=${BASH_REMATCH[1]}
     value=${BASH_REMATCH[2]}
-    if [[ $value == change-me* || $value == CHANGE_ME* ]]; then
+    if [[ ${value,,} == change-me* || ${value,,} == change_me* ]]; then
       secret=$(openssl rand -hex 16)
+      if [[ $value == Change-me* ]]; then
+        secret="Yw-$secret-7"
+      fi
       if [ -n "${GITHUB_ACTIONS:-}" ]; then
         echo "::add-mask::$secret"
       fi
