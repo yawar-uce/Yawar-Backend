@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Docker image of every module that has a Dockerfile and scans it with Trivy (V-03).
+# Builds the Docker image of every module that has a Dockerfile (plus samba-ad, in deploy/ad) and scans it with
+# Trivy (V-03).
 # A HIGH or CRITICAL vulnerability with a fix available fails the script.
 #
 # Build context: the repository root when the Dockerfile copies yawar-platform (COPY/ADD, any flags, e.g.
@@ -7,6 +8,7 @@
 # ECR is done by the CD workflow (YAW-16), not here.
 #
 # Usage: TAG=<sha> .github/scripts/build-images.sh [module ...]    (no arguments = every module)
+#        .github/scripts/build-images.sh --list                      (prints the modules, builds nothing)
 # Env:   TRIVY_IMAGE (default aquasec/trivy:0.70.0, pinned by digest), TRIVY_CACHE_DIR (default ~/.cache/trivy)
 set -euo pipefail
 
@@ -16,10 +18,25 @@ TRIVY_IMAGE=${TRIVY_IMAGE:-aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb
 TRIVY_CACHE_DIR=${TRIVY_CACHE_DIR:-$HOME/.cache/trivy}
 mkdir -p "$TRIVY_CACHE_DIR"
 
+# Images whose Dockerfile is not in a top-level module folder: image name -> folder.
+declare -A elsewhere=([samba-ad]=deploy/ad)
+
+list=false
+if [ "${1:-}" = --list ]; then
+  list=true
+  shift
+fi
 if [ $# -gt 0 ]; then
   modules=("$@")
 else
-  mapfile -t modules < <(for f in */Dockerfile; do [ -f "$f" ] && dirname "$f"; done)
+  mapfile -t modules < <(
+    for f in */Dockerfile; do if [ -f "$f" ]; then dirname "$f"; fi; done
+    for m in "${!elsewhere[@]}"; do if [ -f "${elsewhere[$m]}/Dockerfile" ]; then echo "$m"; fi; done
+  )
+fi
+if $list; then
+  if [ ${#modules[@]} -gt 0 ]; then printf '%s\n' "${modules[@]}"; fi
+  exit 0
 fi
 if [ ${#modules[@]} -eq 0 ]; then
   echo "No module has a Dockerfile yet: nothing to build."
@@ -28,9 +45,10 @@ fi
 
 failed=()
 for module in "${modules[@]}"; do
-  dockerfile="$module/Dockerfile"
+  dir=${elsewhere[$module]:-$module}
+  dockerfile="$dir/Dockerfile"
   [ -f "$dockerfile" ] || { echo "::error::$dockerfile not found"; exit 2; }
-  if grep -qE '^(COPY|ADD)( --[^ ]+)* (\./)?yawar-platform' "$dockerfile"; then context=.; else context=$module; fi
+  if grep -qE '^(COPY|ADD)( --[^ ]+)* (\./)?yawar-platform' "$dockerfile"; then context=.; else context=$dir; fi
   image="yawar/$module:$TAG"
 
   echo "::group::build $image (context: $context)"

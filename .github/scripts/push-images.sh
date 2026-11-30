@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publishes the image of every module with a Dockerfile to Amazon ECR as yawar/<module>:<commit SHA> (YAW-16).
+# Publishes every image of build-images.sh --list (the modules with a Dockerfile and samba-ad) to Amazon ECR as
+# yawar/<module>:<commit SHA> (YAW-16).
 # For each module:
 #   1. the tag already exists (ECR tags are immutable): nothing to do, so the job can be re-run;
 #   2. otherwise it is built and scanned by build-images.sh and then pushed: a finding blocks the push (V-03).
@@ -17,7 +18,9 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [ $# -gt 0 ]; then
   modules=("$@")
 else
-  mapfile -t modules < <(for f in */Dockerfile; do [ -f "$f" ] && dirname "$f"; done)
+  list=$("$script_dir/build-images.sh" --list)
+  modules=()
+  if [ -n "$list" ]; then mapfile -t modules <<<"$list"; fi
 fi
 if [ ${#modules[@]} -eq 0 ]; then
   echo "No module has a Dockerfile yet: nothing to publish."
