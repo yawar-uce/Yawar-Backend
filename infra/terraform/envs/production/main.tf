@@ -6,4 +6,6 @@ module "cluster" {
   bastion    = true
   admin_cidr = var.admin_cidr
   key_name   = var.key_name
+
+  downloads_bucket = var.downloads_bucket
 }

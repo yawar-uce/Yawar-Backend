@@ -56,3 +56,8 @@ variable "ecr_repositories" {
   type    = set(string)
   default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "samba-ad", "web"]
 }
+
+variable "downloads_bucket" {
+  type        = string
+  description = "Existing private S3 bucket of the downloads, created by ../../bootstrap-downloads.sh (not by Terraform)."
+}
