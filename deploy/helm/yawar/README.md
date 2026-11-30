@@ -36,7 +36,8 @@ scripts, AD seed and users): edit the originals. Check out the repository with s
 ## Secrets
 The chart reads these Secrets and creates only `samba-ad-tls` (lab CA of the directory, generated on the first install
 and kept; Keycloak trusts it). [`create-secrets.sh <qa|production> [namespace]`](create-secrets.sh) generates the
-missing ones with random passwords and never changes an existing one (except `n8n-smtp` and `keycloak-smtp`).
+missing ones with random passwords and never changes an existing one (except `n8n-smtp`, `keycloak-smtp` and the n8n
+login when it is given).
 
 | Secret | Content |
 |---|---|
@@ -47,7 +48,7 @@ missing ones with random passwords and never changes an existing one (except `n8
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service |
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
-| `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL`, default `admin@yawar.lab`), its encryption key and broker password |
+| `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
 
 ## Realm config Job

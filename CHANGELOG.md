@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- The n8n login of qa and production comes from the environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD`, checked against the password rules of n8n before deploying and applied to the existing owner (YAW-218).
 - n8n in qa and production sends real email through `smtp.gmail.com:587` (Secret `n8n-smtp` from the environment secrets `SMTP_USER` / `SMTP_PASSWORD`) to the address in the secret `N8N_ADMIN_EMAIL`; the deployment requires the three in both environments and pauses the notifications during the qa tests. Keycloak in qa keeps Mailpit (YAW-218).
 - The qa promotion is blocked by a 50-user load test (`PROFILE=gate`); the 100-user and stress tests are reported. CI and the qa deployment cache the Maven distribution and the image build layers against Maven Central failures (YAW-48).
 - n8n in local (compose profile `automation`), qa and production (`<URL>/n8n/`, login from the Secret `n8n-secrets`) with the demo workflow *DonorRegistered → email to the administrator*, imported on start (YAW-218).
@@ -46,5 +47,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Repository layout: one top-level folder per module (`yawar-platform/`, `config-server/`, `discovery-service/`, `api-gateway/`, `ms-<name>/`) instead of `services/` and `libs/`; root aggregator `pom.xml` with Maven wrapper 3.9.16; CI builds everything with `./mvnw verify`; Makefile targets build/test/test-it/acceptance/contract/coverage with `S=<folder>` (YAW-11).
 
 ### Fixed
+- `ADMIN_CIDR` is an environment secret, so the public run logs no longer show the address of the administrator (YAW-219).
 - The E2E test of unknown routes no longer fails in qa: behind the Ingress `/fallback/**` is answered by the web app, not by the gateway (YAW-47).
 - The first deployment no longer fails on `s3:GetBucketObjectLockConfiguration` (denied by AWS Academy): the downloads bucket is created by `bootstrap-downloads.sh`, now versioned, and Terraform forgets it without deleting it (YAW-219).

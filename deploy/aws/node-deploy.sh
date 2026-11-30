@@ -32,12 +32,13 @@ kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=baseline app.ku
 
 # Secrets given by CI: read into variables only.
 input=$(aws ssm get-parameter --name "$INPUT_PARAMETER" --with-decryption --query Parameter.Value --output text)
-for name in CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL; do
+for name in CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N8N_OWNER_EMAIL \
+  N8N_OWNER_PASSWORD; do
   value=$(printf '%s' "$input" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""), end="")' "$name")
   export "$name=$value"
 done
 "$SRC_DIR/deploy/helm/yawar/create-secrets.sh" "$ENVIRONMENT" "$NS"
-unset input CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL
+unset input CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD
 
 values=$([ "$ENVIRONMENT" = production ] && echo prod || echo qa)
 chart=$SRC_DIR/deploy/helm/yawar

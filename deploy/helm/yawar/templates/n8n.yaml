@@ -38,6 +38,10 @@ spec:
         checksum/files: {{ toYaml $files | sha256sum }}
         # Restarts n8n on every new deployment, so changed Secrets (keycloak-smtp) are read again.
         yawar/revision: {{ .Values.global.image.tag | quote }}
+        # A new login restarts n8n, which applies it to its owner account.
+        {{- with lookup "v1" "Secret" .Release.Namespace "n8n-secrets" }}
+        checksum/login: {{ toYaml .data | sha256sum }}
+        {{- end }}
         {{- with .Values.n8n.smtpSecret }}
         {{- with lookup "v1" "Secret" $.Release.Namespace . }}
         # A new email account or recipient restarts n8n too (empty with "helm template", which reads no cluster).
