@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- CI job `load` no longer fails with about half of the requests rejected when the stack is slow to start (the warm-up waits for 25 successful calls in a row), and caches its image build layers against Maven Central 429s (YAW-48).
 - Terraform for AWS Academy (YAW-219, YAW-22): module `yawar-k8s` (kubeadm on EC2, Elastic IP, ECR, private downloads bucket, ingress-nginx and cert-manager), environments `qa` (one t3.large) and `production` (three nodes, bastion, nightly stop), state bucket bootstrap, `make tf-check` and CI job `terraform`; the qa CPU requests fit one node.
 - The chart configures the web container at start (`API_URL`, `KEYCLOAK_URL`, `REALM`, `CLIENT_ID` per environment) and uses the nginx configuration of the web image (YAW-17).
 - CI fails when a tracked shell script is not executable; `kind-up.sh`, `push-images.sh` and `aws-secrets.sh` have the bit again (YAW-16).

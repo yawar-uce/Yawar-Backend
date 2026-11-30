@@ -281,8 +281,9 @@ jobs:
       - name: Pull k6
         run: make load-pull
 
+      # Users, warm-up (up to 150 s), one minute of load and clean-up.
       - name: Smoke load test (k6)
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: make load PROFILE=smoke
 
       - name: Load summary
