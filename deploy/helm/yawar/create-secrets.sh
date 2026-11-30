@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Creates the Kubernetes Secrets of the chart deploy/helm/yawar in a namespace, once: an existing Secret is never
+# changed, and passwords shared by several Secrets are read back from the ones that exist. Passwords are generated
+# here, travel only on stdin and are never printed.
+#
+# Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
+# Env:   KUBE_CONTEXT      kubectl context (default: the current one)
+#        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
+#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   production: creates or replaces keycloak-smtp
+#        N8N_OWNER_EMAIL   login of n8n, stored when n8n-secrets is created (default admin@yawar.lab)
+set -euo pipefail
+
+env=${1:-}
+case $env in qa | production) ;; *) echo "usage: $0 <qa|production> [namespace]" >&2; exit 2 ;; esac
+ns=${2:-yawar-$env}
+here=$(cd "$(dirname "$0")" && pwd)
+users_csv=$here/../../ad/users.csv
+
+k() { kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} -n "$ns" "$@"; }
+
+exists() { local out; out=$(k get secret "$1" --ignore-not-found -o name) || exit 1; [ -n "$out" ]; }
+
+# Value of <key> in <secret> if that Secret exists, otherwise <fallback>.
+keep() { # <secret> <key> <fallback>
+  local value=""
+  if exists "$1"; then
+    value=$(k get secret "$1" -o "go-template={{index .data \"$2\" | base64decode}}")
+  fi
+  printf '%s' "${value:-$3}"
+}
+
+random() { local r; r=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 || true); printf '%s' "$r"; }
+ad_password() { printf 'Yw%s-7a' "$(random | head -c 16)"; } # upper, lower, digit, symbol (AD and n8n rules)
+
+manifest() { # <name> KEY VALUE ...
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  labels:\n    app.kubernetes.io/part-of: yawar\ndata:\n' "$1"
+  shift
+  while [ $# -gt 1 ]; do
+    printf '  %s: "%s"\n' "$1" "$(printf '%s' "$2" | base64 | tr -d '\n')"
+    shift 2
+  done
+}
+
+create() { # <name> KEY VALUE ...
+  if exists "$1"; then echo "secret $1: kept"; return; fi
+  manifest "$@" | k create -f - >/dev/null
+  echo "secret $1: created"
+}
+
+pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
+donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
+keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
+rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
+redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
+config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
+config_admin=$(keep config-server-secrets CONFIG_ADMIN_PASSWORD "$(random)")
+eureka=$(keep discovery-service-secrets EUREKA_PASSWORD "$(random)")
+keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
+
+create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
+  DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
+  KEYCLOAK_DB_NAME keycloak KEYCLOAK_DB_USER keycloak KEYCLOAK_DB_PASSWORD "$keycloak_db"
+create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
+create redis-secrets REDIS_PASSWORD "$redis"
+create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
+
+if exists samba-ad-secrets; then
+  echo "secret samba-ad-secrets: kept"
+else
+  svc=$(ad_password)
+  passwords="SVC_KEYCLOAK=$svc"
+  while IFS=';' read -r user _; do
+    case $user in '' | \#*) continue ;; esac
+    key=${user//./_}
+    passwords+=$'\n'"${key^^}=$(ad_password)"
+  done <"$users_csv"
+  create samba-ad-secrets AD_ADMIN_PASSWORD "$(ad_password)" SVC_KEYCLOAK "$svc" passwords.env "$passwords"$'\n'
+fi
+
+create config-server-secrets CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" \
+  CONFIG_ADMIN_USER config-admin CONFIG_ADMIN_PASSWORD "$config_admin" CONFIG_GIT_TOKEN "${CONFIG_GIT_TOKEN:-}" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit"
+create discovery-service-secrets EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config"
+create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
+  DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create n8n-secrets N8N_ENCRYPTION_KEY "$(random)" N8N_OWNER_EMAIL "${N8N_OWNER_EMAIL:-admin@yawar.lab}" \
+  N8N_OWNER_PASSWORD "$(ad_password)" N8N_RABBITMQ_PASSWORD "$(random)"
+
+if [ "$env" = production ]; then
+  if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
+    verb=create
+    if exists keycloak-smtp; then verb=replace; fi
+    manifest keycloak-smtp KC_SMTP_HOST smtp.gmail.com KC_SMTP_PORT 587 KC_SMTP_FROM "${SMTP_FROM:-$SMTP_USER}" \
+      KC_SMTP_USER "$SMTP_USER" KC_SMTP_PASSWORD "$SMTP_PASSWORD" | k "$verb" -f - >/dev/null
+    echo "secret keycloak-smtp: ${verb}d"
+  elif exists keycloak-smtp; then
+    echo "secret keycloak-smtp: kept"
+  else
+    echo "keycloak-smtp is missing: set SMTP_USER and SMTP_PASSWORD (deploy/keycloak/README.md, \"Production email\")." >&2
+    exit 1
+  fi
+fi

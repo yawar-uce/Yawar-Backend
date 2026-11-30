@@ -1,0 +1,33 @@
+# qa (AWS account A, namespace yawar-qa): single-node cluster, test mailbox.
+global:
+  env: qa
+discovery-service:
+  env:
+    EUREKA_SELF_PRESERVATION: "false"     # pods are replaced often on one node
+  resources: { requests: { cpu: 25m } }
+# CPU requests: one t3.large has 2 vCPU and Kubernetes itself requests about 1.2 of them. Limits are unchanged.
+config-server:
+  resources: { requests: { cpu: 25m } }
+api-gateway:
+  resources: { requests: { cpu: 50m } }
+ms-donors:
+  resources: { requests: { cpu: 50m } }
+postgres:
+  resources: { requests: { cpu: 50m } }
+rabbitmq:
+  resources: { requests: { cpu: 50m } }
+redis:
+  resources: { requests: { cpu: 10m } }
+keycloak:
+  resources: { requests: { cpu: 100m } }
+sambaAd:
+  resources: { requests: { cpu: 50m } }
+web:
+  resources: { requests: { cpu: 10m } }
+mailpit:
+  enabled: true
+n8n:                      # sends to Mailpit
+  enabled: true
+  resources: { requests: { cpu: 25m, memory: 448Mi } }
+ingress:
+  tls: { enabled: true, clusterIssuer: letsencrypt-prod }

@@ -1,0 +1,71 @@
+# ms-donors
+
+Donor profile, consents (LOPDP) and eligibility — YAW-DOC-07 §7.3.1, EP-01. Spring Boot 4.1, Java 21, port **8081**,
+database `donors_db` (PostgreSQL). `GET /donors/me` exists (HU-01, YAW-37); the rest arrives with HU-02..HU-05 (YAW-38..41).
+
+| Documented | Value |
+|---|---|
+| Tables | `donor` (blood type as AES-GCM ciphertext + key id, `version` for If-Match), `consent` (one active per purpose), `last_donation` (projection of DonationRecorded), `outbox`, `inbox` |
+| Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` |
+| Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked, PersonalDataAccessed (outbox) |
+| Consumes | DonationRecorded (inbox, `BaseConsumer`) |
+
+## `GET /api/v1/donors/me` (HU-01)
+Returns the caller's donor profile (role `donor`; the profile is found by the token's `sub`, never by an id in the
+path). The **first call creates it** from the access token: claim `privacy_consent` must be `accepted` (Keycloak
+emits a list), otherwise `422 application/problem+json` and nothing is stored. Creation inserts the donor, a
+`DATA_PROCESSING` consent (policy version `yawar.privacy.policy-version`, default `2026-1`) and the outbox event
+`donors.donor.registered` (IDs only) in one transaction; concurrent first calls create exactly one of each.
+The response has `ETag: "<version>"`; `If-None-Match` with it answers `304`.
+```bash
+curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN"
+# 200 {"id":"…","profileComplete":false,"consents":[{"purpose":"DATA_PROCESSING","policyVersion":"2026-1","grantedAt":"…"}]}
+curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" -H 'If-None-Match: "0"'   # 304
+```
+
+## Contracts (RNF-10, V-02)
+| Contract | File | Checked by |
+|---|---|---|
+| OpenAPI 3 (REST; consents are returned inside `GET /donors/me`) | `docs/openapi/ms-donors.yaml` | `DonorsOpenApiContractIT` compares it with the served `/v3/api-docs`; Redocly lint in CI |
+| AsyncAPI 3 (`yawar.events`: `donors.donor.registered`; planned `donors.profile.completed`, `donors.consent.revoked`) | `docs/asyncapi/ms-donors.yaml` | `DonorRegisteredSchemaContractIT` validates the real outbox payload against its schema; AsyncAPI CLI validate in CI |
+
+```bash
+make contract S=ms-donors                          # run the contract tests (Docker must be running)
+make contract S=ms-donors CONTRACT_UPDATE=true     # after an intended API change: rewrite docs/openapi/ms-donors.yaml, then commit it
+npx --yes @redocly/cli@2.83.0 lint docs/openapi/ms-donors.yaml --max-problems=0   # same lint as CI
+npx --yes @asyncapi/cli@6.3.1 validate docs/asyncapi/ms-donors.yaml
+```
+On a mismatch the served spec is written to `ms-donors/target/openapi-actual.yaml`. The AsyncAPI file is edited by hand.
+Swagger UI: `http://localhost:8081/swagger-ui/index.html` (disabled in Kubernetes).
+
+## Layout (hexagonal)
+```
+src/main/java/ec/yawar/donors/
+  domain/          aggregates, Donor, Consent, DonorRegistered, value objects — plain Java, checked by ArchitectureTest
+  application/     use cases and ports
+  infrastructure/  persistence, outbox, consumers, security (Keycloak realm roles → ROLE_*)
+  interfaces/      REST controllers, OpenAPI definition
+src/main/resources/db/migration/V1__init.sql   (outbox/inbox: yawar-platform V0_1)
+```
+
+## Runtime
+- **Configuration:** from config-server (`CONFIG_SERVER_URL`, `yawar-config/ms-donors.yml`, profile `YAWAR_ENV`);
+  required in Kubernetes (`CONFIG_IMPORT_MODE=""`, `CONFIG_FAIL_FAST=true`: a pod without configuration does not
+  start) and optional locally.
+- **Registry:** registers in Eureka with its IP (`prefer-ip-address: true`).
+- **Security:** Keycloak JWT, issuer `KEYCLOAK_ISSUER_URI`, keys from `KEYCLOAK_JWK_SET_URI`, audience `yawar-api`;
+  `/api/v1/donors/**` needs the `donor` role, everything else except probes and OpenAPI is denied.
+- **Database:** HikariCP 10 connections, `statement_timeout` 5 s, `lock_timeout` 2 s; schema only through Flyway
+  (`ddl-auto: validate`).
+- **Probes:** `/health/live`, `/health/ready` (PostgreSQL + RabbitMQ). **OpenAPI:** `/v3/api-docs`,
+  Swagger UI at `/swagger-ui/index.html` (disabled in Kubernetes).
+- **Observability:** OTLP traces and metrics to `OTEL_EXPORTER_OTLP_ENDPOINT` (Grafana otel-lgtm locally); logs are
+  ECS JSON on stdout; `X-Correlation-Id` in every response.
+
+## Build and run
+```bash
+make test S=ms-donors        # unit: value objects, role converter, ArchUnit hexagonal rules
+make test-it S=ms-donors     # Testcontainers PostgreSQL 16 + RabbitMQ 4.2 (Docker must be running)
+make coverage S=ms-donors    # all tests + 70 % gate, prints the JaCoCo report path
+make up PROFILE=platform     # image built from the repo root (docker build -f ms-donors/Dockerfile .)
+```

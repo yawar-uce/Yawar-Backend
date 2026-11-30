@@ -1,0 +1,111 @@
+# TLS of the lab directory: generated on the first install and kept (Keycloak trusts this CA).
+{{- $tls := lookup "v1" "Secret" .Release.Namespace "samba-ad-tls" }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: samba-ad-tls
+  labels: {{- include "yawar.labels" "samba-ad" | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+{{- if $tls }}
+  {{- toYaml $tls.data | nindent 2 }}
+{{- else }}
+  {{- $ca := genCA "Yawar Lab AD CA" 3650 }}
+  {{- $cert := genSignedCert "samba-ad.yawar.lab" (list "127.0.0.1") (list "samba-ad" "samba-ad.yawar.lab" "localhost") 3650 $ca }}
+  ca.pem: {{ $ca.Cert | b64enc }}
+  cert.pem: {{ $cert.Cert | b64enc }}
+  key.pem: {{ $cert.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: samba-ad-seed
+  labels: {{- include "yawar.labels" "samba-ad" | nindent 4 }}
+data:
+  seed-users.sh: |
+    {{- .Files.Get "files/ad/seed-users.sh" | required "files/ad is empty" | nindent 4 }}
+  users.csv: |
+    {{- .Files.Get "files/ad/users.csv" | required "files/ad is empty" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: samba-ad
+  labels: {{- include "yawar.labels" "samba-ad" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: samba-ad }
+  ports: [{ name: ldaps, port: 636 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: samba-ad
+  labels: {{- include "yawar.labels" "samba-ad" | nindent 4 }}
+spec:
+  serviceName: samba-ad
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: samba-ad }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "samba-ad" | nindent 8 }}
+      annotations:
+        checksum/seed: {{ print (.Files.Get "files/ad/seed-users.sh") (.Files.Get "files/ad/users.csv") | sha256sum }}
+    spec:
+      hostname: samba-ad
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: samba-ad
+          image: {{ include "yawar.image" (dict "root" . "image" .Values.sambaAd.image) | quote }}
+          # Domain controller in the foreground; the 10 staff users are seeded next to it (idempotent) with the
+          # passwords of the Secret samba-ad-secrets.
+          command: ["bash", "-c"]
+          args:
+            - |
+              rm -f /tmp/seed.done
+              (
+                mkdir -p /tmp/ad-secrets
+                install -m 600 /opt/yawar/ad-passwords/passwords.env /tmp/ad-secrets/passwords.env || exit 1
+                until AD_LOCAL=1 AD_SECRETS_DIR=/tmp/ad-secrets bash /opt/yawar/ad/seed-users.sh; do
+                  echo "yawar: directory seed failed, retrying" >&2; sleep 10
+                done
+                touch /tmp/seed.done
+              ) &
+              exec /usr/local/bin/entrypoint.sh
+          ports: [{ containerPort: 636 }]
+          env:
+            - { name: AD_REALM, value: YAWAR.LAB }
+            - { name: AD_DOMAIN, value: YAWAR }
+            {{- include "yawar.secretEnv" (list "AD_ADMIN_PASSWORD" "samba-ad-secrets" "AD_ADMIN_PASSWORD") | nindent 12 }}
+          startupProbe:
+            tcpSocket: { port: 636 }
+            periodSeconds: 5
+            failureThreshold: 60
+          # Ready only once the users exist.
+          readinessProbe:
+            exec: { command: ["bash", "-c", "test -f /tmp/seed.done && exec 3<>/dev/tcp/127.0.0.1/636"] }
+            periodSeconds: 10
+          resources: {{- toYaml .Values.sambaAd.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/samba }
+            - { name: tls, mountPath: /var/lib/samba/tls, readOnly: true }
+            - { name: seed, mountPath: /opt/yawar/ad, readOnly: true }
+            - { name: passwords, mountPath: /opt/yawar/ad-passwords, readOnly: true }
+      volumes:
+        - name: tls
+          secret: { secretName: samba-ad-tls, defaultMode: 0600 }
+        - name: seed
+          configMap: { name: samba-ad-seed }
+        - name: passwords
+          secret:
+            secretName: samba-ad-secrets
+            defaultMode: 0400
+            items: [{ key: passwords.env, path: passwords.env }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.sambaAd.storage }} } }
