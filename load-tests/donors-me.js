@@ -210,18 +210,24 @@ function loginAll(users, secret) {
   return sessions;
 }
 
-// The gateway answers 401 until it knows its routes, so readiness is proven with a real call (like E2eEnvironment):
-// a throwaway donor calls /donors/me until ms-donors answers 200 (up to 90 s, so the CI step stays within 3 minutes).
+// The gateway answers 401 until it knows its routes and 503 until it finds ms-donors, so readiness is proven with real
+// calls: a throwaway donor calls /donors/me until WARMUP_SUCCESSES calls in a row answer 200. One 200 is not enough:
+// the earlier 503s stay in the window of the gateway's circuit breaker (20 calls), which then opens during the test and
+// answers 503 for 30 s. 25 successes in a row push them out, or let an open breaker close again.
+const WARMUP_SUCCESSES = 25;
+const WARMUP_TIMEOUT_S = 150;
 function awaitDonorsReachable(token) {
-  const deadline = Date.now() + 90 * 1000;
+  const deadline = Date.now() + WARMUP_TIMEOUT_S * 1000;
   let last = -1;
+  let successes = 0;
   while (Date.now() < deadline) {
     const res = http.get(`${GATEWAY_URL}/api/v1/donors/me`, { headers: { Authorization: `Bearer ${token}` }, tags: { api: 'warmup' } });
     last = res.status;
-    if (last === 200) return;
-    sleep(2);
+    successes = last === 200 ? successes + 1 : 0;
+    if (successes === WARMUP_SUCCESSES) return;
+    sleep(last === 200 ? 0.2 : 2);   // stays under the rate limit of 60 requests/minute (burst 60)
   }
-  throw new Error(`GET ${GATEWAY_URL}/api/v1/donors/me never returned 200 in 90 s (last status ${last}): is ms-donors registered in Eureka and the realm imported?`);
+  throw new Error(`GET ${GATEWAY_URL}/api/v1/donors/me did not answer 200 ${WARMUP_SUCCESSES} times in a row in ${WARMUP_TIMEOUT_S} s (last status ${last}): is ms-donors registered in Eureka and the realm imported?`);
 }
 
 function cleanup(ctx) {

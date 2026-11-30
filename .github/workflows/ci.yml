@@ -268,10 +268,22 @@ jobs:
       - name: Create deploy/local/.env with random secrets
         run: .github/scripts/e2e-env.sh
 
+      # Maven runs inside the image builds: the cached layers hold Maven and the dependencies, so Maven Central is only
+      # asked again when a pom.xml, the wrapper or a Dockerfile changes (it answers 429 to busy runner addresses).
+      - name: Cache of the image build layers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          restore-keys: buildx-stack-${{ runner.os }}-
+
+      - name: Build the service images
+        run: .github/scripts/build-stack-images.sh
+
       - name: Start the stack
         run: |
           docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
-            up -d --build --wait --wait-timeout 600 \
+            up -d --no-build --wait --wait-timeout 600 \
             postgres rabbitmq redis keycloak config-server discovery-service ms-donors api-gateway
 
       - name: Import the Keycloak realm
@@ -281,8 +293,9 @@ jobs:
       - name: Pull k6
         run: make load-pull
 
+      # Users, warm-up (up to 150 s), one minute of load and clean-up.
       - name: Smoke load test (k6)
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: make load PROFILE=smoke
 
       - name: Load summary
