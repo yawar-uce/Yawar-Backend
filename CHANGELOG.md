@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- Terraform for AWS Academy (YAW-219, YAW-22): module `yawar-k8s` (kubeadm on EC2, Elastic IP, ECR, private downloads bucket, ingress-nginx and cert-manager), environments `qa` (one t3.large) and `production` (three nodes, bastion, nightly stop), state bucket bootstrap, `make tf-check` and CI job `terraform`; the qa CPU requests fit one node.
 - The chart configures the web container at start (`API_URL`, `KEYCLOAK_URL`, `REALM`, `CLIENT_ID` per environment) and uses the nginx configuration of the web image (YAW-17).
 - CI fails when a tracked shell script is not executable; `kind-up.sh`, `push-images.sh` and `aws-secrets.sh` have the bit again (YAW-16).
 - `publish` also builds, scans and pushes `yawar/samba-ad` (the image now installs the Debian security fixes); `make aws-secrets ENV=qa|production` loads the lab credentials into that GitHub environment, for `qa` in the backend and frontend repositories (YAW-16).
