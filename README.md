@@ -68,7 +68,7 @@ Runs on every pull request and push to `dev`, `qa` and `production`:
 
 | Job | Steps | Gate |
 |---|---|---|
-| `security` | gitleaks (whole history), Trivy filesystem scan | secrets, HIGH/CRITICAL dependency with a fix (V-03) |
+| `security` | gitleaks (whole history), Trivy filesystem scan; `check-executable-scripts.sh` requires mode 100755 on every tracked `*.sh` | secrets, HIGH/CRITICAL dependency with a fix (V-03); a shell script without the executable bit |
 | `unit` (UT) | `./mvnw verify -DskipITs -Djacoco.skip=true`: surefire `*Test` of every module; results table in the job page, JUnit XML artifact `unit-test-reports` | test failures |
 | `functional` (FT) | `./mvnw verify`: failsafe `*IT`, `*AcceptanceIT`, `*ContractIT` with Testcontainers (the cheap unit tests run again so JaCoCo merges both); results table, coverage table, artifacts `functional-test-reports` and `coverage-reports` | test failures, coverage < 70 % per module (V-01) |
 | `ci` | the required status check: passes only if `security`, `unit` and `functional` succeeded (it reports a failure, not "skipped", when one fails) | gate |
