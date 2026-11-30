@@ -46,7 +46,7 @@ protocol mappers and default scopes **copied from `yawar-web` at run time** (API
 | `e2e_gateway_userWithoutDonorRole_returns403` | valid token without role `donor` -> 403 |
 | `e2e_gateway_corsPreflightFromMobileOrigin_allowed` | `OPTIONS` with `Origin: capacitor://localhost` -> 200 and the origin echoed |
 | `e2e_gateway_corsPreflightFromUnknownOrigin_rejected` | other origin -> 403, no `Access-Control-Allow-Origin` |
-| `e2e_gateway_unknownRoute_isDenied` | unlisted path -> 401 without token, 403 with a donor token (also `/fallback/**`) |
+| `e2e_gateway_unknownRoute_isDenied` | `/api/v1/does-not-exist` -> 401 without token, 403 with a donor token. `/fallback/**` -> 403 from the gateway; behind an Ingress (`KEYCLOAK_URL` below `GATEWAY_URL`, as in qa) it is the web app that answers (200 HTML), because only `/api`, `/ws` and `/auth` leave the web |
 
 Not covered yet: the `DonorRegistered` event on RabbitMQ (`yawar.events` has no queue bound to it until a consumer
 exists; the outbox row is already checked by `Hu01Sc1AcceptanceIT` in ms-donors).

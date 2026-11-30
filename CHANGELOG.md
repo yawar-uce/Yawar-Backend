@@ -45,4 +45,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Repository layout: one top-level folder per module (`yawar-platform/`, `config-server/`, `discovery-service/`, `api-gateway/`, `ms-<name>/`) instead of `services/` and `libs/`; root aggregator `pom.xml` with Maven wrapper 3.9.16; CI builds everything with `./mvnw verify`; Makefile targets build/test/test-it/acceptance/contract/coverage with `S=<folder>` (YAW-11).
 
 ### Fixed
+- The E2E test of unknown routes no longer fails in qa: behind the Ingress `/fallback/**` is answered by the web app, not by the gateway (YAW-47).
 - The first deployment no longer fails on `s3:GetBucketObjectLockConfiguration` (denied by AWS Academy): the downloads bucket is created by `bootstrap-downloads.sh`, now versioned, and Terraform forgets it without deleting it (YAW-219).

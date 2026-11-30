@@ -60,6 +60,18 @@ class E2eConfigTest {
     }
 
     @Test
+    void ownPorts_areNotBehindIngress() {
+        assertThat(E2eConfig.from(env()).behindIngress()).isFalse();
+    }
+
+    @Test
+    void keycloakBelowTheGatewayUrl_isBehindIngress() {
+        E2eConfig c = E2eConfig.from(env("GATEWAY_URL", "https://qa.example.com/",
+                "KEYCLOAK_URL", "https://qa.example.com/auth", "E2E_ALLOW_REMOTE_KEYCLOAK", "true"));
+        assertThat(c.behindIngress()).isTrue();
+    }
+
+    @Test
     void missingAdminCredentials_failFast() {
         Map<String, String> noAdmin = new HashMap<>();
         assertThatThrownBy(() -> E2eConfig.from(noAdmin)).isInstanceOf(IllegalStateException.class)
