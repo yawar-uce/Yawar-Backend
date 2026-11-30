@@ -25,7 +25,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 
 | Name | Kind | Environment | Value |
 |---|---|---|---|
-| `ADMIN_CIDR` | variable | both | your public IP as `x.x.x.x/32` (the only address with SSH). Change it when your IP changes |
+| `ADMIN_CIDR` | secret | both | your public IP as `x.x.x.x/32` (the only address with SSH). Change it when your IP changes |
 | `CONFIG_GIT_TOKEN` | secret | both | read-only fine-grained token of `yawar-uce/yawar-config` |
 | `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
@@ -34,7 +34,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
 ```bash
-gh variable set ADMIN_CIDR --env qa --body "<your-ip>/32"
+gh secret set ADMIN_CIDR --env qa           # <your-ip>/32
 gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
 gh secret set SMTP_USER --env qa             # same three for production
 gh secret set SMTP_PASSWORD --env qa
