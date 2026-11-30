@@ -1,0 +1,10 @@
+# qa (AWS account A, namespace yawar-qa): single-node cluster, test mailbox.
+global:
+  env: qa
+discovery-service:
+  env:
+    EUREKA_SELF_PRESERVATION: "false"     # pods are replaced often on one node
+mailpit:
+  enabled: true
+ingress:
+  tls: { enabled: true, clusterIssuer: letsencrypt-prod }

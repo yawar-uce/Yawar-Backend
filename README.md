@@ -11,7 +11,7 @@ ms-donors/ ms-appointments/ …   one top-level folder per microservice, named e
 e2e-tests/                  API-level end-to-end tests (REST Assured), standalone, root profile `e2e`
 deploy/local/                docker compose for the local environment (.env.example, init scripts)
 deploy/kind/                 local Kubernetes cluster (kind)
-deploy/helm/yawar-service/   shared Helm chart
+deploy/helm/                 Helm: umbrella chart yawar (qa, production) + shared chart yawar-service
 deploy/keycloak/             Keycloak realm configuration as code, per environment
 deploy/ad/                   Samba AD (staff directory, domain yawar.lab)
 infra/terraform/             AWS (aws-lab) and k8s-platform roots, modules, tests

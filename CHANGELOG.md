@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- Shared Helm chart `yawar-service` (YAW-13) and umbrella chart `deploy/helm/yawar` (YAW-219): platform services, Keycloak with the realm config Job, PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, web (nginx), Mailpit (qa) and Ingress, with `values-qa.yaml` and `values-prod.yaml`; `create-secrets.sh` generates the Kubernetes Secrets once and `make kind-install` installs it locally. The per-service values files moved into the umbrella chart.
 - Keycloak realm `yawar-production` (YAW-31): the QA realm with its own name and real email through `smtp.gmail.com:587` (STARTTLS, authentication), all `KC_SMTP_*` values from the Kubernetes Secret `keycloak-smtp`; QA keeps the in-cluster Mailpit.
 - CD to Amazon ECR (YAW-16): CI job `publish` builds, scans and pushes every image tagged with the commit SHA on merge to `qa` (`dev` never touches AWS); `make aws-secrets` loads the AWS Academy session credentials into the GitHub environment `qa`.
 - Load test (YAW-48): k6 script for `GET /api/v1/donors/me` through the API Gateway (profiles smoke, load, stress; thresholds on p95 and error rate), `make load` with a pinned k6 image and CI job `load` running the smoke profile.

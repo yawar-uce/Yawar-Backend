@@ -1,0 +1,18 @@
+# production (AWS account B, namespace yawar-production): two entry-point and donor replicas, real email.
+global:
+  env: production
+api-gateway:
+  replicaCount: 2
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-donors:
+  replicaCount: 2
+  env:
+    TRACING_SAMPLING: "0.2"
+keycloak:
+  config:
+    smtpSecret: keycloak-smtp             # deploy/keycloak/README.md, "Production email"
+mailpit:
+  enabled: false
+ingress:
+  tls: { enabled: true, clusterIssuer: letsencrypt-prod }

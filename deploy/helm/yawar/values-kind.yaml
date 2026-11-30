@@ -1,0 +1,20 @@
+# Local smoke test on kind, on top of values-qa.yaml (make kind-install): local images, plain HTTP on localhost,
+# configuration from the local yawar-config clone and a stock nginx instead of the web image.
+global:
+  publicUrl: http://localhost
+  image: { tag: local }
+config-server:
+  env:
+    CONFIG_SERVER_PROFILES: native
+    CONFIG_NATIVE_DIR: file:/config-repo
+  extraVolumes:
+    - name: config-repo
+      configMap: { name: yawar-config-local }
+  extraVolumeMounts:
+    - { name: config-repo, mountPath: /config-repo, readOnly: true }
+sambaAd:
+  image: { tag: 4.17-debian12.13 }
+web:
+  image: { repository: nginxinc/nginx-unprivileged, tag: 1.29-alpine }
+ingress:
+  tls: { enabled: false }

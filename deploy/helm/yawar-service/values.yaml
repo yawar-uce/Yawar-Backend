@@ -1,0 +1,30 @@
+# Defaults of the shared chart (YAW-13). Each service sets what differs; see ../yawar/values.yaml.
+nameOverride: ""
+global:
+  image:
+    registry: ""          # e.g. <account>.dkr.ecr.<region>.amazonaws.com
+    tag: ""               # commit SHA set by CD
+image:
+  repository: ""
+  registry: ""            # overrides global.image.registry
+  tag: ""                 # overrides global.image.tag
+  pullPolicy: IfNotPresent
+replicaCount: 1
+containerPort: 8080
+service:
+  port: 8080
+probes:
+  liveness: /health/live
+  readiness: /health/ready
+env: {}                   # name: value; values are rendered as templates (may use .Values.global)
+envFromSecret: ""         # Kubernetes Secret with the credentials, created outside the chart
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  readOnlyRootFilesystem: true
+tmpVolume: /tmp           # emptyDir; empty = none
+extraVolumes: []
+extraVolumeMounts: []
+resources: {}
+networkPolicy:
+  onlyFromYawar: false

@@ -6,6 +6,10 @@
 kind-up: ## Create the kind cluster "yawar" + registry localhost:5001 + namespaces (idempotent)
 	@bash deploy/kind/kind-up.sh
 
+.PHONY: kind-install
+kind-install: ## Install the Helm chart deploy/helm/yawar (qa values) on the kind cluster as a smoke test
+	@bash deploy/kind/helm-install.sh
+
 .PHONY: kind-down
 kind-down: ## Delete the kind cluster and the local registry (KEEP_REGISTRY=1 keeps it)
 	@bash deploy/kind/kind-down.sh
