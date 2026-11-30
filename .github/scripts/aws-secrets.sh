@@ -3,12 +3,12 @@
 # `publish` job of ci.yml (YAW-16). The lab changes them every session. Values are never printed nor passed as
 # command arguments.
 #
-# Usage: make aws-secrets [AWS_ENVS="dev qa"] [AWS_PROFILE=default]
+# Usage: make aws-secrets [AWS_ENVS="qa"] [AWS_PROFILE=default]
 # Needs: the lab credentials in ~/.aws/credentials and `gh` signed in with admin access to the repository.
 set -euo pipefail
 
 profile=${AWS_PROFILE:-default}
-read -ra envs <<<"${AWS_ENVS:-dev qa}"
+read -ra envs <<<"${AWS_ENVS:-qa}"
 
 if ! aws sts get-caller-identity --profile "$profile" >/dev/null; then
   echo "The credentials of the AWS profile '$profile' are invalid or expired: copy the new ones from the lab (AWS Details)." >&2
