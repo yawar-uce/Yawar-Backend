@@ -1,6 +1,7 @@
 package ec.yawar.donors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.networknt.schema.Error;
@@ -21,6 +22,7 @@ import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -49,7 +51,10 @@ class DonorRegisteredSchemaContractIT extends AbstractDonorsIT {
         admin.declareBinding(BindingBuilder.bind(queue).to(new TopicExchange(exchange, true, false)).with(routingKey));
 
         UUID sub = UUID.randomUUID();
-        mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andReturn();
+        var token = jwt().jwt(j -> j.subject(sub.toString()).claim("privacy_consent", List.of("accepted"))
+                .claim("email", "contract-it@example.test"))
+                .authorities(new SimpleGrantedAuthority("ROLE_donor"));
+        mvc.perform(get("/api/v1/donors/me").with(token)).andReturn();
 
         Message message = rabbit.receive(queue.getName(), 15_000);
         assertThat(message).as("DonorRegistered published to %s / %s", exchange, routingKey).isNotNull();
@@ -67,6 +72,7 @@ class DonorRegisteredSchemaContractIT extends AbstractDonorsIT {
         List<Error> errors = registry.getSchema(messageSchema(asyncApi, "DonorRegistered")).validate(body);
         assertThat(errors).as("message %s", body).isEmpty();
         assertThat(body.get("producer").asString()).isEqualTo("ms-donors");
+        assertThat(body.at("/payload/testAccount").asBoolean()).isTrue();
         assertThat(body.toString()).doesNotContain(sub.toString()).doesNotContain("@");
     }
 

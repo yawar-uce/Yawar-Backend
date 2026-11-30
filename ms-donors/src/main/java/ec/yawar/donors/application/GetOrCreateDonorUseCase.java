@@ -42,7 +42,8 @@ public class GetOrCreateDonorUseCase {
     }
 
     @Transactional
-    public DonorProfile execute(UserId userId, boolean consentAccepted, RegistrationSource source) {
+    public DonorProfile execute(UserId userId, boolean consentAccepted, RegistrationSource source,
+                                boolean testAccount) {
         var existing = donors.findByUserId(userId);
         if (existing.isPresent()) {
             return profile(existing.get());
@@ -55,7 +56,7 @@ public class GetOrCreateDonorUseCase {
             Consent consent = Consent.grant(ConsentPurpose.DATA_PROCESSING, policyVersion, clock.instant());
             consents.insert(donor.id(), consent);
             outbox.append(OutboxMessage.event(EVENT_TYPE, "donor", donor.id().toString(), donor.version(),
-                    DonorRegistered.of(donor, source, consent)));
+                    DonorRegistered.of(donor, source, consent, testAccount)));
             return new DonorProfile(donor, List.of(consent));
         }
         // Lost the race: the winner's transaction has committed by now (ON CONFLICT waited for it).

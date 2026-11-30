@@ -2,6 +2,7 @@ package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.application.DonorProfile;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
+import ec.yawar.donors.application.TestAccounts;
 import ec.yawar.donors.domain.RegistrationSource;
 import ec.yawar.donors.domain.UserId;
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,8 +34,11 @@ class DonorController {
 
     private final GetOrCreateDonorUseCase getOrCreateDonor;
 
-    DonorController(GetOrCreateDonorUseCase getOrCreateDonor) {
+    private final TestAccounts testAccounts;
+
+    DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts) {
         this.getOrCreateDonor = getOrCreateDonor;
+        this.testAccounts = testAccounts;
     }
 
     @GetMapping("/me")
@@ -59,7 +63,8 @@ class DonorController {
                                      @Parameter(description = "ETag of a previous response; a match answers 304")
                                      @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
         DonorProfile profile = getOrCreateDonor.execute(UserId.fromSubject(jwt.getSubject()),
-                consentAccepted(jwt.getClaims().get("privacy_consent")), source(jwt.getClaimAsString("idp")));
+                consentAccepted(jwt.getClaims().get("privacy_consent")), source(jwt.getClaimAsString("idp")),
+                testAccounts.includes(jwt.getClaimAsString("email")));
         String etag = "\"" + profile.donor().version() + "\"";
         if (matches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304).eTag(etag).build();

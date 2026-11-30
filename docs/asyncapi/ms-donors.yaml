@@ -206,6 +206,11 @@ components:
         registeredAt:
           type: string
           format: date-time
+        testAccount:
+          type: boolean
+          description: >-
+            True for an account created by the automated tests (recognised by its email domain, which does not
+            travel). Absent in older events; absent means false. The n8n demo workflow sends nothing for them.
     ProfileCompleted:
       type: object
       description: Payload of donors.profile.completed (planned, HU-03). Field names only, never their values.

@@ -109,3 +109,8 @@ springdoc:
 info:
   yawar:
     environment: ${YAWAR_ENV:dev}
+
+yawar:
+  donors:
+    # Email domains of the accounts the tests create: DonorRegistered marks them (testAccount), n8n skips them.
+    test-email-domains: example.test
