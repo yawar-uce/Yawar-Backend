@@ -56,7 +56,8 @@ upgrade. The API Gateway and ms-donors use the issuer `https://<host>/auth/realm
 ## Production email (pending deployment, YAW-29)
 `realms/yawar-production.yaml` has the settings of the QA realm with its own name, default role and email: a change to
 the realm goes into all three files. It sends real mail through `smtp.gmail.com:587` with STARTTLS and authentication
-(`ssl` stays `false`: it means implicit TLS, port 465). QA keeps the in-cluster Mailpit; never give QA these values.
+(`ssl` stays `false`: it means implicit TLS, port 465). The QA realm keeps the in-cluster Mailpit; never give it these
+values (n8n in QA does send real email, with its own Secret).
 
 All five values come from the Kubernetes Secret `keycloak-smtp` (namespace `yawar-production`). The password is never
 committed: not in a realm file, Helm values, a manifest or an `.env` file.
@@ -91,7 +92,8 @@ The password is not echoed, does not enter the shell history and is not a comman
 `kubectl -n yawar-production describe secret keycloak-smtp` lists the keys and their sizes without showing the values
 (`KC_SMTP_PASSWORD` must be 16 bytes).
 
-`SMTP_USER=… SMTP_PASSWORD=… deploy/helm/yawar/create-secrets.sh production` creates or replaces the same Secret.
+`SMTP_USER=… SMTP_PASSWORD=… deploy/helm/yawar/create-secrets.sh production` creates or replaces the same Secret (and
+`n8n-smtp`, the [email of n8n](../n8n/README.md#email)).
 
 ### Use by the config Job
 keycloak-config-cli reads the values when it imports the realm: `values-prod.yaml` gives the Secret to the Job

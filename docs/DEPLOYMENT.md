@@ -27,15 +27,18 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 |---|---|---|---|
 | `ADMIN_CIDR` | variable | both | your public IP as `x.x.x.x/32` (the only address with SSH). Change it when your IP changes |
 | `CONFIG_GIT_TOKEN` | secret | both | read-only fine-grained token of `yawar-uce/yawar-config` |
-| `SMTP_USER`, `SMTP_PASSWORD` | secrets | production | Gmail address and [app password](../deploy/keycloak/README.md) |
-| `SMTP_FROM` | variable | production (optional) | sender, if it differs from `SMTP_USER` |
+| `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
+| `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
+| `SMTP_FROM` | variable | both (optional) | sender, if it differs from `SMTP_USER` |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
 ```bash
 gh variable set ADMIN_CIDR --env qa --body "<your-ip>/32"
 gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
-gh secret set SMTP_PASSWORD --env production
+gh secret set SMTP_USER --env qa             # same three for production
+gh secret set SMTP_PASSWORD --env qa
+gh secret set N8N_ADMIN_EMAIL --env qa
 ```
 `production` already requires a reviewer; both environments accept only their own branch.
 
@@ -48,10 +51,11 @@ gh secret set SMTP_PASSWORD --env production
    production: copies the verified images into its ECR and checks that the digests are the ones of qa.
 5. On the control-plane node through SSM (no SSH): waits for the cluster, checks out this public repository at the
    commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
-   passwords, generated once) and runs `helm upgrade --install`. The config token and the SMTP password travel in an
-   encrypted SSM parameter that is deleted afterwards.
+   passwords, generated once; the SMTP Secrets are rewritten on every deployment) and runs `helm upgrade --install`.
+   The config token, the SMTP account and the recipient travel in an encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n (up, and closed without login).
-7. **qa-verify** (qa): Active Directory federation (on the node), API end-to-end tests, load test with 50 users (blocking), then the 100-user and
+7. **qa-verify** (qa): Active Directory federation (on the node), then, with the donor notifications of n8n paused,
+   API end-to-end tests, load test with 50 users (blocking), then the 100-user and
    stress tests (up to 300 users), which are reported and do not block. Then it keeps the images as the artifact `verified-images`
    (30 days).
 8. Writes the URL and the Elastic IP to the job summary.

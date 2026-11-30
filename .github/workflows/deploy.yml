@@ -44,14 +44,13 @@ jobs:
           CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
         run: |
           missing=()
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN \
+            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL; do
             [ -n "${!name}" ] || missing+=("$name")
           done
-          if [ "$ENVIRONMENT" = production ]; then
-            for name in SMTP_USER SMTP_PASSWORD; do [ -n "${!name}" ] || missing+=("$name"); done
-          fi
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::error::Missing in the GitHub environment $ENVIRONMENT: ${missing[*]} (docs/DEPLOYMENT.md)."
             exit 1
@@ -138,10 +137,11 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_FROM: ${{ vars.SMTP_FROM }}
+          N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
         run: |
           umask 077
           python3 -I -c 'import json, os, sys
-          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM")
+          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "N8N_ADMIN_EMAIL")
           value = json.dumps({n: os.environ.get(n, "") for n in names})
           print(json.dumps({"Name": os.environ["INPUT_PARAMETER"], "Type": "SecureString", "Overwrite": True, "Value": value}))' \
             > "$RUNNER_TEMP/input.json"
@@ -166,6 +166,14 @@ jobs:
         run: |
           deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-verify-ad.sh \
             "ENVIRONMENT=qa" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}"
+
+      # The tests register hundreds of donors: n8n must not email each of them (Gmail limits the messages per day).
+      - name: Pause the donor notifications
+        id: mute
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=pause"
 
       - name: Read the test credentials
         if: ${{ github.ref_name == 'qa' }}
@@ -225,6 +233,12 @@ jobs:
         run: |
           mv load-tests/results load-tests/results.load
           make load PROFILE=stress ENV_FILE=deploy/local/qa.env
+
+      - name: Resume the donor notifications
+        if: ${{ always() && github.ref_name == 'qa' && steps.mute.outcome != 'skipped' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=resume"
 
       - name: Upload the load reports
         if: ${{ !cancelled() && github.ref_name == 'qa' }}

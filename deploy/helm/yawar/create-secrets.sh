@@ -6,7 +6,9 @@
 # Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
 # Env:   KUBE_CONTEXT      kubectl context (default: the current one)
 #        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
-#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   production: creates or replaces keycloak-smtp
+#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n) and,
+#                          in production, keycloak-smtp. Required in production while those Secrets do not exist.
+#        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL   login of n8n, stored when n8n-secrets is created (default admin@yawar.lab)
 set -euo pipefail
 
@@ -90,17 +92,32 @@ create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db
 create n8n-secrets N8N_ENCRYPTION_KEY "$(random)" N8N_OWNER_EMAIL "${N8N_OWNER_EMAIL:-admin@yawar.lab}" \
   N8N_OWNER_PASSWORD "$(ad_password)" N8N_RABBITMQ_PASSWORD "$(random)"
 
-if [ "$env" = production ]; then
-  if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
-    verb=create
-    if exists keycloak-smtp; then verb=replace; fi
-    manifest keycloak-smtp KC_SMTP_HOST smtp.gmail.com KC_SMTP_PORT 587 KC_SMTP_FROM "${SMTP_FROM:-$SMTP_USER}" \
-      KC_SMTP_USER "$SMTP_USER" KC_SMTP_PASSWORD "$SMTP_PASSWORD" | k "$verb" -f - >/dev/null
-    echo "secret keycloak-smtp: ${verb}d"
-  elif exists keycloak-smtp; then
-    echo "secret keycloak-smtp: kept"
-  else
-    echo "keycloak-smtp is missing: set SMTP_USER and SMTP_PASSWORD (deploy/keycloak/README.md, \"Production email\")." >&2
-    exit 1
+upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
+  local verb=create
+  if exists "$1"; then verb=replace; fi
+  manifest "$@" | k "$verb" -f - >/dev/null
+  echo "secret $1: ${verb}d"
+}
+
+if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
+  from=${SMTP_FROM:-$SMTP_USER}
+  upsert n8n-smtp MAIL_HOST smtp.gmail.com MAIL_PORT 587 MAIL_FROM "$from" MAIL_USER "$SMTP_USER" \
+    MAIL_PASSWORD "$SMTP_PASSWORD" MAIL_ADMIN "${N8N_ADMIN_EMAIL:-$SMTP_USER}"
+  # The realm of qa keeps the in-cluster Mailpit.
+  if [ "$env" = production ]; then
+    upsert keycloak-smtp KC_SMTP_HOST smtp.gmail.com KC_SMTP_PORT 587 KC_SMTP_FROM "$from" \
+      KC_SMTP_USER "$SMTP_USER" KC_SMTP_PASSWORD "$SMTP_PASSWORD"
   fi
+else
+  for name in n8n-smtp keycloak-smtp; do
+    if [ "$name" = keycloak-smtp ] && [ "$env" != production ]; then continue; fi
+    if exists "$name"; then
+      echo "secret $name: kept"
+    elif [ "$env" = production ]; then
+      echo "$name is missing: set SMTP_USER and SMTP_PASSWORD (deploy/keycloak/README.md, \"Production email\")." >&2
+      exit 1
+    else
+      echo "secret $name: not created (SMTP_USER and SMTP_PASSWORD are not set); n8n needs it unless n8n.smtpSecret is empty"
+    fi
+  done
 fi

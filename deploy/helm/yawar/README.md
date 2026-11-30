@@ -8,8 +8,8 @@ PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (ngin
 
 | Values file | Namespace | Differences |
 |---|---|---|
-| `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit, one replica of everything |
-| `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, email (Keycloak and n8n) from the Secret `keycloak-smtp` |
+| `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit for Keycloak, one replica of everything; n8n sends real email (Secret `n8n-smtp`) |
+| `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, real email: Keycloak from the Secret `keycloak-smtp` |
 | `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n |
 
 ## Required values
@@ -36,7 +36,7 @@ scripts, AD seed and users): edit the originals. Check out the repository with s
 ## Secrets
 The chart reads these Secrets and creates only `samba-ad-tls` (lab CA of the directory, generated on the first install
 and kept; Keycloak trusts it). [`create-secrets.sh <qa|production> [namespace]`](create-secrets.sh) generates the
-missing ones with random passwords and never changes an existing one (except `keycloak-smtp`).
+missing ones with random passwords and never changes an existing one (except `n8n-smtp` and `keycloak-smtp`).
 
 | Secret | Content |
 |---|---|
@@ -46,6 +46,7 @@ missing ones with random passwords and never changes an existing one (except `ke
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service |
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
+| `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL`, default `admin@yawar.lab`), its encryption key and broker password |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
 
