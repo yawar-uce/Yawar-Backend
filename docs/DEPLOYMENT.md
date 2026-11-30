@@ -42,7 +42,7 @@ gh secret set SMTP_PASSWORD --env production
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.
-3. Creates the Terraform state bucket if missing and applies `infra/terraform/envs/<environment>`; this also starts
+3. Creates the Terraform state and downloads buckets if missing and applies `infra/terraform/envs/<environment>`; this also starts
    stopped instances.
 4. qa: pushes the missing images (`.github/scripts/push-images.sh`) and waits for `yawar/web:<frontend qa commit>`.
    production: copies the verified images into its ECR and checks that the digests are the ones of qa.
