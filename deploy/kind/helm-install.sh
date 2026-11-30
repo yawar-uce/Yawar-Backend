@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the chart deploy/helm/yawar (qa values) on the local kind cluster as a smoke test (YAW-219):
 # local images, ingress-nginx, Secrets generated once, configuration from the local yawar-config clone.
-# Needs `make kind-up` and the images yawar/<service>:local and yawar/samba-ad (make up PROFILE=platform / ad).
+# Needs `make kind-up`, the images yawar/<service>:local and yawar/samba-ad (make up PROFILE=platform / ad) and
+# yawar/web:local (docker build -f web/Dockerfile -t yawar/web:local . in Yawar-Frontend).
 # Env: YAWAR_CONFIG_DIR (default ../yawar-config), HELM_TIMEOUT (default 15m).
 set -euo pipefail
 
@@ -14,7 +15,7 @@ ingress=https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1
 k() { kubectl --context "$context" "$@"; }
 
 images=(yawar/config-server:local yawar/discovery-service:local yawar/api-gateway:local yawar/ms-donors:local
-  yawar/samba-ad:4.17-debian12.13)
+  yawar/samba-ad:4.17-debian12.13 yawar/web:local)
 for image in "${images[@]}"; do
   docker image inspect "$image" >/dev/null 2>&1 || { echo "image $image is missing: build it first" >&2; exit 1; }
 done

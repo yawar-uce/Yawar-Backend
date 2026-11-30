@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- The chart configures the web container at start (`API_URL`, `KEYCLOAK_URL`, `REALM`, `CLIENT_ID` per environment) and uses the nginx configuration of the web image (YAW-17).
 - CI fails when a tracked shell script is not executable; `kind-up.sh`, `push-images.sh` and `aws-secrets.sh` have the bit again (YAW-16).
 - `publish` also builds, scans and pushes `yawar/samba-ad` (the image now installs the Debian security fixes); `make aws-secrets ENV=qa|production` loads the lab credentials into that GitHub environment, for `qa` in the backend and frontend repositories (YAW-16).
 - Shared Helm chart `yawar-service` (YAW-13) and umbrella chart `deploy/helm/yawar` (YAW-219): platform services, Keycloak with the realm config Job, PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, web (nginx), Mailpit (qa) and Ingress, with `values-qa.yaml` and `values-prod.yaml`; `create-secrets.sh` generates the Kubernetes Secrets once and `make kind-install` installs it locally. The per-service values files moved into the umbrella chart.

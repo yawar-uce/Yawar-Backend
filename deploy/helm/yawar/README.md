@@ -9,7 +9,7 @@ PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (ngin
 |---|---|---|
 | `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit, one replica of everything |
 | `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, email from the Secret `keycloak-smtp` |
-| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, stock nginx |
+| `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration |
 
 ## Required values
 | Value | Example |
@@ -17,6 +17,10 @@ PostgreSQL, RabbitMQ, Redis, Samba AD with the 10 staff users, the web app (ngin
 | `global.publicUrl` | `https://yawar-qa-<ip>.sslip.io` (no path). Builds `KEYCLOAK_ISSUER_URI` (`<url>/auth/realms/yawar-<env>`), the redirect URIs and the CORS origins |
 | `global.image.registry` | `<account>.dkr.ecr.<region>.amazonaws.com` |
 | `global.image.tag` | commit SHA |
+| `web.image.tag` | commit SHA of Yawar-Frontend (the web image comes from that repository) |
+
+The web container reads `API_URL`, `KEYCLOAK_URL`, `REALM` and `CLIENT_ID` at start (`web.env`, built from
+`global.publicUrl` and `global.env`).
 
 ```bash
 create-secrets.sh qa                                   # once; see "Secrets"
@@ -50,12 +54,12 @@ missing ones with random passwords and never changes an existing one (except `ke
 ## Local smoke test (kind)
 ```bash
 make up PROFILE=platform && make up PROFILE=ad     # builds the images (once)
+docker build -f ../Yawar-Frontend/web/Dockerfile -t yawar/web:local ../Yawar-Frontend
 make kind-up && make kind-install                  # needs ../yawar-config
 curl -s http://localhost/auth/realms/yawar-qa/.well-known/openid-configuration
 ```
 Remove it with `helm -n yawar-qa uninstall yawar` (volumes and Secrets stay) or `make kind-down`.
 
 ## Pending
-- Images `yawar/web` (YAW-17) and `yawar/samba-ad` are not published to ECR yet.
 - The ClusterIssuer `letsencrypt-prod` and the Ingress controller come with the cluster (YAW-215, YAW-219).
 - No OpenTelemetry collector yet: the services log export errors for `otel-collector:4318`.
