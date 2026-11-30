@@ -68,7 +68,7 @@ Runs on every pull request and push to `dev`, `qa` and `production`:
 
 | Job | Steps | Gate |
 |---|---|---|
-| `security` | gitleaks (whole history), Trivy filesystem scan | secrets, HIGH/CRITICAL dependency with a fix (V-03) |
+| `security` | gitleaks (whole history), Trivy filesystem scan; `check-executable-scripts.sh` requires mode 100755 on every tracked `*.sh` | secrets, HIGH/CRITICAL dependency with a fix (V-03); a shell script without the executable bit |
 | `unit` (UT) | `./mvnw verify -DskipITs -Djacoco.skip=true`: surefire `*Test` of every module; results table in the job page, JUnit XML artifact `unit-test-reports` | test failures |
 | `functional` (FT) | `./mvnw verify`: failsafe `*IT`, `*AcceptanceIT`, `*ContractIT` with Testcontainers (the cheap unit tests run again so JaCoCo merges both); results table, coverage table, artifacts `functional-test-reports` and `coverage-reports` | test failures, coverage < 70 % per module (V-01) |
 | `ci` | the required status check: passes only if `security`, `unit` and `functional` succeeded (it reports a failure, not "skipped", when one fails) | gate |
@@ -86,16 +86,18 @@ Run the same checks locally: `.github/scripts/coverage-summary.sh` after `make c
 ### Publishing to Amazon ECR
 
 Only `qa` and `production` use AWS; `dev` never does. On every push to `qa`, once `ci` passes, the `publish` job runs
-`.github/scripts/push-images.sh`: each image is built, scanned with Trivy and pushed to `yawar/<module>`, tagged with
-the commit SHA. A tag that already exists is skipped. `production` does not build: the deployment workflow (pending)
-will copy the same digests to the ECR of its account. The ECR repositories must already exist (Terraform, YAW-24).
-Nothing is deployed yet.
+`.github/scripts/push-images.sh`: the image of every module with a Dockerfile, and `samba-ad` (`deploy/ad/`), is built,
+scanned with Trivy and pushed to `yawar/<name>`, tagged with the commit SHA. A tag that already exists is skipped.
+`production` does not build: the deployment workflow (pending) will copy the same digests to the ECR of its account. The
+ECR repositories must already exist (Terraform, YAW-24). Keycloak and keycloak-config-cli are used as published
+upstream. The web image is published by Yawar-Frontend (YAW-17). Nothing is deployed yet.
 
 The job reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the GitHub environment `qa`
 (region: variable `AWS_REGION`, default `us-east-1`). AWS Academy renews them on every lab session:
 
 1. Start the lab and copy its credentials (AWS Details) to `~/.aws/credentials`.
-2. `make aws-secrets` (environment `qa`; needs `gh` with admin access).
+2. `make aws-secrets ENV=qa` (environment `qa` of the backend and frontend repositories; needs `gh` with admin access).
+   `ENV=production` stores the credentials of account B in the backend repository.
 3. Re-run the `publish` job if it failed.
 
 Without secrets the job only warns that nothing was published; with expired ones it fails.

@@ -25,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Shell scripts are executable
+        run: .github/scripts/check-executable-scripts.sh
+
       - name: Secret scan with gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1
@@ -289,7 +292,7 @@ jobs:
             docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
           fi
 
-  # Docker image of every module with a Dockerfile + Trivy image scan (V-03). No push: that is the `publish` job.
+  # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: that is the `publish` job.
   images:
     needs: ci
     runs-on: ubuntu-latest

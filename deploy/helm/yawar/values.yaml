@@ -124,8 +124,14 @@ mailpit:                  # test mailbox, never in production
   enabled: false
   image: axllent/mailpit:v1.34.0
 web:
-  image: { repository: yawar/web, registry: "", tag: "" }   # nginx image with the web build (YAW-17)
+  image: { repository: yawar/web, registry: "", tag: "" }   # Yawar-Frontend image; its tag is the frontend commit SHA
   replicaCount: 1
+  # Read by the container at start and served as /config.js (values are templates), so every environment runs the same image.
+  env:
+    API_URL: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}'
+    KEYCLOAK_URL: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth'
+    REALM: "yawar-{{ .Values.global.env }}"
+    CLIENT_ID: yawar-web
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { memory: 128Mi }

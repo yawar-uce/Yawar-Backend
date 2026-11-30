@@ -3,7 +3,9 @@
 FROM debian:12.13-slim@sha256:67b30a61dc87758f0caf819646104f29ecbda97d920aaf5edc834128ac8493d3
 
 ENV DEBIAN_FRONTEND=noninteractive
+# Upgrade first: fixes published after the pinned base image must be in (Trivy gate, V-03).
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       samba samba-ad-dc samba-ad-provision samba-dsdb-modules samba-vfs-modules winbind \
       krb5-user ldb-tools ldap-utils openssl ca-certificates \
