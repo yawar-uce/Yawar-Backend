@@ -38,6 +38,12 @@ spec:
         checksum/files: {{ toYaml $files | sha256sum }}
         # Restarts n8n on every new deployment, so changed Secrets (keycloak-smtp) are read again.
         yawar/revision: {{ .Values.global.image.tag | quote }}
+        {{- with .Values.n8n.smtpSecret }}
+        {{- with lookup "v1" "Secret" $.Release.Namespace . }}
+        # A new email account or recipient restarts n8n too (empty with "helm template", which reads no cluster).
+        checksum/mail: {{ toYaml .data | sha256sum }}
+        {{- end }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -68,15 +74,15 @@ spec:
             {{- include "yawar.secretEnv" (list "N8N_RABBITMQ_PASSWORD" "n8n-secrets" "N8N_RABBITMQ_PASSWORD") | nindent 12 }}
             - { name: RABBITMQ_VHOST, value: "yawar-{{ include "yawar.env" . }}" }
             {{- with .Values.n8n.smtpSecret }}
-            {{- range $key := list "HOST" "PORT" "USER" "PASSWORD" "FROM" }}
-            {{- include "yawar.secretEnv" (list (printf "MAIL_%s" $key) $.Values.n8n.smtpSecret (printf "KC_SMTP_%s" $key)) | nindent 12 }}
+            {{- range $key := list "MAIL_HOST" "MAIL_PORT" "MAIL_USER" "MAIL_PASSWORD" "MAIL_FROM" "MAIL_ADMIN" }}
+            {{- include "yawar.secretEnv" (list $key $.Values.n8n.smtpSecret $key) | nindent 12 }}
             {{- end }}
             {{- else }}
             - { name: MAIL_HOST, value: mailpit }
             - { name: MAIL_PORT, value: "1025" }
             - { name: MAIL_FROM, value: {{ .Values.n8n.mailFrom | quote }} }
-            {{- end }}
             - { name: MAIL_ADMIN, value: {{ .Values.n8n.adminEmail | quote }} }
+            {{- end }}
             - { name: N8N_PATH, value: /n8n/ }
             - { name: N8N_EDITOR_BASE_URL, value: "{{ $url }}/n8n/" }
             - { name: WEBHOOK_URL, value: "{{ $url }}/n8n/" }

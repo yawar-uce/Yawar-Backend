@@ -128,9 +128,9 @@ n8n:                      # automation demo (YAW-218) at <publicUrl>/n8n/, login
   image: n8nio/n8n:2.49.9
   proxyImage: nginxinc/nginx-unprivileged:1.29-alpine   # sidecar that removes the /n8n prefix
   storage: 1Gi
-  adminEmail: staff@yawar.lab   # recipient of the notifications; empty = the sender address
+  adminEmail: staff@yawar.lab   # recipient when smtpSecret is empty; empty = the sender address
   mailFrom: n8n@yawar.lab       # sender when smtpSecret is empty
-  smtpSecret: ""                # Secret with KC_SMTP_*; empty = Mailpit
+  smtpSecret: ""                # Secret with MAIL_* (server, account, recipient: create-secrets.sh); empty = Mailpit
   resources:
     requests: { cpu: 100m, memory: 512Mi }   # about 500 MiB when idle
     limits: { memory: 1280Mi }
