@@ -41,6 +41,14 @@ record E2eConfig(String gatewayUrl, String keycloakUrl, String realm, String adm
                 required(env, "KEYCLOAK_ADMIN_PASSWORD"));
     }
 
+    /**
+     * True when one public host routes by path, as the Ingress of kind and qa does: Keycloak is then below the gateway
+     * URL ({@code <url>/auth}), and only {@code /api}, {@code /ws} and {@code /auth} are not the web app.
+     */
+    boolean behindIngress() {
+        return keycloakUrl.startsWith(gatewayUrl + "/");
+    }
+
     private static String hostOf(String url) {
         try {
             String host = URI.create(url).getHost();
