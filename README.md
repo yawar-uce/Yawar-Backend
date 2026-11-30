@@ -85,16 +85,17 @@ Run the same checks locally: `.github/scripts/coverage-summary.sh` after `make c
 
 ### Publishing to Amazon ECR
 
-On every push to `dev` and `qa`, once `ci` passes, the `publish` job runs `.github/scripts/push-images.sh`: each image
-is built, scanned with Trivy and pushed to `yawar/<module>`, tagged with the commit SHA. A tag that already exists is
-skipped, and a promotion merge with the same files as the `dev` commit tags that image again instead of rebuilding it.
-The ECR repositories must already exist (Terraform, YAW-24). Nothing is deployed yet.
+Only `qa` and `production` use AWS; `dev` never does. On every push to `qa`, once `ci` passes, the `publish` job runs
+`.github/scripts/push-images.sh`: each image is built, scanned with Trivy and pushed to `yawar/<module>`, tagged with
+the commit SHA. A tag that already exists is skipped. `production` does not build: the deployment workflow (pending)
+will copy the same digests to the ECR of its account. The ECR repositories must already exist (Terraform, YAW-24).
+Nothing is deployed yet.
 
-The job reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the GitHub environment of the
-branch (region: variable `AWS_REGION`, default `us-east-1`). AWS Academy renews them on every lab session:
+The job reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the GitHub environment `qa`
+(region: variable `AWS_REGION`, default `us-east-1`). AWS Academy renews them on every lab session:
 
 1. Start the lab and copy its credentials (AWS Details) to `~/.aws/credentials`.
-2. `make aws-secrets` (environments `dev` and `qa`; needs `gh` with admin access).
+2. `make aws-secrets` (environment `qa`; needs `gh` with admin access).
 3. Re-run the `publish` job if it failed.
 
 Without secrets the job only warns that nothing was published; with expired ones it fails.

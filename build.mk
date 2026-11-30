@@ -62,7 +62,7 @@ _verify:
 
 ##@ CD (YAW-16)
 
-# AWS_ENVS (default "dev qa") and AWS_PROFILE (default "default") override the target environments and credentials.
+# AWS_ENVS (default "qa") and AWS_PROFILE (default "default") override the target environments and credentials.
 .PHONY: aws-secrets
 aws-secrets: ## Copy the current AWS lab credentials to the GitHub environment secrets
 	@.github/scripts/aws-secrets.sh
