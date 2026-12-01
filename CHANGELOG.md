@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Fixed
+- CI image builds no longer fail on a Maven Central 429 after a source change (YAW-48): the cached layer holds everything Maven needs, the last build step runs offline and downloads are retried 6 times.
 - n8n donor notifications (YAW-218): the queue and its binding are RabbitMQ definitions of the chart; every deployment restarts n8n, which imports the workflow with `SMTP_USER` as sender and `N8N_ADMIN_EMAIL` as recipient, and checks it; accounts of the tests (`testAccount` in `DonorRegistered`) send nothing and the rest is limited to 5 emails in 10 minutes and 50 a day; qa-verify stops n8n during the tests and empties its queue once the outbox is drained.
 
 ### Added
