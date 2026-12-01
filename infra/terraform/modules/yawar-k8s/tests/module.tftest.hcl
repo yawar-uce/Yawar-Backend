@@ -54,6 +54,10 @@ run "single_node" {
     error_message = "only HTTP and HTTPS are public"
   }
   assert {
+    condition     = length(aws_lb.this) == 0 && length(aws_eip_association.this) == 1 && alltrue([for r in aws_vpc_security_group_ingress_rule.web : r.cidr_ipv4 == "0.0.0.0/0"]) && !strcontains(aws_instance.node[0].user_data, "proxy-protocol")
+    error_message = "without load balancer: the node holds the Elastic IP and serves the web"
+  }
+  assert {
     condition     = length(aws_vpc_security_group_ingress_rule.ssh_admin) == 1 && aws_vpc_security_group_ingress_rule.ssh_admin[0].cidr_ipv4 == "198.51.100.7/32"
     error_message = "SSH only from the administrator"
   }

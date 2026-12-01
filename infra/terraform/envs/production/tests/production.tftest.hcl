@@ -47,8 +47,23 @@ run "production" {
     error_message = "production has three nodes"
   }
   assert {
+    condition     = output.public_url == "https://yawar-production-203-0-113-10.sslip.io" && output.public_ip == "203.0.113.10"
+    error_message = "public URL from the address of the load balancer"
+  }
+  assert {
     condition     = length(aws_lambda_function.nightly_stop) == 0 && length(aws_cloudwatch_event_rule.nightly_stop) == 0 && length(aws_cloudwatch_event_target.nightly_stop) == 0 && length(aws_lambda_permission.nightly_stop) == 0
     error_message = "production is not stopped at night"
+  }
+}
+
+run "domain" {
+  command = apply
+  variables {
+    public_host = "yawar.example.org"
+  }
+  assert {
+    condition     = output.public_url == "https://yawar.example.org"
+    error_message = "PUBLIC_HOST replaces the sslip.io name"
   }
 }
 

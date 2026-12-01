@@ -70,13 +70,15 @@ resource "aws_security_group" "nodes" {
   tags        = { Name = "${var.name}-nodes" }
 }
 
+# Open to everyone, or only to the load balancer when there is one (nlb.tf).
 resource "aws_vpc_security_group_ingress_rule" "web" {
-  for_each          = toset(["80", "443"])
-  security_group_id = aws_security_group.nodes.id
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "tcp"
-  from_port         = tonumber(each.value)
-  to_port           = tonumber(each.value)
+  for_each                     = toset(["80", "443"])
+  security_group_id            = aws_security_group.nodes.id
+  cidr_ipv4                    = var.load_balancer ? null : "0.0.0.0/0"
+  referenced_security_group_id = var.load_balancer ? aws_security_group.nlb[0].id : null
+  ip_protocol                  = "tcp"
+  from_port                    = tonumber(each.value)
+  to_port                      = tonumber(each.value)
 }
 
 resource "aws_vpc_security_group_ingress_rule" "between_nodes" {
@@ -163,6 +165,8 @@ resource "aws_instance" "node" {
     control_plane_ip = local.control_plane_ip
     token            = "${random_string.token_id.result}.${random_password.token_secret.result}"
     v                = local.versions
+    proxy_protocol   = var.load_balancer
+    vpc_cidr         = local.vpc_cidr
   })
 
   metadata_options {
@@ -222,14 +226,21 @@ resource "aws_ec2_instance_state" "bastion" {
   state       = "running"
 }
 
-# Fixed address of the environment: the public host name is derived from it.
+# Fixed address of the environment: the public host name is derived from it. It belongs to the control plane, or to
+# the load balancer when there is one (nlb.tf).
 resource "aws_eip" "this" {
   domain = "vpc"
   tags   = { Name = var.name }
 }
 
 resource "aws_eip_association" "this" {
+  count         = var.load_balancer ? 0 : 1
   allocation_id = aws_eip.this.id
   instance_id   = aws_instance.node[0].id
   depends_on    = [aws_internet_gateway.this, aws_ec2_instance_state.node]
+}
+
+moved {
+  from = aws_eip_association.this
+  to   = aws_eip_association.this[0]
 }

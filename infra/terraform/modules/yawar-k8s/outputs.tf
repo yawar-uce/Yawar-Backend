@@ -3,7 +3,7 @@ output "public_ip" {
 }
 
 output "public_url" {
-  value = "https://${var.name}-${replace(aws_eip.this.public_ip, ".", "-")}.sslip.io"
+  value = "https://${var.public_host != "" ? var.public_host : "${var.name}-${replace(aws_eip.this.public_ip, ".", "-")}.sslip.io"}"
 }
 
 output "control_plane_instance_id" {
