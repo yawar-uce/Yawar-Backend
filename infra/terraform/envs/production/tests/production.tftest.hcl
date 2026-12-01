@@ -18,6 +18,15 @@ mock_provider "aws" {
   mock_resource "aws_eip" {
     defaults = { public_ip = "203.0.113.10" }
   }
+  mock_resource "aws_security_group" {
+    defaults = { id = "sg-0123456789abcdef0" }
+  }
+  mock_resource "aws_lb" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/net/mock/1" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/mock/1" }
+  }
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:us-east-1:123456789012:function:mock" }
   }
@@ -38,11 +47,37 @@ run "production" {
     error_message = "production has three nodes"
   }
   assert {
-    condition     = aws_cloudwatch_event_rule.nightly_stop.schedule_expression == "cron(0 5 * * ? *)" && aws_lambda_function.nightly_stop.role == "arn:aws:iam::123456789012:role/LabRole"
+    condition     = output.public_url == "https://yawar-production-203-0-113-10.sslip.io" && output.public_ip == "203.0.113.10"
+    error_message = "public URL from the address of the load balancer"
+  }
+  assert {
+    condition     = length(aws_lambda_function.nightly_stop) == 0 && length(aws_cloudwatch_event_rule.nightly_stop) == 0 && length(aws_cloudwatch_event_target.nightly_stop) == 0 && length(aws_lambda_permission.nightly_stop) == 0
+    error_message = "production is not stopped at night"
+  }
+}
+
+run "domain" {
+  command = apply
+  variables {
+    public_host = "yawar.example.org"
+  }
+  assert {
+    condition     = output.public_url == "https://yawar.example.org"
+    error_message = "PUBLIC_HOST replaces the sslip.io name"
+  }
+}
+
+run "nightly_stop_can_be_turned_on" {
+  command = apply
+  variables {
+    nightly_stop = true
+  }
+  assert {
+    condition     = aws_cloudwatch_event_rule.nightly_stop[0].schedule_expression == "cron(0 5 * * ? *)" && aws_lambda_function.nightly_stop[0].role == "arn:aws:iam::123456789012:role/LabRole" && length(aws_cloudwatch_event_target.nightly_stop) == 1 && length(aws_lambda_permission.nightly_stop) == 1
     error_message = "nightly stop with the lab role"
   }
   assert {
-    condition     = aws_lambda_function.nightly_stop.environment[0].variables["ENVIRONMENT"] == "production"
+    condition     = aws_lambda_function.nightly_stop[0].environment[0].variables["ENVIRONMENT"] == "production"
     error_message = "the Lambda only stops production"
   }
 }

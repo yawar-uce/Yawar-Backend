@@ -89,6 +89,8 @@ jobs:
         env:
           TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
           TF_VAR_region: ${{ env.AWS_REGION }}
+          # Optional domain of production (qa does not declare the variable and always gets it empty).
+          TF_VAR_public_host: ${{ github.ref_name == 'production' && vars.PUBLIC_HOST || '' }}
           TF_IN_AUTOMATION: "true"
         run: |
           bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
@@ -303,7 +305,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| URL | ${URL:-not created} |"
-            echo "| Elastic IP | ${IP:-not created} |"
+            echo "| Public IP | ${IP:-not created} |"
             echo "| Commit | \`$GITHUB_SHA\` |"
             if [ "$ENVIRONMENT" = qa ] && [ -n "$LOAD100" ]; then echo "| Load test, 100 users (not blocking) | $LOAD100 |"; fi
             if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi

@@ -1,11 +1,20 @@
 # config-server image. Build context: this folder (docker build -t yawar/config-server config-server).
 FROM eclipse-temurin:21.0.13_9-jdk-alpine AS build
 WORKDIR /src
+# Maven Central answers 429 to busy runner addresses: 6 retries per download instead of 3, 5 s longer each time.
+ENV MAVEN_ARGS="-Daether.connector.http.retryHandler.count=6"
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
-RUN ./mvnw -B -ntp -q dependency:go-offline
+# The wrapper downloads Maven itself, outside those retries.
+RUN ./mvnw -v || { sleep 30; ./mvnw -v; } || { sleep 60; ./mvnw -v; }
+# An empty application is packaged first: this layer then holds everything the real build needs
+# (dependency:go-offline misses some of it), so the last step runs offline (-o).
+RUN mkdir -p src/main/java \
+ && echo 'public class Warmup { public static void main(String[] args) {} }' > src/main/java/Warmup.java \
+ && ./mvnw -B -ntp -q package -DskipTests -Djacoco.skip=true \
+ && rm -rf src target
 COPY src src
-RUN ./mvnw -B -ntp -q package -DskipTests -Djacoco.skip=true \
+RUN ./mvnw -B -ntp -q -o package -DskipTests -Djacoco.skip=true \
  && java -Djarmode=tools -jar target/config-server-*.jar extract --layers --launcher --destination /extracted
 
 FROM eclipse-temurin:21.0.13_9-jre-alpine
