@@ -6,8 +6,9 @@
 # Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
 # Env:   KUBE_CONTEXT      kubectl context (default: the current one)
 #        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
-#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n) and,
-#                          in production, keycloak-smtp. Required in production while those Secrets do not exist.
+#        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n,
+#                          sent from SMTP_USER) and, in production, keycloak-smtp (sent from SMTP_FROM if set).
+#                          Required in production while those Secrets do not exist.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -113,7 +114,7 @@ if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_se
 
 if [ -n "${SMTP_USER:-}" ] && [ -n "${SMTP_PASSWORD:-}" ]; then
   from=${SMTP_FROM:-$SMTP_USER}
-  upsert n8n-smtp MAIL_HOST smtp.gmail.com MAIL_PORT 587 MAIL_FROM "$from" MAIL_USER "$SMTP_USER" \
+  upsert n8n-smtp MAIL_HOST smtp.gmail.com MAIL_PORT 587 MAIL_FROM "$SMTP_USER" MAIL_USER "$SMTP_USER" \
     MAIL_PASSWORD "$SMTP_PASSWORD" MAIL_ADMIN "${N8N_ADMIN_EMAIL:-$SMTP_USER}"
   # The realm of qa keeps the in-cluster Mailpit.
   if [ "$env" = production ]; then

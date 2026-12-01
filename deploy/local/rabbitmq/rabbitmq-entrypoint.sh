@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts RabbitMQ with the image's normal entrypoint and, once the node is up,
 # creates the Yawar vhosts ($YAWAR_VHOSTS) with quorum as the default queue type and grants the
-# default user access to them. Idempotent: safe on every restart, also fixes vhosts created earlier.
+# default user access to them; then loads the definitions file $YAWAR_DEFINITIONS, if set (queues
+# and bindings the chart needs). Idempotent: safe on every restart, also fixes vhosts created earlier.
 set -eu
 
 # rabbitmqctl must run as the rabbitmq user: run as root on a fresh volume it would create
@@ -27,6 +28,13 @@ ctl() {
     ctl -q set_permissions -p "$vhost" "$RABBITMQ_DEFAULT_USER" '.*' '.*' '.*'
     echo "yawar: vhost $vhost ready"
   done
+  if [ -n "${YAWAR_DEFINITIONS:-}" ]; then
+    if ctl -q import_definitions "$YAWAR_DEFINITIONS"; then
+      echo "yawar: definitions loaded"
+    else
+      echo "yawar: definitions NOT loaded from $YAWAR_DEFINITIONS (restart the container to retry)" >&2
+    fi
+  fi
 ) &
 
 exec docker-entrypoint.sh rabbitmq-server
