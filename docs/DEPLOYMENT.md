@@ -6,7 +6,8 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 | | qa | production |
 |---|---|---|
 | AWS Academy account | A | B |
-| Nodes | one `t3.large` | three `t3.large` + bastion, stopped every night at 00:00 (Ecuador) |
+| Nodes | one `t3.large` | three `t3.large` + bastion, no nightly stop |
+| Entry point | Elastic IP of the node | network load balancer (TCP 80/443) on the two workers, with the Elastic IP |
 | Approval | none | required reviewer of the GitHub environment |
 | Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |
 | After the deployment | `qa-verify` | smoke test |
@@ -18,7 +19,7 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
    same commit again (new lab session, stopped instances), run the workflow `deploy` on that branch
    (Actions → deploy → Run workflow) or re-run its failed jobs.
 
-The URL and the Elastic IP are in the summary of the run. They stay the same between sessions.
+The URL and the public IP are in the summary of the run. They stay the same between sessions.
 
 ## One-time setup
 GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
@@ -31,6 +32,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
+| `PUBLIC_HOST` | variable | production (optional) | domain whose DNS A record points to the public IP; empty: `sslip.io` |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
@@ -64,7 +66,7 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    test with 50 users (blocking), then the 100-user and stress tests (up to 300 users), which are reported and do not
    block; n8n starts again once the outbox is drained and its queue emptied. Then it keeps the images as the artifact `verified-images`
    (30 days).
-8. Writes the URL and the Elastic IP to the job summary.
+8. Writes the URL and the public IP to the job summary.
 
 ## n8n
 Both environments run n8n at `<URL>/n8n/` with the demo workflow *donor registers → email to the administrator*. How to
@@ -97,7 +99,8 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
 | `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
 | `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 
-SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
+SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
 
-To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them.
+To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In
+production the load balancer, its address and the disks keep costing while the instances are stopped.

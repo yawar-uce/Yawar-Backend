@@ -61,3 +61,19 @@ variable "downloads_bucket" {
   type        = string
   description = "Existing private S3 bucket of the downloads, created by ../../bootstrap-downloads.sh (not by Terraform)."
 }
+
+variable "load_balancer" {
+  type        = bool
+  default     = false
+  description = "Network Load Balancer on TCP 80/443 in front of the workers; the Elastic IP moves to it."
+}
+
+variable "public_host" {
+  type        = string
+  default     = ""
+  description = "Domain whose DNS A record points to the Elastic IP. Empty: the sslip.io name of that address."
+  validation {
+    condition     = var.public_host == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.public_host))
+    error_message = "public_host is a host name in lower case, such as yawar.example.org (no https://, no path)."
+  }
+}

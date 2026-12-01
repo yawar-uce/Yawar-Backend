@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Changed
+- Production (YAW-29): a network load balancer (TCP 80/443, health checks, PROXY protocol) in front of the two workers holds the public address; optional domain in the variable `PUBLIC_HOST`; the nightly stop is off by default.
+
 ### Fixed
 - CI image builds no longer fail on a Maven Central 429 after a source change (YAW-48): the cached layer holds everything Maven needs, the last build step runs offline and downloads are retried 6 times.
 - n8n donor notifications (YAW-218): the queue and its binding are RabbitMQ definitions of the chart; every deployment restarts n8n, which imports the workflow with `SMTP_USER` as sender and `N8N_ADMIN_EMAIL` as recipient, and checks it; accounts of the tests (`testAccount` in `DonorRegistered`) send nothing and the rest is limited to 5 emails in 10 minutes and 50 a day; qa-verify stops n8n during the tests and empties its queue once the outbox is drained.

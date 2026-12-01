@@ -106,10 +106,13 @@ echo '${v.helm_sha256}  /tmp/helm.tar.gz' | sha256sum -c -
 tar -xzf /tmp/helm.tar.gz -C /tmp linux-amd64/helm
 install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
 
-# Ingress controller on ports 80/443 of the node that holds the Elastic IP, then certificates (Let's Encrypt).
+# Ingress controller on ports 80/443 of every node, then certificates (Let's Encrypt).
 helm upgrade --install ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx \
   --version ${v.ingress_nginx} --namespace ingress-nginx --create-namespace \
   --set controller.kind=DaemonSet --set controller.hostPort.enabled=true --set controller.service.type=ClusterIP \
+%{ if proxy_protocol ~}
+  --set-string controller.config.use-proxy-protocol=true --set-string controller.config.proxy-real-ip-cidr=${vpc_cidr} \
+%{ endif ~}
   --set 'controller.tolerations[0].key=node-role.kubernetes.io/control-plane' \
   --set 'controller.tolerations[0].operator=Exists' --wait --timeout 10m
 helm upgrade --install cert-manager cert-manager --repo https://charts.jetstack.io \
