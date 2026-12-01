@@ -10,10 +10,11 @@ public record DonorRegistered(
         RegistrationSource registrationSource,
         List<ConsentPurpose> consentPurposes,
         String policyVersion,
-        Instant registeredAt) {
+        Instant registeredAt,
+        boolean testAccount) {
 
-    public static DonorRegistered of(Donor donor, RegistrationSource source, Consent consent) {
+    public static DonorRegistered of(Donor donor, RegistrationSource source, Consent consent, boolean testAccount) {
         return new DonorRegistered(donor.id().value(), source, List.of(consent.purpose()), consent.policyVersion(),
-                consent.grantedAt());
+                consent.grantedAt(), testAccount);
     }
 }

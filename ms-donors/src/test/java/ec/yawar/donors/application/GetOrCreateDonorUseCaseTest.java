@@ -42,7 +42,7 @@ class GetOrCreateDonorUseCaseTest {
         when(donors.findByUserId(user)).thenReturn(Optional.empty());
         when(donors.insertIfAbsent(any())).thenReturn(true);
 
-        DonorProfile profile = useCase.execute(user, true, RegistrationSource.PASSWORD);
+        DonorProfile profile = useCase.execute(user, true, RegistrationSource.PASSWORD, false);
 
         assertThat(profile.consents()).hasSize(1);
         assertThat(profile.consents().get(0).policyVersion()).isEqualTo("2026-1");
@@ -55,10 +55,22 @@ class GetOrCreateDonorUseCaseTest {
     }
 
     @Test
+    void theEventOfATestAccountSaysSo() {
+        when(donors.findByUserId(user)).thenReturn(Optional.empty());
+        when(donors.insertIfAbsent(any())).thenReturn(true);
+
+        useCase.execute(user, true, RegistrationSource.PASSWORD, true);
+
+        ArgumentCaptor<OutboxMessage> sent = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outbox).append(sent.capture());
+        assertThat(((DonorRegistered) sent.getValue().payload()).testAccount()).isTrue();
+    }
+
+    @Test
     void withoutConsentNothingIsCreated() {
         when(donors.findByUserId(user)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> useCase.execute(user, false, RegistrationSource.PASSWORD))
+        assertThatThrownBy(() -> useCase.execute(user, false, RegistrationSource.PASSWORD, false))
                 .isInstanceOf(ConsentRequiredException.class);
 
         verify(donors, never()).insertIfAbsent(any());
@@ -72,7 +84,7 @@ class GetOrCreateDonorUseCaseTest {
         when(donors.findByUserId(user)).thenReturn(Optional.of(donor));
         when(consents.findByDonor(donor.id())).thenReturn(List.of(consent));
 
-        DonorProfile profile = useCase.execute(user, false, RegistrationSource.PASSWORD);
+        DonorProfile profile = useCase.execute(user, false, RegistrationSource.PASSWORD, false);
 
         assertThat(profile.donor()).isEqualTo(donor);
         verifyNoInteractions(outbox);
@@ -85,7 +97,7 @@ class GetOrCreateDonorUseCaseTest {
         when(donors.insertIfAbsent(any())).thenReturn(false);
         when(consents.findByDonor(winner.id())).thenReturn(List.of());
 
-        DonorProfile profile = useCase.execute(user, true, RegistrationSource.PASSWORD);
+        DonorProfile profile = useCase.execute(user, true, RegistrationSource.PASSWORD, false);
 
         assertThat(profile.donor()).isEqualTo(winner);
         verifyNoInteractions(outbox);

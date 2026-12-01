@@ -1,7 +1,7 @@
 {{- if .Values.n8n.enabled }}
 {{- $url := include "yawar.publicUrl" . }}
 {{- $files := dict }}
-{{- range $name := list "setup.mjs" "start.mjs" "donor-registered.json" "nginx.conf" }}
+{{- range $name := list "setup.mjs" "start.mjs" "check.mjs" "donor-registered.json" "nginx.conf" }}
 {{- $_ := set $files $name ($.Files.Get (printf "files/n8n/%s" $name) | required (printf "files/n8n/%s is missing" $name)) }}
 {{- end }}
 apiVersion: v1
@@ -38,6 +38,9 @@ spec:
         checksum/files: {{ toYaml $files | sha256sum }}
         # Restarts n8n on every new deployment, so changed Secrets (keycloak-smtp) are read again.
         yawar/revision: {{ .Values.global.image.tag | quote }}
+        # Different on every deployment (node-deploy.sh), also of the same images: n8n restarts and imports the
+        # workflow again with the current sender and recipient.
+        yawar/deploy: {{ .Values.n8n.deployId | quote }}
         # A new login restarts n8n, which applies it to its owner account.
         {{- with lookup "v1" "Secret" .Release.Namespace "n8n-secrets" }}
         checksum/login: {{ toYaml .data | sha256sum }}

@@ -46,7 +46,8 @@ helm dependency update "$chart" >/dev/null 2>&1
 read -ra extra <<<"${HELM_EXTRA_ARGS:-}"
 if ! helm upgrade --install yawar "$chart" -n "$NS" -f "$chart/values-$values.yaml" \
   --set "global.publicUrl=$PUBLIC_URL" --set "global.image.registry=${REGISTRY:-}" \
-  --set-string "global.image.tag=$IMAGE_TAG" --set-string "web.image.tag=$WEB_TAG" "${extra[@]}" \
+  --set-string "global.image.tag=$IMAGE_TAG" --set-string "web.image.tag=$WEB_TAG" \
+  --set-string "n8n.deployId=$(date -u +%Y%m%dT%H%M%SZ)" "${extra[@]}" \
   --wait --timeout 20m >/tmp/yawar-helm.log 2>&1; then
   grep -v 'walk.go' /tmp/yawar-helm.log | tail -20 >&2
   kubectl -n "$NS" get pods >&2

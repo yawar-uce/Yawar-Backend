@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Fixed
+- n8n donor notifications (YAW-218): the queue and its binding are RabbitMQ definitions of the chart; every deployment restarts n8n, which imports the workflow with `SMTP_USER` as sender and `N8N_ADMIN_EMAIL` as recipient, and checks it; accounts of the tests (`testAccount` in `DonorRegistered`) send nothing and the rest is limited to 5 emails in 10 minutes and 50 a day; qa-verify stops n8n during the tests and empties its queue once the outbox is drained.
+
 ### Added
 - Logs, traces and metrics in the cluster (YAW-19): `grafana/otel-lgtm` as the service `otel-collector`, pod logs sent to Loki by Alloy, Grafana at `<URL>/grafana/` with the administrator of the Secret `grafana-secrets`, 72 hours of retention. The services no longer log OTLP export errors, and export nothing with `global.observability=false` (kind).
 - The n8n login of qa and production comes from the environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD`, checked against the password rules of n8n before deploying and applied to the existing owner (YAW-218).

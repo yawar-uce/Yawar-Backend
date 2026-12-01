@@ -41,12 +41,13 @@ class DonorDomainTest {
         Donor donor = Donor.register(user);
 
         DonorRegistered event = DonorRegistered.of(donor, RegistrationSource.GOOGLE,
-                Consent.grant(ConsentPurpose.DATA_PROCESSING, "2026-1", NOW));
+                Consent.grant(ConsentPurpose.DATA_PROCESSING, "2026-1", NOW), false);
 
         assertThat(event.donorId()).isEqualTo(donor.id().value());
         assertThat(event.registrationSource()).isEqualTo(RegistrationSource.GOOGLE);
         assertThat(event.toString()).doesNotContain(user.toString());
         assertThat(DonorRegistered.class.getRecordComponents()).extracting("name")
-                .containsExactly("donorId", "registrationSource", "consentPurposes", "policyVersion", "registeredAt");
+                .containsExactly("donorId", "registrationSource", "consentPurposes", "policyVersion", "registeredAt",
+                        "testAccount");
     }
 }

@@ -166,6 +166,11 @@ jobs:
       - name: Smoke test
         run: deploy/aws/smoke.sh "$ENVIRONMENT" "${{ steps.infra.outputs.public_url }}"
 
+      - name: Check the donor notifications
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=$ENVIRONMENT" "ACTION=check"
+
       # ---- qa-verify ----
       - name: Active Directory federation
         if: ${{ github.ref_name == 'qa' }}
@@ -240,8 +245,11 @@ jobs:
           mv load-tests/results load-tests/results.load
           make load PROFILE=stress ENV_FILE=deploy/local/qa.env
 
+      # Waits for the outbox of ms-donors (up to 15 minutes), empties the queue and only then starts n8n.
       - name: Resume the donor notifications
         if: ${{ always() && github.ref_name == 'qa' && steps.mute.outcome != 'skipped' }}
+        env:
+          TIMEOUT_S: "2400"
         run: |
           deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
             "ENVIRONMENT=qa" "ACTION=resume"

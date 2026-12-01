@@ -15,17 +15,27 @@
           "acknowledge": "executionFinishes",
           "jsonParseBody": true,
           "onlyContent": true,
-          "parallelMessages": 5
+          "parallelMessages": 1
         }
       },
       "credentials": { "rabbitmq": { "id": "yawarRabbitMq001", "name": "Yawar RabbitMQ" } }
+    },
+    {
+      "id": "6f0c1a52-1b7e-4a43-9d0e-0d9b1f7a1004",
+      "name": "Limit notifications",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 0],
+      "parameters": {
+        "jsCode": "// Which registrations are emailed. Accounts of the automated tests never are. For the rest: at most 5 emails in\n// 10 minutes and 50 in 24 hours, so no burst can use up the daily limit of the mail account; the next email says how\n// many were left out.\nconst state = $getWorkflowStaticData('global');\nconst now = Date.now();\nlet sent = (state.sent || []).filter((at) => now - at < 24 * 60 * 60 * 1000);\nlet notSent = state.notSent || 0;\nconst out = [];\nfor (const item of $input.all()) {\n  if (item.json.payload?.testAccount === true) continue;\n  if (sent.length >= 50 || sent.filter((at) => now - at < 10 * 60 * 1000).length >= 5) {\n    notSent += 1;\n    continue;\n  }\n  sent.push(now);\n  out.push({ json: { ...item.json, notSent } });\n  notSent = 0;\n}\nstate.sent = sent;\nstate.notSent = notSent;\nreturn out;\n"
+      }
     },
     {
       "id": "6f0c1a52-1b7e-4a43-9d0e-0d9b1f7a1002",
       "name": "Format message",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [260, 0],
+      "position": [520, 0],
       "parameters": {
         "assignments": {
           "assignments": [
@@ -39,7 +49,7 @@
               "id": "text",
               "name": "text",
               "type": "string",
-              "value": "=New donor registered: {{ $json.payload.donorId }} at {{ $json.occurredAt }}"
+              "value": "=New donor registered: {{ $json.payload.donorId }} at {{ $json.occurredAt }}{{ $json.notSent ? '. Not emailed since the previous message (limit reached): ' + $json.notSent : '' }}"
             }
           ]
         },
@@ -51,7 +61,7 @@
       "name": "Send Email",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
-      "position": [520, 0],
+      "position": [780, 0],
       "parameters": {
         "fromEmail": "__MAIL_FROM__",
         "toEmail": "__ADMIN_EMAIL__",
@@ -64,7 +74,8 @@
     }
   ],
   "connections": {
-    "DonorRegistered": { "main": [[{ "node": "Format message", "type": "main", "index": 0 }]] },
+    "DonorRegistered": { "main": [[{ "node": "Limit notifications", "type": "main", "index": 0 }]] },
+    "Limit notifications": { "main": [[{ "node": "Format message", "type": "main", "index": 0 }]] },
     "Format message": { "main": [[{ "node": "Send Email", "type": "main", "index": 0 }]] }
   },
   "settings": {
