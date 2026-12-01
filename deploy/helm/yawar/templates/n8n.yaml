@@ -1,0 +1,134 @@
+{{- if .Values.n8n.enabled }}
+{{- $url := include "yawar.publicUrl" . }}
+{{- $files := dict }}
+{{- range $name := list "setup.mjs" "start.mjs" "check.mjs" "donor-registered.json" "nginx.conf" }}
+{{- $_ := set $files $name ($.Files.Get (printf "files/n8n/%s" $name) | required (printf "files/n8n/%s is missing" $name)) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: n8n-files
+  labels: {{- include "yawar.labels" "n8n" | nindent 4 }}
+data: {{- toYaml $files | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: n8n
+  labels: {{- include "yawar.labels" "n8n" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: n8n }
+  ports:
+    - { name: http, port: 8080 }      # the proxy; n8n itself is not reachable from outside the pod
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: n8n
+  labels: {{- include "yawar.labels" "n8n" | nindent 4 }}
+spec:
+  serviceName: n8n
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: n8n }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "n8n" | nindent 8 }}
+      annotations:
+        checksum/files: {{ toYaml $files | sha256sum }}
+        # Restarts n8n on every new deployment, so changed Secrets (keycloak-smtp) are read again.
+        yawar/revision: {{ .Values.global.image.tag | quote }}
+        # Different on every deployment (node-deploy.sh), also of the same images: n8n restarts and imports the
+        # workflow again with the current sender and recipient.
+        yawar/deploy: {{ .Values.n8n.deployId | quote }}
+        # A new login restarts n8n, which applies it to its owner account.
+        {{- with lookup "v1" "Secret" .Release.Namespace "n8n-secrets" }}
+        checksum/login: {{ toYaml .data | sha256sum }}
+        {{- end }}
+        {{- with .Values.n8n.smtpSecret }}
+        {{- with lookup "v1" "Secret" $.Release.Namespace . }}
+        # A new email account or recipient restarts n8n too (empty with "helm template", which reads no cluster).
+        checksum/mail: {{ toYaml .data | sha256sum }}
+        {{- end }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, fsGroup: 1000 }
+      initContainers:
+        - name: rabbitmq-setup
+          image: {{ .Values.n8n.image }}
+          command: ["node", "/opt/yawar/setup.mjs"]
+          env:
+            {{- include "yawar.secretEnv" (list "RABBITMQ_ADMIN_USER" "rabbitmq-secrets" "RABBITMQ_DEFAULT_USER") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "RABBITMQ_ADMIN_PASSWORD" "rabbitmq-secrets" "RABBITMQ_DEFAULT_PASS") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "N8N_RABBITMQ_PASSWORD" "n8n-secrets" "N8N_RABBITMQ_PASSWORD") | nindent 12 }}
+            - { name: RABBITMQ_VHOST, value: "yawar-{{ include "yawar.env" . }}" }
+          securityContext: &restricted { runAsUser: 1000, runAsGroup: 1000, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts: [{ name: files, mountPath: /opt/yawar, readOnly: true }]
+      containers:
+        - name: n8n
+          image: {{ .Values.n8n.image }}
+          command: ["tini", "--", "node", "/opt/yawar/start.mjs"]
+          ports: [{ containerPort: 5678 }]
+          env:
+            {{- include "yawar.secretEnv" (list "N8N_ENCRYPTION_KEY" "n8n-secrets" "N8N_ENCRYPTION_KEY") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "N8N_INSTANCE_OWNER_EMAIL" "n8n-secrets" "N8N_OWNER_EMAIL") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "N8N_OWNER_PASSWORD" "n8n-secrets" "N8N_OWNER_PASSWORD") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "N8N_RABBITMQ_PASSWORD" "n8n-secrets" "N8N_RABBITMQ_PASSWORD") | nindent 12 }}
+            - { name: RABBITMQ_VHOST, value: "yawar-{{ include "yawar.env" . }}" }
+            {{- with .Values.n8n.smtpSecret }}
+            {{- range $key := list "MAIL_HOST" "MAIL_PORT" "MAIL_USER" "MAIL_PASSWORD" "MAIL_FROM" "MAIL_ADMIN" }}
+            {{- include "yawar.secretEnv" (list $key $.Values.n8n.smtpSecret $key) | nindent 12 }}
+            {{- end }}
+            {{- else }}
+            - { name: MAIL_HOST, value: mailpit }
+            - { name: MAIL_PORT, value: "1025" }
+            - { name: MAIL_FROM, value: {{ .Values.n8n.mailFrom | quote }} }
+            - { name: MAIL_ADMIN, value: {{ .Values.n8n.adminEmail | quote }} }
+            {{- end }}
+            - { name: N8N_PATH, value: /n8n/ }
+            - { name: N8N_EDITOR_BASE_URL, value: "{{ $url }}/n8n/" }
+            - { name: WEBHOOK_URL, value: "{{ $url }}/n8n/" }
+            - { name: N8N_PROXY_HOPS, value: "1" }
+            - { name: N8N_SECURE_COOKIE, value: "{{ hasPrefix "https://" $url }}" }
+            - { name: N8N_PUBLIC_API_DISABLED, value: "true" }
+            - { name: N8N_DIAGNOSTICS_ENABLED, value: "false" }
+            - { name: N8N_VERSION_NOTIFICATIONS_ENABLED, value: "false" }
+            - { name: N8N_TEMPLATES_ENABLED, value: "false" }
+            - { name: N8N_PERSONALIZATION_ENABLED, value: "false" }
+            - { name: EXECUTIONS_DATA_MAX_AGE, value: "168" }
+            - { name: GENERIC_TIMEZONE, value: America/Guayaquil }
+          # Imports the credentials and the workflow before the server starts.
+          startupProbe:
+            httpGet: { path: /healthz/readiness, port: 5678 }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /healthz/readiness, port: 5678 }
+          securityContext: *restricted
+          resources: {{- toYaml .Values.n8n.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /home/node/.n8n }
+            - { name: files, mountPath: /opt/yawar, readOnly: true }
+        - name: proxy
+          image: {{ .Values.n8n.proxyImage }}
+          ports: [{ containerPort: 8080 }]
+          securityContext: { runAsUser: 101, runAsGroup: 101, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: files, mountPath: /etc/nginx/conf.d/default.conf, subPath: nginx.conf, readOnly: true }
+      volumes:
+        - name: files
+          configMap: { name: n8n-files }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.n8n.storage }} } }
+{{- end }}

@@ -1,0 +1,106 @@
+# Deployment
+
+Merging into `qa` or `production` deploys that environment from GitHub Actions
+([deploy.yml](../.github/workflows/deploy.yml)). Nothing is applied from a laptop.
+
+| | qa | production |
+|---|---|---|
+| AWS Academy account | A | B |
+| Nodes | one `t3.large` | three `t3.large` + bastion, no nightly stop |
+| Entry point | Elastic IP of the node | network load balancer (TCP 80/443) on the two workers, with the Elastic IP |
+| Approval | none | required reviewer of the GitHub environment |
+| Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |
+| After the deployment | `qa-verify` | smoke test |
+
+## What you do each session
+1. **Start Lab** (the account of the environment) and copy its credentials (AWS Details) to `~/.aws/credentials`.
+2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend.
+3. **Merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and Yawar-Backend. To deploy the
+   same commit again (new lab session, stopped instances), run the workflow `deploy` on that branch
+   (Actions → deploy → Run workflow) or re-run its failed jobs.
+
+The URL and the public IP are in the summary of the run. They stay the same between sessions.
+
+## One-time setup
+GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
+
+| Name | Kind | Environment | Value |
+|---|---|---|---|
+| `ADMIN_CIDR` | secret | both | your public IP as `x.x.x.x/32` (the only address with SSH). Change it when your IP changes |
+| `CONFIG_GIT_TOKEN` | secret | both | read-only fine-grained token of `yawar-uce/yawar-config` |
+| `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
+| `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
+| `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
+| `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
+| `PUBLIC_HOST` | variable | production (optional) | domain whose DNS A record points to the public IP; empty: `sslip.io` |
+| `AWS_REGION` | variable | optional | default `us-east-1` |
+| `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
+
+```bash
+gh secret set ADMIN_CIDR --env qa           # <your-ip>/32
+gh secret set N8N_OWNER_EMAIL --env qa
+gh secret set N8N_OWNER_PASSWORD --env qa
+gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
+gh secret set SMTP_USER --env qa             # same three for production
+gh secret set SMTP_PASSWORD --env qa
+gh secret set N8N_ADMIN_EMAIL --env qa
+```
+`production` already requires a reviewer; both environments accept only their own branch.
+
+## What the workflow does
+1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
+2. production: finds the successful qa run with the same files and downloads its images.
+3. Creates the Terraform state and downloads buckets if missing and applies `infra/terraform/envs/<environment>`; this also starts
+   stopped instances.
+4. qa: pushes the missing images (`.github/scripts/push-images.sh`) and waits for `yawar/web:<frontend qa commit>`.
+   production: copies the verified images into its ECR and checks that the digests are the ones of qa.
+5. On the control-plane node through SSM (no SSH): waits for the cluster, checks out this public repository at the
+   commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
+   passwords, generated once; the SMTP Secrets and the n8n login are rewritten on every deployment) and runs
+   `helm upgrade --install`.
+   The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
+6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n and Grafana (up, and closed without login).
+   Then, on the node: the donor queue of n8n is bound and consumed, and its workflow is active with the addresses of the
+   environment ([deploy/n8n/README.md](../deploy/n8n/README.md#operation)).
+7. **qa-verify** (qa): Active Directory federation (on the node), then, with n8n stopped, API end-to-end tests, load
+   test with 50 users (blocking), then the 100-user and stress tests (up to 300 users), which are reported and do not
+   block; n8n starts again once the outbox is drained and its queue emptied. Then it keeps the images as the artifact `verified-images`
+   (30 days).
+8. Writes the URL and the public IP to the job summary.
+
+## n8n
+Both environments run n8n at `<URL>/n8n/` with the demo workflow *donor registers → email to the administrator*. How to
+log in, set the recipient and show it working: [deploy/n8n/README.md](../deploy/n8n/README.md).
+
+## Logs, traces and metrics
+Grafana is at `<URL>/grafana/` in both environments, user `admin`. The password is generated on the first deployment;
+read it on the control-plane node (see "When it fails" for SSH):
+
+```bash
+sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get secret grafana-secrets \
+  -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d; echo
+```
+What to query and how long it is kept: [chart, "Observability"](../deploy/helm/yawar/README.md#observability).
+
+## First deployment
+- The ECR repositories are created by step 3, so the `publish` job of Yawar-Frontend fails before it. Merge the
+  frontend promotion too, and when the backend run is waiting for the web image (15 minutes), re-run the frontend job.
+  If the wait ran out, re-run the backend run afterwards.
+- A new node needs about 10 minutes to install Kubernetes.
+
+## When it fails
+| Message | Do |
+|---|---|
+| credentials are expired | Start Lab, `make aws-secrets ENV=<environment>`, re-run |
+| `ci` did not succeed | fix or re-run `ci`, then re-run the deployment |
+| web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
+| node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
+| no qa deployment has the same files | promote through `qa` first; the artifact lasts 30 days |
+| `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
+| `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
+
+SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
+Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
+
+To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In
+production the load balancer, its address and the disks keep costing while the instances are stopped.

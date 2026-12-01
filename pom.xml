@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Root aggregator of the Yawar backend. It only lists the modules: each one is a top-level folder with its own
+  pom.xml, Maven wrapper and Dockerfile (cd ms-donors && ./mvnw verify works once its dependencies are in ~/.m2).
+  From the root: ./mvnw verify (everything, what CI runs) or ./mvnw -pl ms-donors -am verify (one service and the
+  modules it depends on, e.g. yawar-platform).
+  Order: yawar-platform first, then platform services, then the microservices (names exactly as in Jira).
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>ec.yawar</groupId>
+    <artifactId>yawar-backend</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>yawar-backend</name>
+    <description>Aggregator of the Yawar backend modules (one top-level folder per microservice).</description>
+
+    <modules>
+        <module>yawar-platform</module>
+        <module>config-server</module>
+        <module>discovery-service</module>
+        <module>api-gateway</module>
+        <module>ms-donors</module>
+    </modules>
+
+    <profiles>
+        <!-- End-to-end tests need the whole stack running (make up PROFILE=platform): never part of a plain verify.
+             ./mvnw -Pe2e -pl e2e-tests verify, or make e2e (standalone: ./mvnw -f e2e-tests/pom.xml verify). -->
+        <profile>
+            <id>e2e</id>
+            <modules>
+                <module>e2e-tests</module>
+            </modules>
+        </profile>
+    </profiles>
+</project>

@@ -11,3 +11,40 @@ target/
 *.tfstate.*
 *.tfplan
 .DS_Store
+
+# Secrets and credentials — never commit
+*.pem
+*.key
+*.p12
+*.pfx
+credentials
+.aws/
+kubeconfig
+*.kubeconfig
+secrets.auto.tfvars
+*.secret.*
+
+# Local environment (real values, generated secrets)
+deploy/local/.secrets/
+
+# k6 reports (make load)
+load-tests/results/
+
+# Python bytecode (deploy/keycloak/test_realm.py)
+__pycache__/
+*.pyc
+
+# Samba AD generated passwords and CA export (YAW-30)
+deploy/ad/.secrets/
+deploy/ad/.secrets
+
+# Lab CA exported by `make ad-cert` (public certificate, but specific to each lab volume)
+deploy/ad/ca/*.pem
+
+# Helm dependencies built from ../yawar-service
+deploy/helm/yawar/charts/
+deploy/helm/yawar/Chart.lock
+
+# Terraform: packaged Lambda and module lock files (the roots commit theirs)
+infra/terraform/**/.build/
+infra/terraform/modules/**/.terraform.lock.hcl

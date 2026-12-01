@@ -1,0 +1,32 @@
+output "public_ip" {
+  value = aws_eip.this.public_ip
+}
+
+output "public_url" {
+  value = "https://${var.public_host != "" ? var.public_host : "${var.name}-${replace(aws_eip.this.public_ip, ".", "-")}.sslip.io"}"
+}
+
+output "control_plane_instance_id" {
+  description = "Target of the deployment through SSM RunCommand."
+  value       = aws_instance.node[0].id
+}
+
+output "node_instance_ids" {
+  value = aws_instance.node[*].id
+}
+
+output "bastion_public_ip" {
+  value = one(aws_instance.bastion[*].public_ip)
+}
+
+output "ecr_registry" {
+  value = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.region}.amazonaws.com"
+}
+
+output "downloads_bucket" {
+  value = var.downloads_bucket
+}
+
+data "aws_caller_identity" "current" {}
+
+data "aws_region" "current" {}

@@ -1,0 +1,24 @@
+# Local smoke test on kind, on top of values-qa.yaml (make kind-install): local images, plain HTTP on localhost,
+# and the configuration from the local yawar-config clone.
+global:
+  publicUrl: http://localhost
+  image: { tag: local }
+  observability: false    # large images, left out of the smoke test (--set global.observability=true to try it)
+config-server:
+  env:
+    CONFIG_SERVER_PROFILES: native
+    CONFIG_NATIVE_DIR: file:/config-repo
+  extraVolumes:
+    - name: config-repo
+      configMap: { name: yawar-config-local }
+  extraVolumeMounts:
+    - { name: config-repo, mountPath: /config-repo, readOnly: true }
+sambaAd:
+  image: { tag: 4.17-debian12.13 }
+web:
+  image: { tag: local }
+n8n:                      # large image, left out of the smoke test (--set n8n.enabled=true to try it)
+  enabled: false
+  smtpSecret: ""          # Mailpit
+ingress:
+  tls: { enabled: false }
