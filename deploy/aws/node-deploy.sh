@@ -3,6 +3,8 @@
 # creates the missing Secrets and installs the chart.
 #
 # Env: ENVIRONMENT (qa|production), GIT_SHA, PUBLIC_URL, REGISTRY, IMAGE_TAG, WEB_TAG, AWS_REGION,
+#      IMAGE_TAGS        optional "service=tag,..." (YAW-224): each service keeps its own image, unchanged ones are
+#                        not restarted; IMAGE_TAG stays the default of the others
 #      INPUT_PARAMETER   SSM SecureString with a JSON object: CONFIG_GIT_TOKEN, SMTP_USER, SMTP_PASSWORD, ...
 #      REPO_URL, SRC_DIR, BOOTSTRAP_MARKER, HELM_EXTRA_ARGS: overrides for tests
 set -euo pipefail
@@ -44,9 +46,17 @@ values=$([ "$ENVIRONMENT" = production ] && echo prod || echo qa)
 chart=$SRC_DIR/deploy/helm/yawar
 helm dependency update "$chart" >/dev/null 2>&1
 read -ra extra <<<"${HELM_EXTRA_ARGS:-}"
+tag_args=()
+IFS=, read -ra pairs <<<"${IMAGE_TAGS:-}"
+for pair in "${pairs[@]}"; do
+  service=${pair%%=*} tag=${pair#*=}
+  key=$service
+  if [ "$service" = samba-ad ]; then key=sambaAd; fi
+  tag_args+=(--set-string "$key.image.tag=$tag")
+done
 if ! helm upgrade --install yawar "$chart" -n "$NS" -f "$chart/values-$values.yaml" \
   --set "global.publicUrl=$PUBLIC_URL" --set "global.image.registry=${REGISTRY:-}" \
-  --set-string "global.image.tag=$IMAGE_TAG" --set-string "web.image.tag=$WEB_TAG" \
+  --set-string "global.image.tag=$IMAGE_TAG" --set-string "web.image.tag=$WEB_TAG" "${tag_args[@]}" \
   --set-string "n8n.deployId=$(date -u +%Y%m%dT%H%M%SZ)" "${extra[@]}" \
   --wait --timeout 20m >/tmp/yawar-helm.log 2>&1; then
   grep -v 'walk.go' /tmp/yawar-helm.log | tail -20 >&2

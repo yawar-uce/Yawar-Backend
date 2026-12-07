@@ -16,6 +16,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Monorepo (YAW-224): the modules touched since the base of the PR (or the previous push). The Maven jobs, the image
+  # build and the e2e/load stack work only on them; a change in the root pom, .mvn or yawar-platform touches them all.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      maven: ${{ steps.modules.outputs.maven }}
+      images: ${{ steps.modules.outputs.images }}
+      stack: ${{ steps.modules.outputs.stack }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+
+      - name: Modules touched by this change
+        id: modules
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          maven=$(.github/scripts/changed-modules.sh --maven "$BASE")
+          images=$(.github/scripts/changed-modules.sh --images "$BASE" | paste -sd' ' -)
+          stack=$(.github/scripts/changed-modules.sh --stack "$BASE")
+          { echo "maven=$maven"; echo "images=$images"; echo "stack=$stack"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Monorepo: what this change rebuilds"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Maven modules (-pl) | ${maven:-none} |"
+            echo "| Images | ${images:-none} |"
+            echo "| e2e and load stack | ${stack} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Secrets and dependencies: gitleaks over the whole history and Trivy over the file system (V-03).
   security:
     runs-on: ubuntu-latest
@@ -89,8 +122,11 @@ jobs:
   # 70 % gate measures unit + integration tests together (yawar-platform alone reaches 61 % with unit tests only), so it
   # is enforced in `functional`.
   unit:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      MODULES: ${{ needs.changes.outputs.maven }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -107,9 +143,13 @@ jobs:
           path: ~/.m2/wrapper/dists
           key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
-      # One reactor build from the root aggregator pom: yawar-platform first, then every service.
+      # One reactor build from the root aggregator pom: only the touched modules, what they need (-am) and what needs
+      # them (-amd). Nothing to do when no Java module changed (docs, Helm, Terraform).
       - name: Unit tests
-        run: ./mvnw -B -ntp verify -DskipITs -Djacoco.skip=true
+        if: ${{ env.MODULES != '' }}
+        run: |
+          if [ "$MODULES" = ALL ]; then select=(); else select=(-pl "$MODULES" -am -amd); fi
+          ./mvnw -B -ntp verify "${select[@]}" -DskipITs -Djacoco.skip=true
 
       - name: Test summary
         if: ${{ !cancelled() }}
@@ -128,8 +168,11 @@ jobs:
   # available on ubuntu-latest). It runs the whole `verify`, so the unit tests (seconds) run again in the same build and
   # JaCoCo merges both into the line coverage gate of each module (V-01, RNF-11).
   functional:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      MODULES: ${{ needs.changes.outputs.maven }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -147,7 +190,10 @@ jobs:
           key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: Integration, acceptance and contract tests (coverage ≥ 70 %, V-01)
-        run: ./mvnw -B -ntp verify
+        if: ${{ env.MODULES != '' }}
+        run: |
+          if [ "$MODULES" = ALL ]; then select=(); else select=(-pl "$MODULES" -am -amd); fi
+          ./mvnw -B -ntp verify "${select[@]}"
 
       - name: Test summary
         if: ${{ !cancelled() }}
@@ -223,6 +269,8 @@ jobs:
   # Not started: Mailpit and the Grafana stack (not needed), Samba AD. config-server reads deploy/local/e2e-config because
   # the real config repository (yawar-uce/yawar-config) is private. All secrets of the run are random.
   e2e:
+    needs: changes
+    if: ${{ needs.changes.outputs.stack == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -296,6 +344,8 @@ jobs:
   # Load (YAW-48, V-05): k6 smoke (20 users x 1 min) on GET /api/v1/donors/me through the gateway, against its own
   # copy of the e2e stack. Fails on p95 >= 3 s or errors >= 1 %. Reported on its own, not part of the gate.
   load:
+    needs: changes
+    if: ${{ needs.changes.outputs.stack == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -364,9 +414,11 @@ jobs:
 
   # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: deploy.yml publishes.
   images:
-    needs: ci
+    needs: [changes, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CHANGED_IMAGES: ${{ needs.changes.outputs.images }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -390,7 +442,11 @@ jobs:
           key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
           restore-keys: buildx-stack-${{ runner.os }}-
 
+      # Only the images of the touched modules (YAW-224); none when no module changed.
       - name: Build images and scan them with Trivy
+        if: ${{ env.CHANGED_IMAGES != '' }}
         env:
           TAG: ${{ github.sha }}
-        run: BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/build-images.sh
+        run: |
+          read -ra images <<<"$CHANGED_IMAGES"
+          BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/build-images.sh "${images[@]}"

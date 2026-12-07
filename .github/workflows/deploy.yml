@@ -112,12 +112,25 @@ jobs:
           key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
           restore-keys: buildx-stack-${{ runner.os }}-
 
-      # qa: images already in ECR for this commit are kept; missing ones are built, scanned and pushed.
-      - name: Publish the images of this commit
+      # qa, monorepo (YAW-224): a service whose files did not change keeps its image (no build, no restart); only the
+      # changed ones are built, scanned and pushed with this commit's SHA.
+      - name: Choose the image of every service
         if: ${{ github.ref_name == 'qa' }}
         env:
           TAG: ${{ github.sha }}
-        run: BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/push-images.sh
+        run: .github/scripts/resolve-image-tags.sh "$RUNNER_TEMP/image-tags.tsv" > "$RUNNER_TEMP/to-build.txt"
+
+      - name: Publish the changed images
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          TAG: ${{ github.sha }}
+        run: |
+          mapfile -t modules < "$RUNNER_TEMP/to-build.txt"
+          if [ ${#modules[@]} -eq 0 ]; then
+            echo "No service changed: nothing to build."
+            exit 0
+          fi
+          BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/push-images.sh "${modules[@]}"
 
       - name: Choose the images
         id: images
@@ -126,15 +139,17 @@ jobs:
         run: |
           if [ "$ENVIRONMENT" = qa ]; then
             web=$(.github/scripts/wait-for-web-image.sh)
-            tag=$GITHUB_SHA
+            tags_file=$RUNNER_TEMP/image-tags.tsv
           else
             # No rebuild on promotion: the same digests, copied into this account.
             .github/scripts/image-bundle.sh import "$RUNNER_TEMP/verified-images"
-            tag=$(awk -F'\t' '$1 == "api-gateway" {print $2}' "$RUNNER_TEMP/verified-images/images.tsv")
             web=$(awk -F'\t' '$1 == "web" {print $2}' "$RUNNER_TEMP/verified-images/images.tsv")
+            tags_file=$RUNNER_TEMP/verified-images/images.tsv
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
+          # One tag per service (YAW-224): "config-server=<sha>,ms-donors=<sha>,...".
+          tags=$(awk -F'\t' '$1 != "web" {printf "%s%s=%s", sep, $1, $2; sep=","}' "$tags_file")
+          tag=$(awk -F'\t' '$1 == "api-gateway" {print $2}' "$tags_file")
+          { echo "tag=${tag:-$GITHUB_SHA}"; echo "tags=$tags"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
 
       - name: Hand the secrets to the node
         env:
@@ -163,6 +178,7 @@ jobs:
           deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-deploy.sh \
             "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}" \
             "REGISTRY=${{ steps.infra.outputs.ecr_registry }}" "IMAGE_TAG=${{ steps.images.outputs.tag }}" \
+            "IMAGE_TAGS=${{ steps.images.outputs.tags }}" \
             "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER"
 
       - name: Smoke test
@@ -272,7 +288,7 @@ jobs:
           REGISTRY: ${{ steps.infra.outputs.ecr_registry }}
         run: |
           .github/scripts/image-bundle.sh export "$RUNNER_TEMP/verified-images" \
-            "${{ steps.images.outputs.tag }}" "${{ steps.images.outputs.web }}"
+            "$RUNNER_TEMP/image-tags.tsv" "${{ steps.images.outputs.web }}"
 
       - name: Keep the verified images for production
         if: ${{ github.ref_name == 'qa' }}
