@@ -77,3 +77,43 @@ variable "public_host" {
     error_message = "public_host is a host name in lower case, such as yawar.example.org (no https://, no path)."
   }
 }
+
+variable "vpc_cidr" {
+  type        = string
+  default     = "10.0.0.0/16"
+  description = "Address range of the VPC of the environment (a /16). qa 10.0.0.0/16, production 10.20.0.0/16."
+  validation {
+    condition     = can(cidrhost(var.vpc_cidr, 0)) && endswith(var.vpc_cidr, "/16")
+    error_message = "vpc_cidr must be a /16 range, such as 10.20.0.0/16."
+  }
+}
+
+variable "availability_zones" {
+  type        = number
+  default     = 1
+  description = "Zones with a public (and, with private_nodes, a private) subnet. The nodes alternate between them."
+  validation {
+    condition     = var.availability_zones >= 1 && var.availability_zones <= 2
+    error_message = "availability_zones is 1 (qa) or 2 (production)."
+  }
+}
+
+variable "private_nodes" {
+  type        = bool
+  default     = false
+  description = "Nodes in private subnets, reachable only through the load balancer and the bastion, which is also their NAT."
+  validation {
+    condition     = !var.private_nodes || (var.bastion && var.load_balancer)
+    error_message = "private_nodes needs bastion = true (the NAT) and load_balancer = true (the only public entry)."
+  }
+}
+
+variable "bastion_instance_type" {
+  type        = string
+  default     = "t3.micro"
+  description = "Size of the bastion (and NAT instance with private_nodes)."
+  validation {
+    condition     = can(regex("\\.(nano|micro|small|medium|large)$", var.bastion_instance_type))
+    error_message = "AWS Academy allows EC2 instances up to size large."
+  }
+}

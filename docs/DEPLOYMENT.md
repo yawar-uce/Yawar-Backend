@@ -99,7 +99,7 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
 | `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
 | `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 
-SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.0.1.10`).
+SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.20.11.10`).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
 
 To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In

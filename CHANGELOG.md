@@ -5,13 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Changed
+- Network tiers per environment (YAW-228): qa stays light (VPC 10.0.0.0/16, one public subnet in one zone, one node, no load balancer or bastion); production gets its own VPC 10.20.0.0/16 with public subnets in two zones for the NLB and the bastion and private subnets in two zones for the three nodes, which reach the internet through the bastion acting as NAT instance (no NAT gateway cost).
 - Production (YAW-29): a network load balancer (TCP 80/443, health checks, PROXY protocol) in front of the two workers holds the public address; optional domain in the variable `PUBLIC_HOST`; the nightly stop is off by default.
 
 ### Fixed
+- CI images no longer fail Trivy with Alpine packages kept by the layer cache (YAW-232): the runtime stage takes the build argument `SECURITY_UPDATES_DATE` (today, from CI) before `apk upgrade`, so that layer is rebuilt every day while the Maven layers stay cached.
 - CI image builds no longer fail on a Maven Central 429 after a source change (YAW-48): the cached layer holds everything Maven needs, the last build step runs offline and downloads are retried 6 times.
 - n8n donor notifications (YAW-218): the queue and its binding are RabbitMQ definitions of the chart; every deployment restarts n8n, which imports the workflow with `SMTP_USER` as sender and `N8N_ADMIN_EMAIL` as recipient, and checks it; accounts of the tests (`testAccount` in `DonorRegistered`) send nothing and the rest is limited to 5 emails in 10 minutes and 50 a day; qa-verify stops n8n during the tests and empties its queue once the outbox is drained.
 
 ### Added
+- Throughput load tests (YAW-225): k6 profiles `rpm1k` (1,000 requests/min) and `rpm10k` (10,000 requests/min) with a constant arrival rate for 5 minutes, run by hand (`make load PROFILE=rpm1k|rpm10k`), not by the deployment; the summary shows the requests per minute reached and the requests k6 could not start.
 - Logs, traces and metrics in the cluster (YAW-19): `grafana/otel-lgtm` as the service `otel-collector`, pod logs sent to Loki by Alloy, Grafana at `<URL>/grafana/` with the administrator of the Secret `grafana-secrets`, 72 hours of retention. The services no longer log OTLP export errors, and export nothing with `global.observability=false` (kind).
 - The n8n login of qa and production comes from the environment secrets `N8N_OWNER_EMAIL` / `N8N_OWNER_PASSWORD`, checked against the password rules of n8n before deploying and applied to the existing owner (YAW-218).
 - n8n in qa and production sends real email through `smtp.gmail.com:587` (Secret `n8n-smtp` from the environment secrets `SMTP_USER` / `SMTP_PASSWORD`) to the address in the secret `N8N_ADMIN_EMAIL`; the deployment requires the three in both environments and pauses the notifications during the qa tests. Keycloak in qa keeps Mailpit (YAW-218).

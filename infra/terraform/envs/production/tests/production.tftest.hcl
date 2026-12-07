@@ -4,7 +4,7 @@ mock_provider "aws" {
     defaults = { insecure_value = "ami-0123456789abcdef0" }
   }
   mock_data "aws_availability_zones" {
-    defaults = { names = ["us-east-1a"] }
+    defaults = { names = ["us-east-1a", "us-east-1b"] }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -53,6 +53,14 @@ run "production" {
   assert {
     condition     = length(aws_lambda_function.nightly_stop) == 0 && length(aws_cloudwatch_event_rule.nightly_stop) == 0 && length(aws_cloudwatch_event_target.nightly_stop) == 0 && length(aws_lambda_permission.nightly_stop) == 0
     error_message = "production is not stopped at night"
+  }
+}
+
+run "private_network_in_two_zones" {
+  command = apply
+  assert {
+    condition     = module.cluster.vpc_cidr == "10.20.0.0/16" && length(module.cluster.public_subnet_ids) == 2 && length(module.cluster.private_subnet_ids) == 2
+    error_message = "production has its own VPC with public and private subnets in two zones"
   }
 }
 
