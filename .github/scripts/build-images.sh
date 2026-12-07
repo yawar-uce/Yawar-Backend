@@ -62,6 +62,9 @@ for module in "${modules[@]}"; do
   fi
   echo "::endgroup::"
 
+  # YAW-226: the application inside the image is complete and its libraries are not corrupt.
+  "$(dirname "$0")/verify-image.sh" "$image"
+
   echo "::group::trivy $image"
   # Exit code 3 = vulnerabilities found; any other non-zero code is a scan error (network, disk), not a finding.
   rc=0
