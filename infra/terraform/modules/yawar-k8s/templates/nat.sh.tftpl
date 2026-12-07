@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# First boot of the production bastion (YAW-228): it is also the NAT instance of the private subnets. The rules are
+# applied by a systemd unit on every boot (the lab stops and starts the instances). Log: /var/log/yawar-nat.log
+set -euo pipefail
+exec > >(tee -a /var/log/yawar-nat.log) 2>&1
+
+echo 'net.ipv4.ip_forward=1' >/etc/sysctl.d/90-yawar-nat.conf
+sysctl --system >/dev/null
+
+cat >/usr/local/sbin/yawar-nat <<'SCRIPT'
+#!/bin/sh
+set -eu
+iface=$(ip -o -4 route show default | awk '{print $5; exit}')
+iptables -t nat -C POSTROUTING -s ${vpc_cidr} -o "$iface" -j MASQUERADE 2>/dev/null ||
+  iptables -t nat -A POSTROUTING -s ${vpc_cidr} -o "$iface" -j MASQUERADE
+iptables -C FORWARD -s ${vpc_cidr} -o "$iface" -j ACCEPT 2>/dev/null ||
+  iptables -A FORWARD -s ${vpc_cidr} -o "$iface" -j ACCEPT
+iptables -C FORWARD -d ${vpc_cidr} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null ||
+  iptables -A FORWARD -d ${vpc_cidr} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+echo "NAT for ${vpc_cidr} through $iface"
+SCRIPT
+chmod 0755 /usr/local/sbin/yawar-nat
+
+cat >/etc/systemd/system/yawar-nat.service <<'UNIT'
+[Unit]
+Description=Yawar NAT for the private subnets
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/yawar-nat
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now yawar-nat.service

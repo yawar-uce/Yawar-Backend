@@ -9,6 +9,12 @@ fetch() { curl -fsSL --retry 10 --retry-delay 6 --retry-all-errors "$1" -o "$2";
 # The automatic updates of the first boot may hold the package lock.
 apt() { apt-get -o DPkg::Lock::Timeout=600 "$@"; }
 
+# Private nodes (production) go out through the NAT of the bastion, which may still be booting: wait up to 15 min.
+for _ in $(seq 1 90); do
+  if curl -fsS -o /dev/null --max-time 5 https://pkgs.k8s.io/; then break; fi
+  sleep 10
+done
+
 # Swap: head room on 8 GiB nodes (the kubelet is allowed to use it below).
 if [ ! -f /swapfile ]; then
   fallocate -l 4G /swapfile

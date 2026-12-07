@@ -5,7 +5,7 @@ laptop; locally only `make tf-check` (no credentials, nothing is created).
 
 | Path | Content |
 |---|---|
-| `modules/yawar-k8s` | VPC with one public subnet, security groups, EC2 nodes, Elastic IP, optional network load balancer, ECR repositories `yawar/*` |
+| `modules/yawar-k8s` | VPC per environment: qa one public subnet; production public and private subnets in two zones with the bastion as NAT (YAW-228). Security groups, EC2 nodes, Elastic IP, optional network load balancer, ECR repositories `yawar/*` |
 | `envs/qa` (account A) | one `t3.large`: single-node Kubernetes |
 | `envs/production` (account B) | three `t3.large` (one control plane, two workers), `t3.micro` bastion, network load balancer (TCP 80/443, PROXY protocol) on the workers |
 | `bootstrap-state.sh` | creates the S3 state bucket `yawar-tfstate-<env>-<account>` if missing |
