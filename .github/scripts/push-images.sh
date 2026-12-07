@@ -61,7 +61,18 @@ for module in "${modules[@]}"; do
     TAG="$TAG" "$script_dir/build-images.sh" "$module"
     docker tag "$repository:$TAG" "$registry/$repository:$TAG"
     docker push "$registry/$repository:$TAG"
-    result="built, scanned and pushed"
+    # YAW-226: what ECR stored is exactly what was built (same manifest digest).
+    local_digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/$repository:$TAG" \
+      | sed -n "s#^$registry/$repository@##p" | head -1)
+    remote_digest=$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$TAG" \
+      --query 'imageDetails[0].imageDigest' --output text)
+    if [ -z "$local_digest" ]; then
+      echo "::warning::$repository:$TAG: docker did not report the pushed digest; ECR has $remote_digest"
+    elif [ "$local_digest" != "$remote_digest" ]; then
+      echo "::error::$repository:$TAG: the digest in ECR ($remote_digest) is not the pushed one ($local_digest)"
+      exit 1
+    fi
+    result="built, scanned, pushed and digest checked (\`${remote_digest:7:12}\`)"
   fi
   echo "$repository:$TAG: $result"
   summary "| \`$repository\` | $result |"

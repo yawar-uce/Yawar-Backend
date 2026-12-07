@@ -157,6 +157,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: .github/scripts/coverage-summary.sh >> "$GITHUB_STEP_SUMMARY"
 
+      # YAW-226: every JAR of this build is a complete archive; kept 7 days with its SHA256SUMS.
+      - name: Verify the JARs and write their checksums
+        run: .github/scripts/verify-jars.sh "$RUNNER_TEMP/jars"
+
+      - name: Upload the verified JARs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: verified-jars
+          path: ${{ runner.temp }}/jars/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload JUnit reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
