@@ -44,6 +44,9 @@ if [ ${#modules[@]} -eq 0 ]; then
   exit 0
 fi
 
+# The layer with the Alpine security fixes is rebuilt once a day even when the rest comes from the cache (YAW-232).
+today=$(date -u +%Y-%m-%d)
+
 failed=()
 for module in "${modules[@]}"; do
   dir=${elsewhere[$module]:-$module}
@@ -55,10 +58,10 @@ for module in "${modules[@]}"; do
   echo "::group::build $image (context: $context)"
   if [ -n "${BUILD_CACHE_DIR:-}" ] && [ -d "$BUILD_CACHE_DIR/$module" ]; then
     docker buildx inspect yawar-cache >/dev/null 2>&1 || docker buildx create --name yawar-cache --driver docker-container >/dev/null
-    docker buildx build --builder yawar-cache --progress plain --pull --load \
+    docker buildx build --builder yawar-cache --progress plain --pull --load --build-arg "SECURITY_UPDATES_DATE=$today" \
       --cache-from "type=local,src=$BUILD_CACHE_DIR/$module" -f "$dockerfile" -t "$image" "$context"
   else
-    docker build --pull -f "$dockerfile" -t "$image" "$context"
+    docker build --pull --build-arg "SECURITY_UPDATES_DATE=$today" -f "$dockerfile" -t "$image" "$context"
   fi
   echo "::endgroup::"
 
