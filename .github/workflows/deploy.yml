@@ -151,6 +151,16 @@ jobs:
           tag=$(awk -F'\t' '$1 == "api-gateway" {print $2}' "$tags_file")
           { echo "tag=${tag:-$GITHUB_SHA}"; echo "tags=$tags"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
 
+      # YAW-223: the images and digests that production runs, attached to its release.
+      - name: Keep the image list for the release
+        if: ${{ github.ref_name == 'production' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: production-images
+          path: ${{ runner.temp }}/verified-images/images.tsv
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Hand the secrets to the node
         env:
           CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
