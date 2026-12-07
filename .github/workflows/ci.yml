@@ -166,7 +166,7 @@ jobs:
         with:
           name: verified-jars
           path: ${{ runner.temp }}/jars/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Upload JUnit reports

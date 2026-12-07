@@ -70,8 +70,10 @@ if [ ${#failed[@]} -gt 0 ]; then
   exit 1
 fi
 if [ "$count" -eq 0 ]; then
-  echo "::error::No JAR found under <module>/target: run the Maven build first."
-  exit 1
+  # The monorepo build (YAW-224) skips Maven when no Java module changed.
+  echo "No JAR under <module>/target: nothing built in this run, nothing to verify."
+  summary "| (none) | no Java module was built | |"
+  exit 0
 fi
 (cd "$out" && sha256sum -- *.jar >SHA256SUMS && sha256sum --quiet -c SHA256SUMS)
 echo "$count JARs verified; checksums in $out/SHA256SUMS"
