@@ -8,6 +8,7 @@ module "cluster" {
   node_count         = 1
   admin_cidr         = var.admin_cidr
   key_name           = var.key_name
+  public_host        = var.public_host
 
   downloads_bucket = var.downloads_bucket
 }

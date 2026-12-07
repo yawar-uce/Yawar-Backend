@@ -32,7 +32,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
-| `PUBLIC_HOST` | variable | production (optional) | domain whose DNS A record points to the public IP; empty: `sslip.io` |
+| `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
@@ -87,6 +87,25 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
   frontend promotion too, and when the backend run is waiting for the web image (15 minutes), re-run the frontend job.
   If the wait ran out, re-run the backend run afterwards.
 - A new node needs about 10 minutes to install Kubernetes.
+
+## Custom domain
+Each environment uses `https://yawar-<env>-<ip>.sslip.io` until it gets a domain (YAW-230). One host name per
+environment is enough: the web app, the API (`/api`), Keycloak (`/auth`), n8n (`/n8n/`) and Grafana (`/grafana/`)
+share it.
+
+1. Deploy once. The job summary shows *Public IP*: qa has one, production one per load balancer zone (two).
+2. Send those IPs to whoever manages the domain: one **A record** per IP for the chosen host name (TTL 300 or less),
+   e.g. `qa.yawar.<domain>` → qa IP, `yawar.<domain>` → both production IPs.
+3. Check it resolves: `nslookup <host>` must answer exactly those IPs.
+4. Set the variable and deploy again (*Actions → deploy → Run workflow* on that branch):
+   `gh variable set PUBLIC_HOST --env production --body "yawar.<domain>"` (or `--env qa`).
+   The deployment checks the DNS first (`check-domain.sh`, up to 5 minutes) and stops with the exact records to
+   create if they do not match, so Let's Encrypt is only asked once the name points here.
+5. Point the apps at it in Yawar-Frontend: variable `PUBLIC_URL` of its `qa` environment, and the repository
+   variable `PRODUCTION_PUBLIC_URL`, both `https://<host>`.
+
+With a domain the URL survives a change of AWS Academy account: after the new deployment only the A records change.
+To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 
 ## When it fails
 | Message | Do |

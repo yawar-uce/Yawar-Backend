@@ -89,8 +89,8 @@ jobs:
         env:
           TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
           TF_VAR_region: ${{ env.AWS_REGION }}
-          # Optional domain of production (qa does not declare the variable and always gets it empty).
-          TF_VAR_public_host: ${{ github.ref_name == 'production' && vars.PUBLIC_HOST || '' }}
+          # Optional domain of the environment (YAW-230): variable PUBLIC_HOST of its GitHub environment; empty: sslip.io.
+          TF_VAR_public_host: ${{ vars.PUBLIC_HOST }}
           TF_IN_AUTOMATION: "true"
         run: |
           bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
@@ -99,9 +99,18 @@ jobs:
           tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
           tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
           tf apply -input=false -auto-approve
-          for name in public_url public_ip control_plane_instance_id ecr_registry; do
+          for name in public_url public_ip public_ips control_plane_instance_id ecr_registry; do
             echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
+
+      # YAW-230: a custom domain must already point to every public IP, or Let's Encrypt cannot issue its certificate
+      # and the site would stay without HTTPS. Stops before Helm with the exact DNS records to create.
+      - name: Check the domain
+        if: ${{ vars.PUBLIC_HOST != '' }}
+        env:
+          HOST: ${{ vars.PUBLIC_HOST }}
+          IPS: ${{ steps.infra.outputs.public_ips }}
+        run: .github/scripts/check-domain.sh "$HOST" "$IPS"
 
       # Layers saved by ci: the images that have them are built without asking Maven Central.
       - name: Restore the image build layers
@@ -320,7 +329,8 @@ jobs:
         if: ${{ always() }}
         env:
           URL: ${{ steps.infra.outputs.public_url }}
-          IP: ${{ steps.infra.outputs.public_ip }}
+          IP: ${{ steps.infra.outputs.public_ips }}
+          HOST: ${{ vars.PUBLIC_HOST }}
           LOAD100: ${{ steps.load100.outcome }}
           STRESS: ${{ steps.stress.outcome }}
           RESULT: ${{ job.status }}
@@ -332,6 +342,9 @@ jobs:
             echo "|---|---|"
             echo "| URL | ${URL:-not created} |"
             echo "| Public IP | ${IP:-not created} |"
+            if [ -n "$IP" ]; then
+              echo "| DNS for a domain (YAW-230) | ${HOST:-<domain>}: one A record per IP: ${IP} |"
+            fi
             echo "| Commit | \`$GITHUB_SHA\` |"
             if [ "$ENVIRONMENT" = qa ] && [ -n "$LOAD100" ]; then echo "| Load test, 100 users (not blocking) | $LOAD100 |"; fi
             if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi

@@ -42,3 +42,14 @@ run "qa" {
     error_message = "qa public URL"
   }
 }
+
+run "qa_with_a_domain" {
+  command = apply
+  variables {
+    public_host = "qa.yawar.example.org"
+  }
+  assert {
+    condition     = output.public_url == "https://qa.yawar.example.org" && output.public_ips == "203.0.113.10"
+    error_message = "qa uses the domain of PUBLIC_HOST and its A record points to the node address"
+  }
+}
