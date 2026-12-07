@@ -34,8 +34,8 @@ variables {
 run "qa" {
   command = apply
   assert {
-    condition     = length(output.node_instance_ids) == 1 && output.bastion_public_ip == null
-    error_message = "qa is a single node without bastion"
+    condition     = length(output.node_instance_ids) == 1 && output.bastion_public_ip != null
+    error_message = "qa is a single node with a bastion (YAW-234)"
   }
   assert {
     condition     = output.public_url == "https://yawar-qa-203-0-113-10.sslip.io"

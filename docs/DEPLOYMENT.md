@@ -6,7 +6,7 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 | | qa | production |
 |---|---|---|
 | AWS Academy account | A | B |
-| Nodes | one `t3.large` | three `t3.large` + bastion, no nightly stop |
+| Nodes | one `t3.large` + bastion (SSH only) | three `t3.large` + bastion, no nightly stop |
 | Entry point | Elastic IP of the node | network load balancer (TCP 80/443) on the two workers, with the Elastic IP |
 | Approval | none | required reviewer of the GitHub environment |
 | Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |
@@ -120,7 +120,7 @@ To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 | `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
 | `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 
-SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.20.11.10`).
+SSH (through the bastion): `ssh -i labsuser.pem -J ubuntu@<bastion> ubuntu@10.0.1.10` (qa) and `ubuntu@10.20.11.10` (production).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
 
 To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In
