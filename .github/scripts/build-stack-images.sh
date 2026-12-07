@@ -17,6 +17,7 @@ build() { # <service>
   # ms-donors copies yawar-platform, so its build context is the repository root.
   if [ "$service" = ms-donors ]; then context=.; fi
   docker buildx build --builder "$BUILDER" --progress plain --load -f "$service/Dockerfile" -t "yawar/$service:local" \
+    --build-arg "SECURITY_UPDATES_DATE=$(date -u +%Y-%m-%d)" \
     --cache-from "type=local,src=$CACHE_DIR/$service" \
     --cache-to "type=local,dest=$CACHE_DIR/$service.new,mode=max" "$context"
 }
