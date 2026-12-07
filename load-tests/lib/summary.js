@@ -33,12 +33,14 @@ export function markdown(data, profile) {
   const hits = metric(data, 'donors_me_not_modified');
   const limited = metric(data, 'donors_me_rate_limited');
   const refreshFail = metric(data, 'token_refresh_failures');
+  const dropped = metric(data, 'dropped_iterations');
   const out = [];
   out.push(`### Load test (k6, profile \`${profile}\`) on GET /api/v1/donors/me`);
   out.push('');
   out.push('| Metric | Value |');
   out.push('|---|---|');
-  out.push(`| Requests to the gateway | ${reqs ? reqs.count : 0} (${reqs ? reqs.rate.toFixed(1) : 0}/s) |`);
+  out.push(`| Requests to the gateway | ${reqs ? reqs.count : 0} (${reqs ? reqs.rate.toFixed(1) : 0}/s, ${reqs ? (reqs.rate * 60).toFixed(0) : 0}/min) |`);
+  if (dropped) out.push(`| Requests not started (dropped, rpm profiles) | ${dropped.count} |`);
   out.push(`| p50 / p90 / p95 / p99 (expected responses) | ${dur ? [dur.med, dur['p(90)'], dur['p(95)'], dur['p(99)']].map(ms).join(' / ') : 'n/a'} |`);
   out.push(`| max | ${dur ? ms(dur.max) : 'n/a'} |`);
   out.push(`| Error rate (non 200/304) | ${failed ? pct(failed.rate) : 'n/a'} |`);

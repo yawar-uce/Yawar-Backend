@@ -17,9 +17,17 @@ k6 runs from a pinned Docker image with the host network. Reports: `load-tests/r
 | `gate` (blocks the qa promotion) | up to 50 users, about 7 min | p95 <= 2 s, errors < 1 % |
 | `load` (V-05) | up to 100 users, about 7 min | p95 <= 2 s, errors < 1 % |
 | `stress` | 100 to 300 users, about 16 min | p95 < 3 s, errors < 1 % |
+| `rpm1k` (YAW-225) | 1,000 requests/min (about 17/s), 5 min, up to 40 users | p95 < 3 s, errors < 1 %, at most 5 % not sent |
+| `rpm10k` (YAW-225) | 10,000 requests/min (about 167/s), 5 min, up to 300 users | p95 < 3 s, errors < 1 %, at most 5 % not sent |
 
-The qa deployment ([deploy.yml](../.github/workflows/deploy.yml)) runs `gate`, which blocks, then `load` and
-`stress`, which are only reported. 200 and 304 count as success; 429 and 5xx are errors. A failed token
+`gate`, `load` and `stress` fix the number of users; `rpm1k` and `rpm10k` fix the throughput (k6
+`constant-arrival-rate`): requests start at that rate whatever the latency, and the ones k6 could not start for lack of
+a free user are `dropped_iterations`. They answer "does the infrastructure hold N requests per minute?".
+
+The qa deployment ([deploy.yml](../.github/workflows/deploy.yml)) runs `gate`, which blocks, then `load`,
+`stress`, which are only reported. `rpm1k` and `rpm10k` are manual (they take about 12 minutes): run them against qa
+with `make load PROFILE=rpm1k ENV_FILE=deploy/local/qa.env` (qa is the light single-node tier: `rpm10k` shows its
+limit). 200 and 304 count as success; 429 and 5xx are errors. A failed token
 refresh or a failed cleanup also fails the run.
 
 ## Users and safety

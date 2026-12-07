@@ -4,6 +4,12 @@
 //   PROFILE=gate   50 VUs, 6.5 min         p95 <= 2 s, errors < 1 %   blocks the qa promotion
 //   PROFILE=load   100 VUs, 7 min          p95 <= 2 s, errors < 1 %   (V-05; qa reports it)
 //   PROFILE=stress 100 -> 300 VUs, 16 min  p95 < 3 s, errors < 1 %   (manual, finds the knee)
+//   PROFILE=rpm1k   1,000 requests/min, 5 min   p95 < 3 s, errors < 1 %, < 5 % not sent   (YAW-225, manual)
+//   PROFILE=rpm10k 10,000 requests/min, 5 min   p95 < 3 s, errors < 1 %, < 5 % not sent   (YAW-225, manual)
+//
+// The rpm profiles fix the throughput instead of the users (constant-arrival-rate): k6 starts a request at the given
+// rate whatever the latency, and counts as `dropped_iterations` the ones it could not start for lack of a free VU. Each
+// VU still waits 1.2 s between requests, so it stays under the per-user limit; that is why they need many donors.
 //
 // Run it with `make load PROFILE=...` (docker, pinned image). See load-tests/README.md.
 //
@@ -34,6 +40,24 @@ const TOKEN_MARGIN_MS = 60 * 1000;  // refresh a token one minute before it expi
 const BATCH = 10;
 
 const GATE = 'api:donors_me';
+const RPM_DURATION_MIN = 5;
+
+// `perMinute` requests per minute for RPM_DURATION_MIN minutes. One VU sends at most 60 / (1.2 s + latency) requests a
+// minute, under 50: `users` donors (one per VU) leave room for latencies up to about 0.6 s at the full rate.
+function throughput(perMinute, users) {
+  return {
+    users,
+    p95: 3000,
+    maxDropped: Math.ceil(perMinute * RPM_DURATION_MIN * 0.05),
+    scenarios: {
+      [`rpm${perMinute}`]: {
+        executor: 'constant-arrival-rate', rate: perMinute, timeUnit: '1m', duration: `${RPM_DURATION_MIN}m`,
+        preAllocatedVUs: Math.ceil(users * 0.75), maxVUs: users, gracefulStop: '10s',
+      },
+    },
+  };
+}
+
 const PROFILES = {
   smoke: {
     users: 20,
@@ -75,6 +99,8 @@ const PROFILES = {
       },
     },
   },
+  rpm1k: throughput(1000, 40),
+  rpm10k: throughput(10000, 300),
 };
 const cfg = PROFILES[PROFILE];
 if (!cfg) {
@@ -93,6 +119,8 @@ export const options = {
     [`http_req_failed{${GATE}}`]: ['rate<0.01'],
     [`http_reqs{${GATE}}`]: ['count>0'],   // a run that sent nothing must not pass
     token_refresh_failures: ['count==0'],  // a VU without a token stops sending: the load would not be applied
+    // rpm profiles: the target throughput must really be applied (at most 5 % of the requests not started).
+    ...(cfg.maxDropped !== undefined ? { dropped_iterations: [`count<=${cfg.maxDropped}`] } : {}),
   },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 };
