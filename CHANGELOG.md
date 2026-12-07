@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 ## [Unreleased]
 ### Changed
 - Network tiers per environment (YAW-228): qa stays light (VPC 10.0.0.0/16, one public subnet in one zone, one node, no load balancer or bastion); production gets its own VPC 10.20.0.0/16 with public subnets in two zones for the NLB and the bastion and private subnets in two zones for the three nodes, which reach the internet through the bastion acting as NAT instance (no NAT gateway cost).
+- Monorepo builds (YAW-224): `changed-modules.sh` maps the changed files to modules (root pom, `.mvn` or `yawar-platform` touch every service). CI runs the Maven reactor only on them (`-pl <changed> -am -amd`), builds only their images and skips the e2e/load stack when no service changed; the qa deployment rebuilds only changed services and reuses the newest ECR image of the others (`resolve-image-tags.sh`), so Helm restarts only what changed; each service keeps its own tag up to production.
 - Production (YAW-29): a network load balancer (TCP 80/443, health checks, PROXY protocol) in front of the two workers holds the public address; optional domain in the variable `PUBLIC_HOST`; the nightly stop is off by default.
 
 ### Fixed
