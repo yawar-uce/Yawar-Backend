@@ -1,14 +1,17 @@
 # ms-donors image. It depends on yawar-platform, so the build context is the repository root:
 #   docker build -f ms-donors/Dockerfile -t yawar/ms-donors .
-FROM eclipse-temurin:21.0.13_9-jdk-alpine AS build
+# Pinned by digest: a re-published tag would silently invalidate the cached Maven layers (YAW-246).
+FROM eclipse-temurin:21.0.13_9-jdk-alpine@sha256:82801f9dcdcbad5a05082aba8c86d1da5b72ccb498e71318b1f91b5a477887b3 AS build
 WORKDIR /src
 # Maven Central answers 429 to busy runner addresses: 6 retries per download instead of 3, 5 s longer each time.
 ENV MAVEN_ARGS="-Daether.connector.http.retryHandler.count=6"
 # Built module by module (not through the root aggregator, which lists modules this image does not copy).
 COPY mvnw ./
-COPY .mvn .mvn
-# The wrapper downloads Maven itself, outside those retries.
+COPY .mvn/wrapper .mvn/wrapper
+# The wrapper downloads Maven itself, outside those retries. Only the wrapper files are copied first, so this
+# layer comes from the build cache until Maven itself changes.
 RUN ./mvnw -v || { sleep 30; ./mvnw -v; } || { sleep 60; ./mvnw -v; }
+COPY .mvn .mvn
 COPY yawar-platform/pom.xml yawar-platform/pom.xml
 COPY ms-donors/pom.xml ms-donors/pom.xml
 # Both modules are built with an empty application: this layer then holds everything the real build needs
