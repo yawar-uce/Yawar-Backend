@@ -1,7 +1,8 @@
 # ms-donors
 
 Donor profile, consents (LOPDP) and eligibility — YAW-DOC-07 §7.3.1, EP-01. Spring Boot 4.1, Java 21, port **8081**,
-database `donors_db` (PostgreSQL). `GET /donors/me` exists (HU-01, YAW-37); the rest arrives with HU-02..HU-05 (YAW-38..41).
+database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01) and `PUT /donors/me` (HU-03) exist; the rest arrives with
+HU-04 and HU-05 (YAW-40, YAW-41).
 
 | Documented | Value |
 |---|---|
@@ -23,11 +24,23 @@ curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" -H 'If-None-Match: "0"'   # 304
 ```
 
+## `PUT /api/v1/donors/me` (HU-03)
+Replaces the complementary profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,
+`preferredPointId` and the declared `bloodType` (`O+`, `AB-`…). A field left out or `null` is cleared. Nothing is
+mandatory to save; `birthDate` and `sex` make the profile complete (`missingFields` says which are empty), and the save
+that completes it publishes `donors.profile.completed` with the field names. `If-Match` carries the `ETag` read:
+`428` without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before
+the first `GET`.
+```bash
+curl -i -X PUT http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'If-Match: "0"' -H 'Content-Type: application/json' -d '{"birthDate":"1996-03-14","sex":"FEMALE"}'
+```
+
 ## Contracts (RNF-10, V-02)
 | Contract | File | Checked by |
 |---|---|---|
 | OpenAPI 3 (REST; consents are returned inside `GET /donors/me`) | `docs/openapi/ms-donors.yaml` | `DonorsOpenApiContractIT` compares it with the served `/v3/api-docs`; Redocly lint in CI |
-| AsyncAPI 3 (`yawar.events`: `donors.donor.registered`; planned `donors.profile.completed`, `donors.consent.revoked`) | `docs/asyncapi/ms-donors.yaml` | `DonorRegisteredSchemaContractIT` validates the real outbox payload against its schema; AsyncAPI CLI validate in CI |
+| AsyncAPI 3 (`yawar.events`: `donors.donor.registered`, `donors.profile.completed`; planned `donors.consent.revoked`) | `docs/asyncapi/ms-donors.yaml` | `DonorRegisteredSchemaContractIT` and `ProfileCompletedSchemaContractIT` validate the real messages against their schemas; AsyncAPI CLI validate in CI |
 
 ```bash
 make contract S=ms-donors                          # run the contract tests (Docker must be running)
