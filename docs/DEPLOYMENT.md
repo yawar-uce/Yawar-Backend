@@ -62,6 +62,19 @@ different one. Set it once per environment, **before the first deployment that n
 Neither command replaces an existing secret, and a GitHub secret cannot be read back. Losing the key means losing the
 stored blood types.
 
+## Database backup
+With the lab of the environment running, from WSL or Linux:
+
+```bash
+make aws-secrets ENV=qa DEPLOY=0     # fresh credentials (it also reads them from ~/.aws)
+make db-backup ENV=qa                # asks for a passphrase twice (or set BACKUP_PASSPHRASE)
+```
+It saves `backups/<env>-<UTC time>.tar.gpg` and its `.sha256` (ignored by git). The node dumps every database of the
+environment's PostgreSQL, the n8n workflows and the Keycloak administrator password, and encrypts them with the
+passphrase (gpg, AES-256) before they leave; the file crosses the private downloads bucket and is deleted from it.
+Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
+also need `DONORS_BLOOD_TYPE_KEY` of the environment.
+
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.

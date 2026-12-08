@@ -64,6 +64,9 @@ jobs:
       - name: Blood type key handling
         run: .github/scripts/test-blood-key.sh
 
+      - name: Database backup (real PostgreSQL, fake AWS)
+        run: .github/scripts/test-db-backup.sh
+
       - name: Secret scan with gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1
