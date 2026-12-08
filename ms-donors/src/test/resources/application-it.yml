@@ -11,3 +11,6 @@ yawar:
   donors:
     blood-type:
       key: ${random.uuid}   # a new one in every test run
+    keycloak:
+      client-secret: it-secret
+      retry-interval: PT1H  # the tests run the retries themselves; several contexts share one database

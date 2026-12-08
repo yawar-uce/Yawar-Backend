@@ -160,24 +160,28 @@ def role_checks(token):
 
 
 def deletion_checks(token):
-    """YAW-41: no AD account may delete itself, although the realm default roles allow it to donors."""
+    """YAW-41: no AD account may be deleted. Keycloak offers it no deletion, and ms-donors sees what makes it refuse:
+    the federation link and the staff role, read with its service account."""
     rows = staff()
-    clean = refused = 0
-    for user in rows:
+    clean = offered = seen = 0
+    service = tr.service_token()
+    for user, (role, _site) in rows.items():
         local = local_user(token, user)
-        realm_roles, account_roles = tr.effective_roles(token, local["id"])
+        account = tr.admin("/clients?clientId=account", token)[2][0]["id"]
+        realm_roles, account_roles = (
+            {r["name"] for r in tr.admin(f"/users/{local['id']}/role-mappings/{path}/composite", token)[2]}
+            for path in ("realm", f"clients/{account}"))
         clean += "delete-account" not in account_roles and "donor" not in realm_roles
-        nf, _, code = tr.password_sign_in(user, password(user))
-        url, page = tr.ask_deletion(nf)
-        if 'name="password"' in page:
-            url, page, _ = tr.submit(nf, url, page, {"password": password(user)})
-        good = bool(code) and tr.REFUSED in tr.page_text(page) and tr.CONFIRM_FORM not in page \
-            and local_user(token, user) is not None
-        refused += good
-        if not good:
-            print(f"      {user}: account={sorted(account_roles)} page={tr.page_text(page)[:120]}")
+        offered += tr.offered_self_deletion(user, password(user))
+        if service:
+            link = tr.admin(f"/users/{local['id']}", service)[2].get("federationLink")
+            roles = tr.admin(f"/users/{local['id']}/role-mappings/realm/composite", service)[2]
+            seen += bool(link) and role in {r["name"] for r in roles}
     tr.check(f"AD accounts have neither delete-account nor donor ({clean}/{len(rows)})", clean == len(rows))
-    tr.check(f"hu05_ad_account_cannot_delete_itself ({refused}/{len(rows)})", refused == len(rows))
+    tr.check(f"hu05_ad_account_cannot_delete_itself ({len(rows) - offered}/{len(rows)})",
+             offered == 0 and all(local_user(token, user) for user in rows))
+    tr.check(f"ms-donors sees federation link and staff role of the AD accounts ({seen}/{len(rows)})",
+             seen == len(rows))
 
 
 def disabled_check():

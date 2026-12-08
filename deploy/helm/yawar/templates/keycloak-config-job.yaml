@@ -55,6 +55,7 @@ spec:
             # Without this a new SMTP password is ignored while the realm file is unchanged.
             - { name: IMPORT_CACHE_ENABLED, value: "false" }
             - { name: KC_WEB_URL, value: {{ include "yawar.publicUrl" . | quote }} }
+            {{- include "yawar.secretEnv" (list "DONORS_KEYCLOAK_CLIENT_SECRET" "ms-donors-secrets" "DONORS_KEYCLOAK_CLIENT_SECRET") | nindent 12 }}
             - { name: KC_AD_ENABLED, value: "true" }
             - { name: KC_AD_URL, value: "ldaps://samba-ad:636" }
             - { name: KC_AD_BIND_DN, value: "CN=svc.keycloak,OU=Servicios,OU=Yawar,DC=yawar,DC=lab" }

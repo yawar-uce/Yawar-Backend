@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -71,6 +72,51 @@ class JdbcAccountDeletion implements AccountDeletion {
         jdbc.sql("UPDATE blood_type_correction SET resolved_at = ? WHERE donor_id = ? AND resolved_at IS NULL")
                 .params(utc(at), donor.value())
                 .update();
+    }
+
+    @Override
+    public void requestKeycloakDeletion(UserId account, DonorId donor, Instant at) {
+        // Asked again: due now, still pointing to the profile that was anonymized the first time.
+        jdbc.sql("INSERT INTO pending_keycloak_deletion (user_id, donor_id, requested_at, next_attempt_at) "
+                        + "VALUES (?, CAST(? AS UUID), ?, ?) ON CONFLICT (user_id) DO UPDATE SET "
+                        + "donor_id = COALESCE(excluded.donor_id, pending_keycloak_deletion.donor_id), "
+                        + "next_attempt_at = excluded.next_attempt_at")
+                .params(account.value(), donor == null ? null : donor.value().toString(), utc(at), utc(at))
+                .update();
+    }
+
+    @Override
+    public boolean keycloakDeletionPending(UserId account) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pending_keycloak_deletion WHERE user_id = ?)")
+                .param(account.value())
+                .query(Boolean.class)
+                .single();
+    }
+
+    @Override
+    public List<PendingKeycloakDeletion> claimKeycloakDeletions(UserId only, Instant now, int limit) {
+        String account = only == null ? null : only.value().toString();
+        // SKIP LOCKED and the later next_attempt_at: replicas running at once take different rows.
+        return jdbc.sql("UPDATE pending_keycloak_deletion SET attempts = attempts + 1, next_attempt_at = "
+                        + "CAST(? AS TIMESTAMPTZ) + LEAST(INTERVAL '1 hour', INTERVAL '30 seconds' * "
+                        + "power(2, LEAST(attempts, 7))) WHERE user_id IN (SELECT user_id FROM pending_keycloak_deletion "
+                        + "WHERE next_attempt_at <= ? AND (CAST(? AS UUID) IS NULL OR user_id = CAST(? AS UUID)) "
+                        + "ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED) "
+                        + "RETURNING user_id, donor_id, attempts")
+                .params(utc(now), utc(now), account, account, limit)
+                .query((rs, n) -> {
+                    UUID donor = rs.getObject("donor_id", UUID.class);
+                    return new PendingKeycloakDeletion(new UserId(rs.getObject("user_id", UUID.class)),
+                            donor == null ? null : new DonorId(donor), rs.getInt("attempts"));
+                })
+                .list();
+    }
+
+    @Override
+    public boolean completeKeycloakDeletion(UserId account) {
+        return jdbc.sql("DELETE FROM pending_keycloak_deletion WHERE user_id = ?")
+                .param(account.value())
+                .update() == 1;
     }
 
     private static OffsetDateTime utc(Instant at) {

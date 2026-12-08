@@ -7,9 +7,12 @@ import ec.yawar.donors.application.DeleteMyAccountUseCase;
 import ec.yawar.donors.application.DonorNotFoundException;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.StaleProfileException;
+import ec.yawar.donors.application.port.IdentityAccounts;
 import ec.yawar.donors.domain.BloodTypeConfirmedException;
 import ec.yawar.donors.domain.ConsentNotRevocableException;
 import java.net.URI;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -24,6 +27,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /** RFC 7807 mapping of the domain errors of this service. Deliberately not a catch-all. */
 @RestControllerAdvice
 class ProblemExceptionHandler {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ProblemExceptionHandler.class);
 
     @ExceptionHandler(ConsentRequiredException.class)
     ProblemDetail consentRequired(ConsentRequiredException e) {
@@ -81,6 +86,20 @@ class ProblemExceptionHandler {
     ProblemDetail emailNotConfirmed(DeleteMyAccountUseCase.EmailNotConfirmedException e) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "email-not-confirmed", "Correo no confirmado",
                 "Para eliminar tu cuenta escribe el correo con el que iniciaste sesión. No se cambió nada.");
+    }
+
+    @ExceptionHandler(DeleteMyAccountUseCase.AccountNotDeletableException.class)
+    ProblemDetail notDeletable(DeleteMyAccountUseCase.AccountNotDeletableException e) {
+        return problem(HttpStatus.FORBIDDEN, "account-not-deletable", "Cuenta no eliminable",
+                "Esta cuenta no se puede eliminar desde la aplicación. No se cambió nada.");
+    }
+
+    @ExceptionHandler(IdentityAccounts.UnavailableException.class)
+    ProblemDetail identityUnavailable(IdentityAccounts.UnavailableException e) {
+        // The message is a status or an exception class: a wrong secret or permission shows here.
+        LOG.warn("Keycloak could not be asked before a deletion: {}", e.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "identity-unavailable", "Servicio no disponible",
+                "No pudimos comprobar tu cuenta. No se cambió nada: inténtalo de nuevo en unos minutos.");
     }
 
     @ExceptionHandler(GetOrCreateDonorUseCase.AccountDeletedException.class)

@@ -49,7 +49,7 @@ Helm) runs `import.sh`, which then clears Keycloak's user cache with the same ad
 
 - **Staff from Active Directory (HU-32, ADR-042):** LDAP provider `yawar-ad`, see "Staff accounts from Active Directory".
 
-- **Account deletion (HU-05):** donors delete their own account, see "Account deletion".
+- **Account deletion (HU-05):** ms-donors deletes the donor's user, see "Account deletion".
 
 ## Password recovery (HU-35)
 The login page of every app links to "Forgot password" (`resetPasswordAllowed`). The user types the email and
@@ -121,70 +121,37 @@ ignored while the realm file is unchanged.
 ```bash
 make up                          # starts Keycloak and applies realms/yawar-dev.yaml (container keycloak-config)
 make keycloak-import             # re-apply after editing the file (REALM=yawar-qa to try the qa file locally)
-make keycloak-check              # 99 checks: settings, roles, PKCE login, token claims, sign-up with/without
-                                  # consent, verification email, password reset, Google flow, account deletion (fictional users)
+make keycloak-check              # 93 checks: settings, roles, PKCE login, token claims, sign-up with/without
+                                 # consent, verification email, password reset, Google flow, deletion service account
 make up PROFILE=idp-mock         # OIDC stub for the Google checks (they are skipped when it is not running)
 ```
 Admin console: http://localhost:8080/admin (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD`), realm `yawar-dev`.
 Login page: http://localhost:8080/realms/yawar-dev/account. Verification emails: http://localhost:8025.
 
 ## Account deletion (YAW-41, HU-05)
-Donors delete their own Keycloak account with Keycloak's `delete_account` action. No service holds admin credentials.
+Donors delete their account with `DELETE /api/v1/donors/me`: ms-donors anonymizes the data and then deletes the
+Keycloak user of the token's `sub` with the Admin API (ADR-047). Keycloak offers no self-deletion: the action
+`delete_account` is disabled and `delete-account` is not a default role. The apps only call the API and then log out.
 
-**URL for the web app** (a normal authorization request with PKCE plus `kc_action`):
-```
-<keycloak>/realms/yawar-<env>/protocol/openid-connect/auth?client_id=yawar-web&response_type=code&scope=openid
-  &redirect_uri=<KC_WEB_URL>/callback&state=...&code_challenge=...&code_challenge_method=S256&kc_action=delete_account
-```
-(`<keycloak>` is `http://localhost:8080` locally and `https://<host>/auth` in qa and production; the desktop and mobile
-apps use their own `client_id` and `redirect_uri`.) Do not add `prompt` or `kc_idp_hint`.
+**Service account** (client `ms-donors`, confidential, client credentials only):
+- Secret: `DONORS_KEYCLOAK_CLIENT_SECRET`, the same value for the realm import and for ms-donors.
+- No `realm-management` role. Default client scope `kc-admin-api` (without it the Admin API answers 401).
+- `import.sh` creates or restores, after every import, the policy `ms-donors-client` and the permission
+  `ms-donors-users` (`view` and `manage` on all users) of the client `admin-permissions`. keycloak-config-cli cannot
+  write that client (HTTP 403), hence the Admin API calls.
+- It cannot map roles, change groups, impersonate or configure the realm. **It can still take over accounts** (ADR-047,
+  "Risk accepted"): treat the secret like an administrator password. Do not give anyone `realm-management` roles inside
+  `yawar-<env>`: this secret could set that user's password.
+- **If it may have leaked,** rotating is not enough: also check identity links, credentials, emails and sessions
+  (ADR-047).
+- **Rotating it:** change the value, run the import and restart ms-donors. Locally the import skips an unchanged realm
+  file: `docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml run --rm -e
+  IMPORT_CACHE_ENABLED=false keycloak-config`, then `make up PROFILE=platform`. In qa and production see
+  [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md).
 
-| Outcome | What the app gets |
-|---|---|
-| Deleted | **No redirect**: Keycloak shows "Usuario eliminado con éxito" with a link to the app's root; its refresh token stops working |
-| Cancelled | `redirect_uri?...&kc_action=delete_account&kc_action_status=cancelled&code=...` |
-| Not a donor account | Keycloak error page "No tiene suficientes permisos para eliminar su propia cuenta" |
-
-**Order in the client** (Keycloak tells no service, so the app drives both steps):
-1. The user types their email to confirm (checked by the app / ms-donors; Google accounts have no password).
-2. `DELETE /api/v1/donors/me` anonymizes the donor data (HU-05 sc.1).
-3. Only then the app opens the `kc_action=delete_account` URL. If the user cancels there (`kc_action_status=cancelled`),
-   the app logs out without calling the API again.
-
-An access token issued before the deletion stays valid until it expires (5 minutes at most).
-
-**What is deleted:** the whole Keycloak user, including its Google link. The Google account itself is untouched. Signing
-in with Google again is a first sign-up: consent asked again, new user id (`sub`), only the default roles, nothing of the
-old account, and no relation to the anonymized donor.
-
-**Who can** (the account role `delete-account`, part of the realm default roles):
-- Self-registered and Google accounts, also the ones that existed before this change.
-- **Not AD accounts:** the `staff roles` mapper is `LDAP_ONLY`, so their realm roles come only from their AD groups and
-  the default roles do not apply to them, including accounts imported or signed in before this change (the user cache
-  is cleared after the import). A grant of `delete-account` made in Keycloak is **not** covered, see "Before deploying".
-- **Known limit, staff accounts must come from AD (ADR-042).** An account created in Keycloak and then given a staff
-  role keeps the default roles, so it can still delete itself unless they are removed: remove its role `default-roles-yawar-<env>` when you create it. Nothing
-  enforces this. Do not automate it with a Keycloak workflow on `user-role-granted`: it also fires while an AD user is
-  imported and leaves that account without its federation link (observed with Keycloak 26.8.2).
-
-**Before deploying this over an existing realm**, check in the admin console or API that nothing was granted by hand:
-- `delete-account` granted to an AD user, directly or through a group, lets that account delete itself:
-  `GET /admin/realms/<realm>/clients/<id of account>/roles/delete-account/users` and `.../groups` must both be empty.
-- Realm roles granted in Keycloak to AD users stop applying with `LDAP_ONLY`: for each AD user,
-  `GET /admin/realms/<realm>/users/<id>/role-mappings/realm` should list only `default-roles-<realm>` and `GG-YAW-*`.
-  Anything else has to become an AD group membership first.
-
-**Signing in again:** Keycloak asks for it even with an open session (only a sign-in made in the same second counts).
-With a password account that means typing the password. An account registered with Google has no password: the user
-presses the Google button and Keycloak sends them to Google.
-- Google, not Keycloak, decides whether to ask for the password there. Keycloak sends no `prompt` or `max_age`, so with a
-  Google session open in that browser the user can return without typing anything.
-- If the user picks **another** Google account, Keycloak switches to it (creating it after the consent if it is new) and
-  the confirmation page then deletes **that** account, not the first one. The page does not name the account.
-
-`make keycloak-check` drives these pages for a password account, an account without the default roles and an account without
-password registered through a throwaway Keycloak realm that stands in for Google (same flow and settings as `google`);
-`make ad-federation-check` does it for the 10 AD accounts. The stand-in does not prove how real Google behaves.
+**Active Directory accounts** cannot be deleted: their tokens carry a staff role and no `donor`, and ms-donors also
+refuses any account with a federation link. `make keycloak-check` verifies what the service account may and may not do;
+`make ad-federation-check` that it sees the link and role of the 10 AD accounts.
 
 ## Staff accounts from Active Directory (YAW-32)
 The realm federates the Samba AD `yawar.lab` (`deploy/ad/`) as the LDAP provider `yawar-ad`: vendor `ad`, **READ_ONLY**
@@ -216,7 +183,7 @@ make up PROFILE=ad && make ad-seed && make ad-cert   # AD, users + svc.keycloak,
 # set KC_AD_ENABLED=true and KC_AD_BIND_PASSWORD (value of SVC_KEYCLOAK) in deploy/local/.env
 make up PROFILE=ad                                   # recreates Keycloak so it trusts the CA
 make keycloak-import                                 # applies the realm with the provider enabled
-make ad-federation-check                             # 20 checks (below)
+make ad-federation-check                             # 21 checks (below)
 make token USER=yw.recruit01                         # decoded claims (roles, site, aud); never the token or password
 ```
 **Truststore:** `deploy/ad/ca/` is mounted read-only into Keycloak (`KC_TRUSTSTORE_PATHS=/opt/keycloak/ad-ca`, every PEM
@@ -226,7 +193,7 @@ git-ignored. In qa the CA of the real directory goes into a ConfigMap mounted at
 
 `make ad-federation-check` verifies: provider and mappers present, READ_ONLY, LDAPS with the truststore, full sync
 (10 users), each of the 10 users gets exactly its role (no `donor`) and site, none of them can delete
-its account, `hu32_sc1_logistics_user_has_logistics_role_and_site`
+its account and ms-donors sees their federation link, `hu32_sc1_logistics_user_has_logistics_role_and_site`
 (role `logistics`, `site`, no `administrator`), no `GG-YAW-*` in the token, a disabled AD account cannot sign in
 (`yw.hospital02` is disabled with `samba-tool` and always re-enabled), the password and profile cannot be changed from
 Keycloak. `make token` uses the same PKCE browser flow as the web app; no client enables direct access grants.
