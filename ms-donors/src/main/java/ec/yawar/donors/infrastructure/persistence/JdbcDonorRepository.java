@@ -49,6 +49,20 @@ class JdbcDonorRepository implements DonorRepository {
                 .optional();
     }
 
+    @Override
+    public boolean update(Donor donor, long expectedVersion) {
+        ProfileData profile = donor.profile();
+        BloodType type = profile.bloodType();
+        return jdbc.sql("UPDATE donor SET blood_type = ?, blood_type_key_id = ?, birth_date = ?, sex = ?, weight = ?, "
+                        + "preferred_point_id = ?, profile_complete = ?, version = ?, updated_at = now() "
+                        + "WHERE id = ? AND version = ?")
+                .params(type == null ? null : cipher.encrypt(donor.id(), type), type == null ? null : cipher.keyId(),
+                        profile.birthDate(), profile.sex() == null ? null : profile.sex().name(), profile.weightKg(),
+                        profile.preferredPointId(), donor.profileComplete(), donor.version(), donor.id().value(),
+                        expectedVersion)
+                .update() == 1;
+    }
+
     private Donor map(ResultSet rs) throws SQLException {
         DonorId id = new DonorId(rs.getObject("id", UUID.class));
         byte[] sealed = rs.getBytes("blood_type");

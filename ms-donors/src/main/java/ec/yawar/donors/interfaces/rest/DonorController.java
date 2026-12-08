@@ -3,6 +3,7 @@ package ec.yawar.donors.interfaces.rest;
 import ec.yawar.donors.application.DonorProfile;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
+import ec.yawar.donors.application.UpdateDonorProfileUseCase;
 import ec.yawar.donors.domain.RegistrationSource;
 import ec.yawar.donors.domain.UserId;
 import io.swagger.v3.oas.annotations.Operation;
@@ -12,15 +13,20 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import java.util.Arrays;
 import java.util.Collection;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -36,9 +42,13 @@ class DonorController {
 
     private final TestAccounts testAccounts;
 
-    DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts) {
+    private final UpdateDonorProfileUseCase updateDonor;
+
+    DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
+                    UpdateDonorProfileUseCase updateDonor) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
+        this.updateDonor = updateDonor;
     }
 
     @GetMapping("/me")
@@ -70,6 +80,42 @@ class DonorController {
             return ResponseEntity.status(304).eTag(etag).build();
         }
         return ResponseEntity.ok().eTag(etag).body(DonorResponse.from(profile));
+    }
+
+    @PutMapping("/me")
+    @Operation(operationId = "updateMyDonorProfile", summary = "Save the caller's complementary profile",
+            description = "Replaces the editable profile of the caller (HU-03). Nothing is mandatory to save; birth date and "
+                    + "sex complete the profile. Send the ETag of the last read in `If-Match`.")
+    @ApiResponse(responseCode = "200", description = "The saved profile",
+            headers = @Header(name = HttpHeaders.ETAG, description = "New version", schema = @Schema(type = "string")),
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = DonorResponse.class)))
+    @ApiResponse(responseCode = "400", description = "A value is not valid; the body names the fields, never the values",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
+    @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "412", description = "If-Match is not the current version: read the profile again",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "428", description = "If-Match is missing",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    ResponseEntity<DonorResponse> update(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+                                         @Parameter(description = "ETag of the version being edited", required = true)
+                                         @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+                                         @Valid @RequestBody UpdateDonorRequest request) {
+        if (ifMatch == null || ifMatch.isBlank()) {
+            throw new ErrorResponseException(HttpStatus.PRECONDITION_REQUIRED, ProblemDetail.forStatusAndDetail(
+                    HttpStatus.PRECONDITION_REQUIRED, "Envía en If-Match la versión que estás editando."), null);
+        }
+        DonorProfile profile = updateDonor.execute(UserId.fromSubject(jwt.getSubject()),
+                version -> strongMatch(ifMatch, "\"" + version + "\""), request.toProfile());
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+    }
+
+    /** If-Match uses the strong comparison: a weak validator never matches. */
+    private static boolean strongMatch(String header, String etag) {
+        return Arrays.stream(header.split(",")).map(String::trim).anyMatch(etag::equals);
     }
 
     /** Keycloak emits the multivalued attribute as a list; a plain string or boolean is accepted too. */

@@ -1,9 +1,14 @@
 package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.application.ConsentRequiredException;
+import ec.yawar.donors.application.DonorNotFoundException;
+import ec.yawar.donors.application.StaleProfileException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -17,6 +22,44 @@ class ProblemExceptionHandler {
                 "Necesitamos tu consentimiento para tratar tus datos (LOPDP) y crear tu perfil de donante.");
         problem.setType(URI.create("https://yawar.ec/problems/consent-required"));
         problem.setTitle("Consentimiento requerido");
+        return problem;
+    }
+
+    @ExceptionHandler(DonorNotFoundException.class)
+    ProblemDetail notFound(DonorNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "profile-not-found", "Perfil no encontrado",
+                "Aún no tienes un perfil de donante: vuelve a iniciar sesión.");
+    }
+
+    @ExceptionHandler(StaleProfileException.class)
+    ProblemDetail stale(StaleProfileException e) {
+        return problem(HttpStatus.PRECONDITION_FAILED, "stale-profile", "El perfil cambió",
+                "Tu perfil cambió mientras lo editabas. Vuelve a cargarlo y repite el cambio.");
+    }
+
+    /** Names the fields, never the values: they are personal data. */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ProblemDetail invalid(MethodArgumentNotValidException e) {
+        ProblemDetail problem = invalidProfile();
+        problem.setProperty("fields", e.getBindingResult().getFieldErrors().stream()
+                .map(FieldError::getField).distinct().sorted().toList());
+        return problem;
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ProblemDetail unreadable(HttpMessageNotReadableException e) {
+        return invalidProfile();
+    }
+
+    private static ProblemDetail invalidProfile() {
+        return problem(HttpStatus.BAD_REQUEST, "invalid-profile", "Datos no válidos",
+                "Revisa los datos del perfil.");
+    }
+
+    private static ProblemDetail problem(HttpStatus status, String type, String title, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(URI.create("https://yawar.ec/problems/" + type));
+        problem.setTitle(title);
         return problem;
     }
 }

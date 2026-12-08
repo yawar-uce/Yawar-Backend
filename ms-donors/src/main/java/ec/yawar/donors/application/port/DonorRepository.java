@@ -10,4 +10,7 @@ public interface DonorRepository {
     boolean insertIfAbsent(Donor donor);
 
     Optional<Donor> findByUserId(UserId userId);
+
+    /** Saves the profile if the stored version is still {@code expectedVersion}; false when it is not. */
+    boolean update(Donor donor, long expectedVersion);
 }
