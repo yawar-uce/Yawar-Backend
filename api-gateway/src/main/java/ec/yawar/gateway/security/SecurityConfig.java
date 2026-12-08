@@ -64,7 +64,7 @@ class SecurityConfig {
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "If-Match", "If-None-Match",
                 "traceparent", "tracestate"));
         cors.setExposedHeaders(List.of("ETag", "Location", "X-Correlation-Id", "X-RateLimit-Remaining", "Retry-After",
-                "X-Data-Age"));
+                "X-Data-Age", "Content-Disposition"));
         // Bearer tokens travel in the Authorization header, never in cookies.
         cors.setAllowCredentials(false);
         cors.setMaxAge(3600L);

@@ -17,6 +17,13 @@ public interface BloodTypeCorrections {
     /** Open requests, oldest first. */
     List<Pending> findOpen(int limit);
 
+    /** Every request of the donor, open or answered, oldest first. */
+    List<Request> findByDonor(DonorId donor);
+
     record Pending(DonorId donor, Instant requestedAt) {
+    }
+
+    /** {@code resolvedAt} is null while the request is open. */
+    record Request(Instant requestedAt, Instant resolvedAt) {
     }
 }

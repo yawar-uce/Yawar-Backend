@@ -11,7 +11,9 @@ import ec.yawar.donors.domain.Sex;
 import ec.yawar.donors.domain.UserId;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -52,6 +54,14 @@ class JdbcDonorRepository implements DonorRepository {
     @Override
     public Optional<Donor> findById(DonorId id) {
         return find("id", id.value());
+    }
+
+    @Override
+    public Optional<Instant> bloodTypeConfirmedAt(DonorId id) {
+        return jdbc.sql("SELECT blood_type_confirmed_at FROM donor WHERE id = ? AND blood_type_confirmed_at IS NOT NULL")
+                .param(id.value())
+                .query((rs, n) -> rs.getObject("blood_type_confirmed_at", OffsetDateTime.class).toInstant())
+                .optional();
     }
 
     private Optional<Donor> find(String column, UUID value) {

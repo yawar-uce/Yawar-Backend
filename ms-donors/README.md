@@ -1,13 +1,14 @@
 # ms-donors
 
 Donor profile, consents (LOPDP) and eligibility — YAW-DOC-07 §7.3.1, EP-01. Spring Boot 4.1, Java 21, port **8081**,
-database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (HU-03, HU-04) and
-`POST /donors/me/consents` (HU-05) exist; download and deletion of the data arrive with the rest of HU-05 (YAW-41).
+database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (HU-03, HU-04),
+`POST /donors/me/consents` and `GET /donors/me/export` (HU-05) exist; deletion of the account arrives with the rest of
+HU-05 (YAW-41, [ADR-047](../docs/adr/ADR-047-lopdp-rights-endpoints.md)).
 
 | Documented | Value |
 |---|---|
 | Tables | `donor` (blood type as AES-GCM ciphertext + key id, `version` for If-Match), `consent` (one active per purpose), `last_donation` (projection of DonationRecorded), `outbox`, `inbox` |
-| Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` |
+| Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` · `GET /api/v1/donors/me/export` (ADR-047) |
 | Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked, PersonalDataAccessed (outbox) |
 | Consumes | DonationRecorded (inbox, `BaseConsumer`) |
 
@@ -34,6 +35,17 @@ invalid body, `404` before the first `GET`.
 ```bash
 curl -i -X POST http://localhost:8000/api/v1/donors/me/consents -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' -d '{"purpose":"COMMUNICATIONS","granted":true}'
+```
+
+## `GET /api/v1/donors/me/export` (HU-05)
+Downloads what the service holds about the caller (role `donor`, profile found by the token's `sub`), the LOPDP right
+of access. JSON with `exportedAt`, `account` (`email` and `name` from the token; ms-donors does not store them),
+`profile` (blood type decrypted), `bloodTypeConfirmedAt`, `consents` (active and revoked), `profileChanges` (`field`,
+`previousValue`, `changedBy` `SELF`/`STAFF`, `changedAt`; never which member of staff) and
+`bloodTypeCorrectionRequests`. Sent with `Cache-Control: no-store` and `Content-Disposition: attachment`. `404` before
+the first `GET /donors/me`; it creates nothing and publishes nothing.
+```bash
+curl -OJ http://localhost:8000/api/v1/donors/me/export -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ## `PUT /api/v1/donors/{donorId}/blood-type` (recruitment)

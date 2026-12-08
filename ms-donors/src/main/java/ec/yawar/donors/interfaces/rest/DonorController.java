@@ -3,6 +3,7 @@ package ec.yawar.donors.interfaces.rest;
 import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ChangeConsentUseCase;
 import ec.yawar.donors.application.DonorProfile;
+import ec.yawar.donors.application.ExportMyDataUseCase;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
 import ec.yawar.donors.application.UpdateDonorProfileUseCase;
@@ -16,8 +17,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collection;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -52,14 +57,17 @@ class DonorController {
 
     private final ChangeConsentUseCase changeConsent;
 
+    private final ExportMyDataUseCase exportMyData;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
                     UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections,
-                    ChangeConsentUseCase changeConsent) {
+                    ChangeConsentUseCase changeConsent, ExportMyDataUseCase exportMyData) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
         this.corrections = corrections;
         this.changeConsent = changeConsent;
+        this.exportMyData = exportMyData;
     }
 
     @GetMapping("/me")
@@ -166,6 +174,35 @@ class DonorController {
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     void requestCorrection(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
         corrections.request(UserId.fromSubject(jwt.getSubject()));
+    }
+
+    @GetMapping("/me/export")
+    @Operation(operationId = "exportMyData", summary = "Download the caller's data",
+            description = "The data held about the caller, found by the token's `sub` (HU-05, LOPDP right of access): "
+                    + "profile, consents, profile changes and blood type correction requests, with the account email "
+                    + "and name of the token. Sent as a file that must not be cached. Creates nothing.")
+    @ApiResponse(responseCode = "200", description = "The caller's data as a JSON file",
+            headers = {
+                    @Header(name = HttpHeaders.CONTENT_DISPOSITION,
+                            description = "attachment; filename=\"yawar-my-data-<UTC date>.json\"",
+                            schema = @Schema(type = "string")),
+                    @Header(name = HttpHeaders.CACHE_CONTROL, description = "no-store", schema = @Schema(type = "string"))},
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = DataExportResponse.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
+    @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    ResponseEntity<DataExportResponse> export(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
+        var export = exportMyData.execute(UserId.fromSubject(jwt.getSubject()));
+        // The file name carries no personal data: it ends up in the download history of the device.
+        String filename = "yawar-my-data-" + LocalDate.ofInstant(export.exportedAt(), ZoneOffset.UTC) + ".json";
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(filename).build().toString())
+                .body(DataExportResponse.from(export, jwt.getClaimAsString("email"), jwt.getClaimAsString("name")));
     }
 
     /** If-Match uses the strong comparison: a weak validator never matches. */

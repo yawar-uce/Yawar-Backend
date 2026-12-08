@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Image builds no longer download Maven on every run (YAW-246): the layer cache key now covers `.mvn` and `mvnw` (a stale cache was kept forever after `maven.config` changed), the Maven layer depends only on the wrapper, and the JDK build image is pinned by digest.
 
 ### Added
+- `GET /donors/me/export` (YAW-41): the donor downloads their data as a JSON file that is not cached: profile with the blood type, every consent, profile changes (previous value, `SELF` or `STAFF`), blood type correction requests and the account email and name of the token. ADR-047 records the LOPDP rights endpoints.
 - `POST /donors/me/consents` (YAW-41): the donor grants or revokes a consent; `COMMUNICATIONS` is opt-in and `DATA_PROCESSING` cannot be revoked (422). A change increments the profile version and a revocation publishes `donors.consent.revoked`.
 - Consent domain (YAW-41): the `COMMUNICATIONS` purpose, and granting and revoking a consent in `donors_db`.
 - Correction of a confirmed blood type (YAW-40): the donor requests it with `POST /donors/me/blood-type-correction`; recruitment lists the open requests with `GET /donors/blood-type-corrections`.

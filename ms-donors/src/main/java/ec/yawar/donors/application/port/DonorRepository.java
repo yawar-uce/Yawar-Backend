@@ -3,6 +3,7 @@ package ec.yawar.donors.application.port;
 import ec.yawar.donors.domain.Donor;
 import ec.yawar.donors.domain.DonorId;
 import ec.yawar.donors.domain.UserId;
+import java.time.Instant;
 import java.util.Optional;
 
 public interface DonorRepository {
@@ -16,6 +17,9 @@ public interface DonorRepository {
     boolean update(Donor donor, long expectedVersion);
 
     Optional<Donor> findById(DonorId id);
+
+    /** Since when staff have confirmed the blood type; empty while unconfirmed. */
+    Optional<Instant> bloodTypeConfirmedAt(DonorId id);
 
     /**
      * Locks the donor row until the transaction ends and returns its version; the donor must exist. Every consent
