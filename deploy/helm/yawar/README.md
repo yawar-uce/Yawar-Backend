@@ -47,7 +47,7 @@ login when it is given).
 | `grafana-secrets` | Grafana administrator |
 | `samba-ad-secrets` | AD administrator, `svc.keycloak` and `passwords.env` with the 10 staff passwords |
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
-| `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service |
+| `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service; `ms-donors-secrets` also holds `DONORS_BLOOD_TYPE_KEY`, which encrypts the blood types (never change it, back it up with the database) |
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
