@@ -17,3 +17,9 @@ variable "downloads_bucket" {
   type        = string
   description = "Name printed by ../../bootstrap-downloads.sh."
 }
+
+variable "public_host" {
+  type        = string
+  default     = ""
+  description = "Domain with a DNS A record to the node address (output public_ips). Empty: sslip.io (YAW-230)."
+}

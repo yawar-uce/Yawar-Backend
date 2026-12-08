@@ -21,5 +21,5 @@ variable "downloads_bucket" {
 variable "public_host" {
   type        = string
   default     = ""
-  description = "Domain with a DNS A record to the load balancer address (output public_ip). Empty: sslip.io."
+  description = "Domain with DNS A records to every load balancer address (output public_ips). Empty: sslip.io."
 }
