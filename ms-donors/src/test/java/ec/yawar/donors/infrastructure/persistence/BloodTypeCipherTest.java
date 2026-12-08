@@ -22,9 +22,11 @@ class BloodTypeCipherTest {
     void encryptsAndDecryptsEveryType(BloodType type) {
         byte[] stored = cipher.encrypt(donor, type);
 
-        assertThat(new String(stored, StandardCharsets.ISO_8859_1)).doesNotContain(type.label(), type.name());
         // 12 bytes of IV + 3 of padded value + 16 of tag, whatever the type.
         assertThat(stored).hasSize(31);
+        // Compared at the place of the value: a search for a short label in the random IV and tag fails by chance.
+        assertThat(Arrays.copyOfRange(stored, 12, 15))
+                .isNotEqualTo(String.format("%-3s", type.label()).getBytes(StandardCharsets.UTF_8));
         assertThat(cipher.decrypt(donor, stored, "v1")).isEqualTo(type);
     }
 
