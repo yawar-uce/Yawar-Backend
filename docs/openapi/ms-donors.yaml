@@ -20,6 +20,21 @@ components:
     DonorResponse:
       description: The caller's donor profile with its active consents
       properties:
+        bloodType:
+          description: Blood type of the caller; null until it is provided
+          enum:
+          - O-
+          - O+
+          - A-
+          - A+
+          - B-
+          - B+
+          - AB-
+          - AB+
+          example: O+
+          type:
+          - string
+          - "null"
         consents:
           description: "Active consents, one per purpose"
           items:

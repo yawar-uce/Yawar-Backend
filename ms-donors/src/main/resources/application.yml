@@ -114,3 +114,8 @@ yawar:
   donors:
     # Email domains of the accounts the tests create: DonorRegistered marks them (testAccount), n8n skips them.
     test-email-domains: example.test
+    blood-type:
+      # Health data, encrypted at rest (RNF-02). Only from the environment (Kubernetes Secret ms-donors-secrets,
+      # deploy/local/.env): changing it makes the stored values unreadable.
+      key: ${DONORS_BLOOD_TYPE_KEY}
+      key-id: v1

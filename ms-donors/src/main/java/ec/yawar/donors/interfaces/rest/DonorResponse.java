@@ -10,6 +10,9 @@ import java.util.UUID;
 @Schema(description = "The caller's donor profile with its active consents")
 public record DonorResponse(
         @Schema(description = "Donor id") UUID id,
+        @Schema(description = "Blood type of the caller; null until it is provided", example = "O+",
+                allowableValues = {"O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"}, nullable = true)
+        String bloodType,
         @Schema(description = "True once the profile data has been completed") boolean profileComplete,
         @Schema(description = "Active consents, one per purpose") List<ConsentView> consents) {
 
@@ -21,8 +24,15 @@ public record DonorResponse(
     }
 
     static DonorResponse from(DonorProfile p) {
-        return new DonorResponse(p.donor().id().value(), p.donor().profileComplete(),
+        return new DonorResponse(p.donor().id().value(),
+                p.donor().bloodType() == null ? null : p.donor().bloodType().label(), p.donor().profileComplete(),
                 p.consents().stream().filter(c -> c.isActive())
                         .map(c -> new ConsentView(c.purpose().name(), c.policyVersion(), c.grantedAt())).toList());
+    }
+
+    /** Health data stays out of logs. */
+    @Override
+    public String toString() {
+        return "DonorResponse[id=" + id + ", profileComplete=" + profileComplete + "]";
     }
 }
