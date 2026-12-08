@@ -3,7 +3,10 @@
 # qa (AWS account A) in the backend and frontend repositories, production (account B) in the backend repository. The
 # lab changes them every session. Values are never printed nor passed as command arguments.
 #
-# Usage: make aws-secrets [ENV=qa|production] [AWS_PROFILE=default]
+# Then it starts the deploy workflow on the branch of that environment (YAW-231): a new lab session, or a new
+# PUBLIC_HOST, only needs this command. production still waits for the professor's approval of its environment.
+#
+# Usage: make aws-secrets [ENV=qa|production] [AWS_PROFILE=default] [DEPLOY=0]   (DEPLOY=0: credentials only)
 # Needs: the lab credentials of that account in ~/.aws/credentials and `gh` signed in with admin access.
 set -euo pipefail
 
@@ -30,3 +33,11 @@ for key in aws_access_key_id aws_secret_access_key aws_session_token; do
   done
 done
 echo "AWS credentials of profile '$profile' stored in the environment '$env' of: ${repos[*]}"
+
+if [ "${DEPLOY:-1}" = 0 ]; then
+  echo "DEPLOY=0: nothing deployed. Merge a PR to $env or run: gh workflow run deploy.yml --ref $env --repo yawar-uce/Yawar-Backend"
+  exit 0
+fi
+gh workflow run deploy.yml --ref "$env" --repo yawar-uce/Yawar-Backend
+echo "Deployment of $env started: gh run list --workflow deploy.yml --branch $env --repo yawar-uce/Yawar-Backend"
+if [ "$env" = production ]; then echo "It waits for the approval of the production environment."; fi

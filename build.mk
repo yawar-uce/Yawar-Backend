@@ -64,7 +64,7 @@ _verify:
 
 # ENV=qa|production (default qa) is the GitHub environment; AWS_PROFILE (default "default") the lab credentials.
 .PHONY: aws-secrets
-aws-secrets: ## Copy the current AWS lab credentials to the GitHub environment secrets
+aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only)
 	@.github/scripts/aws-secrets.sh
 
 ##@ End-to-end tests (YAW-47, need the running stack)

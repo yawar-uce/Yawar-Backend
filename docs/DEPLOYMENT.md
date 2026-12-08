@@ -14,10 +14,11 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 
 ## What you do each session
 1. **Start Lab** (the account of the environment) and copy its credentials (AWS Details) to `~/.aws/credentials`.
-2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend.
-3. **Merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and Yawar-Backend. To deploy the
-   same commit again (new lab session, stopped instances), run the workflow `deploy` on that branch
-   (Actions → deploy → Run workflow) or re-run its failed jobs.
+2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend: stores the credentials **and deploys** that
+   branch again (YAW-231), which also starts the instances the lab stopped. That is all a new session needs.
+3. To ship new code, **merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and
+   Yawar-Backend: the merge deploys. If you refresh the credentials just before a merge, use
+   `make aws-secrets ENV=qa DEPLOY=0` so the environment is not deployed twice.
 
 The URL and the public IP are in the summary of the run. They stay the same between sessions.
 
@@ -97,8 +98,9 @@ share it.
 2. Send those IPs to whoever manages the domain: one **A record** per IP for the chosen host name (TTL 300 or less),
    e.g. `qa.yawar.<domain>` → qa IP, `yawar.<domain>` → both production IPs.
 3. Check it resolves: `nslookup <host>` must answer exactly those IPs.
-4. Set the variable and deploy again (*Actions → deploy → Run workflow* on that branch):
-   `gh variable set PUBLIC_HOST --env production --body "yawar.<domain>"` (or `--env qa`).
+4. Set the variable and deploy again:
+   `gh variable set PUBLIC_HOST --env production --body "yawar.<domain>"` (or `--env qa`), then
+   `make aws-secrets ENV=production` (or *Actions → deploy → Run workflow* on that branch).
    The deployment checks the DNS first (`check-domain.sh`, up to 5 minutes) and stops with the exact records to
    create if they do not match, so Let's Encrypt is only asked once the name points here.
 5. Point the apps at it in Yawar-Frontend: variable `PUBLIC_URL` of its `qa` environment, and the repository
