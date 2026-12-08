@@ -84,8 +84,8 @@ class DonorController {
 
     @PutMapping("/me")
     @Operation(operationId = "updateMyDonorProfile", summary = "Save the caller's complementary profile",
-            description = "Replaces the editable profile of the caller (HU-03). Nothing is mandatory to save; birth date and "
-                    + "sex complete the profile. Send the ETag of the last read in `If-Match`.")
+            description = "Replaces the editable profile of the caller (HU-03, HU-04), contact data included. Nothing is mandatory to "
+                    + "save; birth date and sex complete the profile. Send the ETag of the last read in `If-Match`.")
     @ApiResponse(responseCode = "200", description = "The saved profile",
             headers = @Header(name = HttpHeaders.ETAG, description = "New version", schema = @Schema(type = "string")),
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = DonorResponse.class)))

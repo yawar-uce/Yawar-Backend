@@ -25,8 +25,8 @@ class ProfileDataTest {
 
     @Test
     void theProfileIsCompleteWithoutTheOptionalFields() {
-        assertThat(new ProfileData(BIRTH, Sex.FEMALE, null, null, null).isComplete()).isTrue();
-        assertThat(new ProfileData(BIRTH, null, WEIGHT, UUID.randomUUID(), BloodType.O_POSITIVE).missingFields())
+        assertThat(new ProfileData(BIRTH, Sex.FEMALE, null, null, null, null).isComplete()).isTrue();
+        assertThat(new ProfileData(BIRTH, null, WEIGHT, UUID.randomUUID(), BloodType.O_POSITIVE, null).missingFields())
                 .containsExactly("sex");
     }
 
@@ -35,14 +35,14 @@ class ProfileDataTest {
     void anImpossibleWeightIsRejected(String weight) {
         BigDecimal value = new BigDecimal(weight);
 
-        assertThatThrownBy(() -> new ProfileData(BIRTH, Sex.MALE, value, null, null))
+        assertThatThrownBy(() -> new ProfileData(BIRTH, Sex.MALE, value, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void theTextFormShowsNoValues() {
         Donor donor = new Donor(DonorId.newId(), new UserId(UUID.randomUUID()),
-                new ProfileData(BIRTH, Sex.MALE, WEIGHT, null, BloodType.AB_NEGATIVE), 1);
+                new ProfileData(BIRTH, Sex.MALE, WEIGHT, null, BloodType.AB_NEGATIVE, null), 1);
 
         assertThat(donor.toString() + donor.profile()).doesNotContain("1995", "61.5", "AB_NEGATIVE", "MALE");
     }

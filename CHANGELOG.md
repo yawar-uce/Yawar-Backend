@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Image builds no longer download Maven on every run (YAW-246): the layer cache key now covers `.mvn` and `mvnw` (a stale cache was kept forever after `maven.config` changed), the Maven layer depends only on the wrapper, and the JDK build image is pinned by digest.
 
 ### Added
+- Contact data in the donor profile (YAW-40): `GET`/`PUT /donors/me` carry `phone`, `telegramUsername` and `preferredChannel`.
 - `PUT /donors/me` (YAW-39): saves the complementary profile with `If-Match` (428 without it, 412 if stale); the save that completes it publishes `donors.profile.completed` (field names only).
 - Complementary donor profile (YAW-39): `GET /donors/me` returns `birthDate`, `sex`, `weightKg`, `preferredPointId` and `missingFields`; the profile is complete with birth date and sex; weight stays optional (new column `sex`, migration V2).
 - `make db-restore ENV=qa|production FILE=…` (YAW-245): replaces the databases with a backup after checking its SHA-256 and that the environment has the blood type key; stops the writers, checks row counts and the key. `ms-donors` logs at start-up whether the key reads the stored blood types. Guide "Change of AWS account" in `docs/DEPLOYMENT.md`.

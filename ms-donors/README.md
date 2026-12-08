@@ -24,9 +24,10 @@ curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" -H 'If-None-Match: "0"'   # 304
 ```
 
-## `PUT /api/v1/donors/me` (HU-03)
-Replaces the complementary profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,
-`preferredPointId` and the declared `bloodType` (`O+`, `AB-`…). A field left out or `null` is cleared. Nothing is
+## `PUT /api/v1/donors/me` (HU-03, HU-04)
+Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,
+`preferredPointId`, the declared `bloodType` (`O+`, `AB-`…), `phone` (digits, optional `+`), `telegramUsername`
+and `preferredChannel` (`TELEGRAM`/`EMAIL`/`PUSH`). A field left out or `null` is cleared. Nothing is
 mandatory to save; `birthDate` and `sex` make the profile complete (`missingFields` says which are empty), and the save
 that completes it publishes `donors.profile.completed` with the field names. `If-Match` carries the `ETag` read:
 `428` without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before

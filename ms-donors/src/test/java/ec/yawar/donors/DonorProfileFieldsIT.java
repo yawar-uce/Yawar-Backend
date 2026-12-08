@@ -7,8 +7,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ec.yawar.donors.application.port.DonorRepository;
 import ec.yawar.donors.domain.BloodType;
+import ec.yawar.donors.domain.Contact;
 import ec.yawar.donors.domain.Donor;
 import ec.yawar.donors.domain.DonorId;
+import ec.yawar.donors.domain.PreferredChannel;
 import ec.yawar.donors.domain.ProfileData;
 import ec.yawar.donors.domain.Sex;
 import ec.yawar.donors.domain.UserId;
@@ -40,7 +42,7 @@ class DonorProfileFieldsIT extends AbstractDonorsIT {
         UUID sub = UUID.randomUUID();
         UUID point = UUID.randomUUID();
         var profile = new ProfileData(LocalDate.of(1990, 12, 31), Sex.FEMALE, new BigDecimal("58.25"), point,
-                BloodType.B_NEGATIVE);
+                BloodType.B_NEGATIVE, new Contact("+593990000000", "yawar_donor", PreferredChannel.TELEGRAM));
         donors.insertIfAbsent(new Donor(DonorId.newId(), new UserId(sub), profile, 0));
 
         mvc.perform(get("/api/v1/donors/me").with(donorToken(sub)))
@@ -50,6 +52,9 @@ class DonorProfileFieldsIT extends AbstractDonorsIT {
                 .andExpect(jsonPath("$.weightKg").value(58.25))
                 .andExpect(jsonPath("$.preferredPointId").value(point.toString()))
                 .andExpect(jsonPath("$.bloodType").value("B-"))
+                .andExpect(jsonPath("$.phone").value("+593990000000"))
+                .andExpect(jsonPath("$.telegramUsername").value("yawar_donor"))
+                .andExpect(jsonPath("$.preferredChannel").value("TELEGRAM"))
                 .andExpect(jsonPath("$.profileComplete").value(true))
                 .andExpect(jsonPath("$.missingFields").isEmpty());
         assertThat(donors.findByUserId(new UserId(sub)).orElseThrow().profile()).isEqualTo(profile);

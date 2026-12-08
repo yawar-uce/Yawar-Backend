@@ -17,7 +17,8 @@ public record ProfileData(
         Sex sex,
         BigDecimal weightKg,
         UUID preferredPointId,
-        BloodType bloodType) {
+        BloodType bloodType,
+        Contact contact) {
 
     private static final BigDecimal MAX_WEIGHT = new BigDecimal("500");
 
@@ -27,10 +28,11 @@ public record ProfileData(
             throw new IllegalArgumentException("weight must be positive, under 500 kg, with at most two decimals");
         }
         weightKg = weightKg == null ? null : weightKg.setScale(2, RoundingMode.UNNECESSARY);
+        contact = contact == null ? Contact.none() : contact;
     }
 
     public static ProfileData empty() {
-        return new ProfileData(null, null, null, null, null);
+        return new ProfileData(null, null, null, null, null, null);
     }
 
     /** Names of the mandatory fields that have no value yet. */
@@ -50,7 +52,7 @@ public record ProfileData(
     }
 
     public ProfileData withBloodType(BloodType type) {
-        return new ProfileData(birthDate, sex, weightKg, preferredPointId, type);
+        return new ProfileData(birthDate, sex, weightKg, preferredPointId, type, contact);
     }
 
     /** Personal and health data never reach a log. */
