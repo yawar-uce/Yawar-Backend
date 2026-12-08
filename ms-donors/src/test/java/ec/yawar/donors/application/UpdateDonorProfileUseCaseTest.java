@@ -30,7 +30,7 @@ class UpdateDonorProfileUseCaseTest {
             new UpdateDonorProfileUseCase(donors, mock(ConsentRepository.class), outbox, Clock.systemUTC());
 
     private final UserId user = new UserId(UUID.randomUUID());
-    private final ProfileData complete = new ProfileData(LocalDate.of(2000, 1, 1), Sex.MALE, null, null, null);
+    private final ProfileData complete = new ProfileData(LocalDate.of(2000, 1, 1), Sex.MALE, null, null, null, null);
 
     @Test
     void savesTheNextVersion() {

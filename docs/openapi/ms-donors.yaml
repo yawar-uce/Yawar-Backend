@@ -57,6 +57,20 @@ components:
           items:
             type: string
           type: array
+        phone:
+          description: Phone; null until provided
+          type:
+          - string
+          - "null"
+        preferredChannel:
+          description: Preferred contact channel; null until chosen
+          enum:
+          - TELEGRAM
+          - EMAIL
+          - PUSH
+          type:
+          - string
+          - "null"
         preferredPointId:
           description: Preferred donation point; null until chosen
           format: uuid
@@ -71,6 +85,11 @@ components:
           enum:
           - FEMALE
           - MALE
+          type:
+          - string
+          - "null"
+        telegramUsername:
+          description: Telegram username without the @; null until provided
           type:
           - string
           - "null"
@@ -115,6 +134,22 @@ components:
           type:
           - string
           - "null"
+        phone:
+          description: "Phone, digits with an optional leading +"
+          example: +593990000000
+          pattern: "\\+?[0-9]{7,15}"
+          type:
+          - string
+          - "null"
+        preferredChannel:
+          description: How the donor wants to be contacted
+          enum:
+          - TELEGRAM
+          - EMAIL
+          - PUSH
+          type:
+          - string
+          - "null"
         preferredPointId:
           description: Preferred donation point
           format: uuid
@@ -126,6 +161,13 @@ components:
           enum:
           - FEMALE
           - MALE
+          type:
+          - string
+          - "null"
+        telegramUsername:
+          description: Telegram username; a leading @ is removed
+          example: yawar_donor
+          pattern: "@?[A-Za-z][A-Za-z0-9_]{4,31}"
           type:
           - string
           - "null"
@@ -200,9 +242,9 @@ paths:
       tags:
       - Donors
     put:
-      description: Replaces the editable profile of the caller (HU-03). Nothing is
-        mandatory to save; birth date and sex complete the profile. Send the ETag
-        of the last read in `If-Match`.
+      description: "Replaces the editable profile of the caller (HU-03, HU-04), contact\
+        \ data included. Nothing is mandatory to save; birth date and sex complete\
+        \ the profile. Send the ETag of the last read in `If-Match`."
       operationId: updateMyDonorProfile
       parameters:
       - description: ETag of the version being edited

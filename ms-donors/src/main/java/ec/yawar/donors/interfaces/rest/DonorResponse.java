@@ -21,6 +21,11 @@ public record DonorResponse(
                 allowableValues = {"FEMALE", "MALE"}, nullable = true) String sex,
         @Schema(description = "Weight in kilograms, optional; null until provided", nullable = true) BigDecimal weightKg,
         @Schema(description = "Preferred donation point; null until chosen", nullable = true) UUID preferredPointId,
+        @Schema(description = "Phone; null until provided", nullable = true) String phone,
+        @Schema(description = "Telegram username without the @; null until provided", nullable = true)
+        String telegramUsername,
+        @Schema(description = "Preferred contact channel; null until chosen",
+                allowableValues = {"TELEGRAM", "EMAIL", "PUSH"}, nullable = true) String preferredChannel,
         @Schema(description = "True when no mandatory field is missing") boolean profileComplete,
         @Schema(description = "Mandatory fields still empty; needed only to record a donation",
                 example = "[\"sex\"]") List<String> missingFields,
@@ -38,6 +43,8 @@ public record DonorResponse(
         return new DonorResponse(p.donor().id().value(),
                 data.bloodType() == null ? null : data.bloodType().label(), data.birthDate(),
                 data.sex() == null ? null : data.sex().name(), data.weightKg(), data.preferredPointId(),
+                data.contact().phone(), data.contact().telegramUsername(),
+                data.contact().preferredChannel() == null ? null : data.contact().preferredChannel().name(),
                 data.isComplete(), data.missingFields(),
                 p.consents().stream().filter(c -> c.isActive())
                         .map(c -> new ConsentView(c.purpose().name(), c.policyVersion(), c.grantedAt())).toList());

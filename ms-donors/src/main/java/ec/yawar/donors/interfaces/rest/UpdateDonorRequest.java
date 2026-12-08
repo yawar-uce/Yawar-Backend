@@ -1,6 +1,8 @@
 package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.domain.BloodType;
+import ec.yawar.donors.domain.Contact;
+import ec.yawar.donors.domain.PreferredChannel;
 import ec.yawar.donors.domain.ProfileData;
 import ec.yawar.donors.domain.Sex;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -22,11 +24,17 @@ public record UpdateDonorRequest(
         @DecimalMin("1") @DecimalMax("499.99") @Digits(integer = 3, fraction = 2) BigDecimal weightKg,
         @Schema(description = "Preferred donation point", nullable = true) UUID preferredPointId,
         @Schema(description = "Declared blood type, unconfirmed until staff confirm it", example = "O+", nullable = true)
-        @Pattern(regexp = "(O|A|B|AB)[+-]") String bloodType) {
+        @Pattern(regexp = "(O|A|B|AB)[+-]") String bloodType,
+        @Schema(description = "Phone, digits with an optional leading +", example = "+593990000000", nullable = true)
+        @Pattern(regexp = Contact.PHONE) String phone,
+        @Schema(description = "Telegram username; a leading @ is removed", example = "yawar_donor", nullable = true)
+        @Pattern(regexp = Contact.TELEGRAM_USERNAME) String telegramUsername,
+        @Schema(description = "How the donor wants to be contacted", nullable = true) PreferredChannel preferredChannel) {
 
     ProfileData toProfile() {
         return new ProfileData(birthDate, sex, weightKg, preferredPointId,
-                bloodType == null ? null : BloodType.fromLabel(bloodType));
+                bloodType == null ? null : BloodType.fromLabel(bloodType),
+                new Contact(phone, telegramUsername, preferredChannel));
     }
 
     /** Personal and health data never reach a log. */
