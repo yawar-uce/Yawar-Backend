@@ -326,6 +326,7 @@ services:
       DONORS_DB_URL: jdbc:postgresql://postgres:5432/${DONORS_DB_NAME}
       DONORS_DB_USER: ${DONORS_DB_USER}
       DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
+      DONORS_BLOOD_TYPE_KEY: ${DONORS_BLOOD_TYPE_KEY:?set DONORS_BLOOD_TYPE_KEY in deploy/local/.env (see .env.example)}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}

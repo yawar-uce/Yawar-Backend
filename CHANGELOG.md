@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Security
+- Blood type encrypted at rest in `donors_db` (YAW-42): AES-256-GCM bound to the donor, key from `DONORS_BLOOD_TYPE_KEY` (Kubernetes Secret `ms-donors-secrets`, added to existing clusters on the next deployment); `GET /donors/me` returns `bloodType` to its owner only. Local setups need the new variable in `deploy/local/.env`.
+
 ### Changed
 - QA gets a bastion (YAW-234): SSH to the node only through a t3.micro bastion, which only accepts `ADMIN_CIDR`; the node, its Elastic IP and the URL stay the same.
 - Network tiers per environment (YAW-228): qa stays light (VPC 10.0.0.0/16, one public subnet in one zone, one node, no load balancer or bastion); production gets its own VPC 10.20.0.0/16 with public subnets in two zones for the NLB and the bastion and private subnets in two zones for the three nodes, which reach the internet through the bastion acting as NAT instance (no NAT gateway cost).

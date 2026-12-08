@@ -28,7 +28,8 @@ exists() { local out; out=$(k get secret "$1" --ignore-not-found -o name) || exi
 keep() { # <secret> <key> <fallback>
   local value=""
   if exists "$1"; then
-    value=$(k get secret "$1" -o "go-template={{index .data \"$2\" | base64decode}}")
+    # "with": a key added later is missing in existing Secrets and must fall back, not stop the script.
+    value=$(k get secret "$1" -o "go-template={{with index .data \"$2\"}}{{. | base64decode}}{{end}}")
   fi
   printf '%s' "${value:-$3}"
 }
@@ -70,6 +71,8 @@ keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
 # The encryption key must never change: n8n could not read its stored credentials any more.
 n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
 n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
+# Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more.
+blood_key=$(keep ms-donors-secrets DONORS_BLOOD_TYPE_KEY "$(random)$(random)")
 n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
 n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
 login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
@@ -105,9 +108,11 @@ create discovery-service-secrets EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config"
 create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
-create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
+# upsert: a cluster created before YAW-42 gets the new key; the other values are the ones it already had.
+upsert ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
-  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
+  DONORS_BLOOD_TYPE_KEY "$blood_key"
 n8n_secrets=(n8n-secrets N8N_ENCRYPTION_KEY "$n8n_key" N8N_OWNER_EMAIL "$n8n_email"
   N8N_OWNER_PASSWORD "$n8n_password" N8N_RABBITMQ_PASSWORD "$n8n_rabbit")
 if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_secrets[@]}"; fi
