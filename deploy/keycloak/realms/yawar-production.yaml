@@ -32,6 +32,11 @@ ssoSessionMaxLifespan: 36000
 revokeRefreshToken: true
 refreshTokenMaxReuse: 0
 
+# --- Password recovery (HU-35, RF-06): the emailed link works once and expires after 30 minutes ---
+# Only the reset link; the other emails keep the Keycloak lifespans.
+attributes:
+  actionTokenGeneratedByUserLifespan.reset-credentials: "1800"
+
 # --- Spanish UI, English as second language ---
 internationalizationEnabled: true
 supportedLocales: [es, en]

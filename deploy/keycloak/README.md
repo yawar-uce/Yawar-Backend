@@ -48,6 +48,15 @@ The import is idempotent: editing a file and re-running it updates the realm in 
 
 - **Staff from Active Directory (HU-32, ADR-042):** LDAP provider `yawar-ad`, see "Staff accounts from Active Directory".
 
+## Password recovery (HU-35)
+The login page of every app links to "Forgot password" (`resetPasswordAllowed`). The user types the email and
+Keycloak mails a link that **works once** and **expires after 30 minutes** (realm attribute
+`actionTokenGeneratedByUserLifespan.reset-credentials: "1800"`; the other emails keep the Keycloak lifespans). The
+page answers the same whether the email has an account or not, and the new password follows the password policy.
+
+The email goes to Mailpit in local and qa, and through Gmail in production (see "Production email"). Staff
+passwords are not recovered here: they are changed in Active Directory.
+
 ## QA and production (Kubernetes)
 The chart [`deploy/helm/yawar`](../helm/yawar/README.md) (YAW-219) runs Keycloak behind the Ingress on
 `https://<host>/auth` and the Job `keycloak-config`, which applies `realms/yawar-<env>.yaml` after every install and
@@ -109,8 +118,8 @@ ignored while the realm file is unchanged.
 ```bash
 make up                          # starts Keycloak and applies realms/yawar-dev.yaml (container keycloak-config)
 make keycloak-import             # re-apply after editing the file (REALM=yawar-qa to try the qa file locally)
-make keycloak-check              # 70 checks: settings, roles, PKCE login, token claims, sign-up with/without
-                                 # consent, verification email, Google flow (fictional users, deleted afterwards)
+make keycloak-check              # 78 checks: settings, roles, PKCE login, token claims, sign-up with/without
+                                 # consent, verification email, password reset, Google flow (fictional users, deleted afterwards)
 make up PROFILE=idp-mock         # OIDC stub for the Google checks (they are skipped when it is not running)
 ```
 Admin console: http://localhost:8080/admin (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD`), realm `yawar-dev`.

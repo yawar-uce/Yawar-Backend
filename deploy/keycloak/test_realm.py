@@ -343,6 +343,100 @@ def _registration_checks(token, email):
               DUPLICATE_EMAIL in html.unescape(page) and len(same) == 1, " ".join(re.findall(r"(?:Necesit|Este correo|obligatorio|Please|exist|registrad)[^<]{0,120}", html.unescape(page))))
 
 
+# --- HU-35: recover my password ---------------------------------------------------------------------------
+def mails_to(email):
+    _, _, body = request(f"{MAILPIT}/api/v1/search?query=" + urllib.parse.quote(f"to:{email}"))
+    return json.loads(body).get("messages") or []
+
+
+def request_reset(email):
+    """"Forgot password" from the login page. Returns the browser and the page Keycloak answers with."""
+    _, no_follow = browser()
+    url, login, _ = walk(no_follow, auth_url(pkce_pair()[1]))
+    m = re.search(r'href="([^"]*login-actions/reset-credentials[^"]*)"', login or "")
+    if not m:
+        return no_follow, None
+    url, form, _ = walk(no_follow, urllib.parse.urljoin(url, html.unescape(m.group(1))))
+    _, page, _ = walk(no_follow, urllib.parse.urljoin(url, form_action(form)), {"username": email})
+    return no_follow, page
+
+
+def password_login(email, password):
+    _, no_follow = browser()
+    url, page, _ = walk(no_follow, auth_url(pkce_pair()[1]))
+    return bool(walk(no_follow, urllib.parse.urljoin(url, form_action(page)),
+                     {"username": email, "password": password})[2])
+
+
+def password_reset_checks(token):
+    email = f"reset-{secrets.token_hex(4)}@example.test"
+    unknown = f"nobody-{secrets.token_hex(4)}@example.test"
+    old, new = ("Prueba-" + secrets.token_hex(6) for _ in range(2))
+    status, headers, _ = admin("/users", token, "POST", {
+        "username": email, "email": email, "enabled": True, "emailVerified": True,
+        "attributes": {"privacy_consent": ["accepted"]},
+        "credentials": [{"type": "password", "value": old, "temporary": False}]})
+    check("pre-created account for the password reset", status == 201, status)
+    user_id = headers.get("Location", "").rsplit("/", 1)[-1]
+    try:
+        _password_reset_checks(email, unknown, old, new)
+    finally:
+        if user_id:
+            admin(f"/users/{user_id}", token, "DELETE")
+        request(f"{MAILPIT}/api/v1/search?query=" + urllib.parse.quote(f"to:{email}"), method="DELETE")
+
+
+def _password_reset_checks(email, unknown, old, new):
+    _, unknown_page = request_reset(unknown)
+    browser_of_user, page = request_reset(email)
+    check("login page links to forgot password", page is not None)
+    if page is None:
+        return
+
+    def notice(p):
+        m = re.search(r'class="[^"]*kc-feedback-text[^"]*"[^>]*>([^<]+)<', p or "")
+        return m.group(1).strip() if m else None
+
+    messages = []
+    for _ in range(10):
+        messages = mails_to(email)
+        if messages:
+            break
+        time.sleep(1)
+    check("password reset does not reveal whether the email exists",
+          notice(page) and notice(page) == notice(unknown_page) and not mails_to(unknown),
+          f"{notice(page)!r} / {notice(unknown_page)!r}")
+    text = ""
+    if messages:
+        _, _, body = request(f"{MAILPIT}/api/v1/message/{messages[0]['ID']}")
+        text = json.loads(body).get("Text", "")
+    m = re.search(r"https?://\S+login-actions/action-token\?\S+", text)
+    check("password reset email delivered to Mailpit with its link", m is not None, text[:120])
+    if not m:
+        return
+    link = m.group(0).rstrip(">)")
+    claims = jwt_claims(urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["key"][0])
+    lifespan = claims.get("exp", 0) - claims.get("iat", 0)
+    # iat and exp are taken one after the other, so a second boundary may fall between them.
+    check("hu35_sc1_reset_link_expires_in_30_minutes", claims.get("typ") == "reset-credentials"
+          and 1799 <= lifespan <= 1801 and "30 minutos" in text, f"{claims.get('typ')} {lifespan}s")
+
+    url, page, _ = walk(browser_of_user, link)
+    asks_new_password = 'name="password-new"' in (page or "")
+    code = None
+    if asks_new_password:
+        _, _, code = walk(browser_of_user, urllib.parse.urljoin(url, form_action(page)),
+                          {"password-new": new, "password-confirm": new})
+    check("hu35_sc1_reset_link_sets_a_new_password", asks_new_password and bool(code)
+          and password_login(email, new) and not password_login(email, old))
+
+    for who, opener in (("the same browser", browser_of_user), ("another browser", browser()[1])):
+        _, page, code = walk(opener, link)
+        # With a session, a used link may land in the app, but never on the new password form again.
+        check(f"hu35_sc1_reset_link_is_single_use_in_{who.replace(' ', '_')}",
+              'name="password-new"' not in (page or "") and (opener is browser_of_user or not code))
+
+
 # --- HU-02: sign up with Google (the realm's first broker login flow, tested with an OIDC stub) -------------
 def mock_available():
     try:
@@ -497,6 +591,7 @@ if __name__ == "__main__":
     configuration_checks(tok)
     pkce_login_checks(tok)
     registration_checks(admin_token())
+    password_reset_checks(admin_token())
     google_checks(admin_token())
     failed = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")
