@@ -16,4 +16,14 @@ public interface DonorRepository {
     boolean update(Donor donor, long expectedVersion);
 
     Optional<Donor> findById(DonorId id);
+
+    /**
+     * Locks the donor row until the transaction ends and returns its version; the donor must exist. Every consent
+     * change (and later the anonymization) is one transaction that locks the donor first, then changes the consents,
+     * then calls {@link #bumpVersion}: with that single order there is no deadlock and no grant/revoke race.
+     */
+    long lockForChange(DonorId id);
+
+    /** Increments the version of an existing donor, for changes outside its own row, and returns the new one. */
+    long bumpVersion(DonorId id);
 }

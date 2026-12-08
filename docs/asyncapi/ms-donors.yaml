@@ -243,5 +243,5 @@ components:
           format: date-time
     ConsentPurpose:
       type: string
-      enum: [DATA_PROCESSING]
+      enum: [DATA_PROCESSING, COMMUNICATIONS]
       description: Purpose the donor consented to (LOPDP).
