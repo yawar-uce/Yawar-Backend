@@ -75,6 +75,24 @@ passphrase (gpg, AES-256) before they leave; the file crosses the private downlo
 Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
 also need `DONORS_BLOOD_TYPE_KEY` of the environment.
 
+## Change of AWS account
+Everything that must survive: the databases (a backup) and `DONORS_BLOOD_TYPE_KEY` (already in the GitHub
+environment, see [Blood type key](#blood-type-key)). Run it from WSL or Linux, example for qa:
+
+1. **Old account, lab running:** `make db-backup ENV=qa`. Keep the file, its `.sha256` and the passphrase.
+2. **New account:** copy its lab credentials to `~/.aws/credentials`, then `make aws-secrets ENV=qa`: it stores them
+   in GitHub and deploys an empty environment with the same key. Wait until the deployment succeeds.
+3. `make db-restore ENV=qa FILE=backups/qa-<time>.tar.gpg` and type `qa` to confirm. It stops `ms-donors` and
+   Keycloak, replaces the databases, checks the row counts, starts them and reports whether the key reads the stored
+   blood types.
+4. Deploy again so Keycloak gets the new addresses: `gh workflow run deploy.yml --ref qa`.
+5. With a custom domain, point its DNS records to the new IPs (they are in the job summary); `PUBLIC_HOST` stays.
+6. Check: sign in as a donor that had a blood type and open the profile; the value is the same.
+
+What does not move: Active Directory users are recreated by the new environment (staff sign in with the new
+passwords), n8n execution history, logs and metrics, and messages waiting in RabbitMQ (the unsent ones of the outbox
+are in the database and are sent again).
+
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.

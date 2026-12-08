@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- `make db-restore ENV=qa|production FILE=…` (YAW-245): replaces the databases with a backup after checking its SHA-256 and that the environment has the blood type key; stops the writers, checks row counts and the key. `ms-donors` logs at start-up whether the key reads the stored blood types. Guide "Change of AWS account" in `docs/DEPLOYMENT.md`.
+
+### Added
 - `make db-backup ENV=qa|production` (YAW-245): encrypted backup of every database, the n8n workflows and the Keycloak administrator, downloaded to `backups/` with its SHA-256; nothing unencrypted leaves the node.
 
 ### Changed

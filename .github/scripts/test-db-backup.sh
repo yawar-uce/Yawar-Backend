@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of make db-backup (YAW-245): a real PostgreSQL 16 in Docker plays the cluster; aws and kubectl are fakes that
+# Tests of make db-backup and make db-restore (YAW-245): a real PostgreSQL 16 in Docker plays the cluster; aws and kubectl are fakes that
 # run the node script here and keep the "bucket" and the "parameters" in a temporary directory.
 set -euo pipefail
 
@@ -23,13 +23,19 @@ cat >"$work/bin/kubectl" <<'EOF'
 [ "$1" = -n ] && shift 2
 case "$1 $2" in
   "exec -i")
+    if [ "$3" = n8n-0 ]; then cat >"$FAKE/n8n-imported"; exit 0; fi
     while [ "$1" != -- ]; do shift; done
     shift
     exec docker exec -i "$PG_CONTAINER" "$@" ;;
   "exec n8n-0") echo '[{"name":"demo workflow"}]' ;;
   "get pod") echo pod/n8n-0 ;;
   "get secret")
-    case "$*" in *USERNAME*) printf admin ;; *) printf 'keycloak-admin-secret' ;; esac ;;
+    case "$*" in *ms-donors-secrets*) printf yes ;; *USERNAME*) printf admin ;; *) printf 'keycloak-admin-secret' ;; esac ;;
+  "get deployment") printf 1 ;;
+  "scale deployment") echo "scale $3 $4" >>"$FAKE/actions" ;;
+  "rollout status" | "rollout restart") echo "rollout $2 $3" >>"$FAKE/actions" ;;
+  "patch secret") cat "${*: -1}" >"$FAKE/patched" ;;
+  "logs deployment/ms-donors") cat "$FAKE/donors-log" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -62,8 +68,10 @@ case "$1 $2" in
   "s3 cp")
     shift 2
     [ "$1" = --only-show-errors ] && shift
-    mkdir -p "$(dirname "$(object "$2")")"
-    cp "$1" "$(object "$2")" ;;
+    case $1 in
+      s3://*) cp "$(object "$1")" "$2" ;;
+      *) mkdir -p "$(dirname "$(object "$2")")" && cp "$1" "$(object "$2")" ;;
+    esac ;;
   "s3 presign") echo "file://$(object "$3")" ;;
   "s3api list-object-versions")
     if [ -f "$FAKE/s3/$(arg --prefix "$@")" ]; then echo v1; else echo None; fi ;;
@@ -71,7 +79,11 @@ case "$1 $2" in
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
-chmod +x "$work/bin/kubectl" "$work/bin/aws"
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+cat "$FAKE/secret-names"
+EOF
+chmod +x "$work/bin/kubectl" "$work/bin/aws" "$work/bin/gh"
 
 docker run -d --name "$PG_CONTAINER" -e POSTGRES_USER=yawar_admin -e POSTGRES_PASSWORD="$(openssl rand -hex 12)" \
   postgres:16-alpine >/dev/null
@@ -80,7 +92,12 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 sql() { docker exec -i "$PG_CONTAINER" psql -q -v ON_ERROR_STOP=1 -U yawar_admin -d "$1" -tA; }
-echo "create database donors_db; create database keycloak;" | sql postgres
+sql postgres <<'SQL'
+create role donors_app login;
+create role keycloak login;
+create database donors_db owner donors_app;
+create database keycloak owner keycloak;
+SQL
 sql donors_db <<'SQL'
 create table donor (id int primary key, blood_type bytea);
 insert into donor values (1, '\x0102'), (2, null), (3, '\x0304');
@@ -120,9 +137,54 @@ check "the dump restores with its rows" test "$(echo 'select count(*) from donor
 check "a short passphrase is refused" bash -c '! "$@" >/dev/null 2>&1' _ env BACKUP_PASSPHRASE=short ENV=qa PATH="$work/bin:$PATH" "$root/.github/scripts/db-backup.sh"
 check "an unknown environment is refused" bash -c '! "$@" >/dev/null 2>&1' _ env ENV=dev "$root/.github/scripts/db-backup.sh"
 
+# --- restore, into an environment whose databases hold something else (a new account).
+sql donors_db <<'SQL'
+delete from donor where id <> 1;
+create table newer_migration (id int);
+SQL
+sql keycloak <<'SQL'
+delete from user_entity;
+SQL
+echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
+echo '{"message":"blood type key check: 2 stored values readable"}' >"$work/donors-log"
+restore() { # [VAR=value...]
+  rm -f "$work/actions" "$work/patched" "$work/n8n-imported"
+  env BACKUP_PASSPHRASE="$passphrase" ENV=qa FILE="$file" CONFIRM=qa SRC_DIR="$root" POLL_S=0 CHECK_ATTEMPTS=1 \
+    PATH="$work/bin:$PATH" "$@" "$root/.github/scripts/db-restore.sh" >"$work/log" 2>&1
+}
+refused() { ! restore "$@"; }
+donors() { echo 'select count(*) from donor' | sql donors_db; }
+
+check "restore is refused without CONFIRM of the environment" refused CONFIRM=production
+: >"$work/secret-names"
+check "... without DONORS_BLOOD_TYPE_KEY in GitHub" refused
+echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
+check "... with a wrong passphrase" refused BACKUP_PASSPHRASE=another-passphrase-123
+check "... which says why" contains "wrong passphrase" "$work/log"
+cp "$file" "$work/damaged" && cp "$file.sha256" "$work/damaged.sha256" && echo x >>"$work/damaged"
+check "... or with a damaged file" refused FILE="$work/damaged"
+check "... and nothing changed" test "$(donors)" = 1
+
+check "make db-restore succeeds" restore
+check "... brings the rows back" test "$(donors)" = 3
+check "... removes what the backup did not have" test "$(echo "select to_regclass('newer_migration') is null" | sql donors_db)" = t
+check "... leaves the tables to the owner of the database" test \
+  "$(echo "select tableowner from pg_tables where tablename = 'donor'" | sql donors_db)" = donors_app
+check "... restores Keycloak" test "$(echo 'select username from user_entity' | sql keycloak)" = secret-username
+check "... stops the writers and starts them again" bash -c \
+  'grep -q "scale ms-donors --replicas=0" "$1" && grep -q "scale keycloak --replicas=1" "$1"' _ "$work/actions"
+check "... puts the Keycloak password of the backup in the Secret" contains keycloak-admin-secret "$work/patched"
+check "... imports the n8n workflows" contains "demo workflow" "$work/n8n-imported"
+check "... reports the blood type key check" contains "2 stored values readable" "$work/log"
+check "... prints no data nor secrets" bash -c '! grep -q -e secret-username -e keycloak-admin-secret -e "$2" "$1"' _ "$work/log" "$passphrase"
+check "... leaves nothing in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
+check "running it again is safe" restore
+echo 'blood type key check FAILED: 2 of 2 stored values unreadable' >"$work/donors-log"
+check "a key that cannot read the blood types fails the restore" refused
+
 if [ "$failures" -ne 0 ]; then
   cat "$work/log"
   echo "$failures test(s) failed"
   exit 1
 fi
-echo "All backup tests passed."
+echo "All backup and restore tests passed."
