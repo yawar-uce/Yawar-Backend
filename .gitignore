@@ -27,6 +27,9 @@ secrets.auto.tfvars
 # Local environment (real values, generated secrets)
 deploy/local/.secrets/
 
+# Encrypted database backups (make db-backup)
+backups/
+
 # k6 reports (make load)
 load-tests/results/
 

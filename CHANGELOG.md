@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Added
+- `make db-backup ENV=qa|production` (YAW-245): encrypted backup of every database, the n8n workflows and the Keycloak administrator, downloaded to `backups/` with its SHA-256; nothing unencrypted leaves the node.
+
 ### Changed
 - The blood type key lives outside the cluster (YAW-245): deployments of qa and production require the secret `DONORS_BLOOD_TYPE_KEY` of the GitHub environment and stop if it differs from the cluster's. **Before the next deployment** run once `make blood-key-export ENV=<env>` (or `make blood-key-new` for an environment without data).
 

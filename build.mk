@@ -67,6 +67,10 @@ _verify:
 aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only)
 	@.github/scripts/aws-secrets.sh
 
+.PHONY: db-backup
+db-backup: ## Download an encrypted backup of the ENV databases to backups/ (asks for a passphrase)
+	@ENV=$(ENV) .github/scripts/db-backup.sh
+
 .PHONY: blood-key-export
 blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub secret (once)
 	@ENV=$(ENV) .github/scripts/blood-key.sh export
