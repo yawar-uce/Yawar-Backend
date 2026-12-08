@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Image builds no longer download Maven on every run (YAW-246): the layer cache key now covers `.mvn` and `mvnw` (a stale cache was kept forever after `maven.config` changed), the Maven layer depends only on the wrapper, and the JDK build image is pinned by digest.
 
 ### Added
+- Consent domain (YAW-41): the `COMMUNICATIONS` purpose, and granting and revoking a consent in `donors_db`; no endpoint yet.
 - Correction of a confirmed blood type (YAW-40): the donor requests it with `POST /donors/me/blood-type-correction`; recruitment lists the open requests with `GET /donors/blood-type-corrections`.
 - Confirmed blood type (YAW-40): recruitment confirms or corrects it with `PUT /donors/{donorId}/blood-type`; it is then read-only for the donor and `GET /donors/me` returns `bloodTypeConfirmed`.
 - Audit of the donor profile (YAW-40): each changed field is recorded with who, when and the previous value, encrypted at rest.

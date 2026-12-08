@@ -82,6 +82,14 @@ class JdbcDonorRepository implements DonorRepository {
                 .update() == 1;
     }
 
+    @Override
+    public long bumpVersion(DonorId id) {
+        return jdbc.sql("UPDATE donor SET version = version + 1, updated_at = now() WHERE id = ? RETURNING version")
+                .param(id.value())
+                .query(Long.class)
+                .single();
+    }
+
     private static String channel(ProfileData profile) {
         PreferredChannel channel = profile.contact().preferredChannel();
         return channel == null ? null : channel.name();

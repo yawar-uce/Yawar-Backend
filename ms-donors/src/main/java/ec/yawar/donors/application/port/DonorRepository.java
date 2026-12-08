@@ -16,4 +16,7 @@ public interface DonorRepository {
     boolean update(Donor donor, long expectedVersion);
 
     Optional<Donor> findById(DonorId id);
+
+    /** Increments the version of an existing donor, for changes outside its own row, and returns the new one. */
+    long bumpVersion(DonorId id);
 }
