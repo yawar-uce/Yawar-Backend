@@ -8,6 +8,8 @@ metadata:
 data:
   {{ $realm }}: |
     {{- .Files.Get (printf "files/realms/%s" $realm) | required (printf "realm file %s is missing" $realm) | nindent 4 }}
+  import.sh: |
+    {{- .Files.Get "files/keycloak/import.sh" | required "import.sh is missing" | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -31,6 +33,7 @@ spec:
       containers:
         - name: keycloak-config
           image: {{ .Values.keycloak.config.image }}
+          command: ["sh", "/config/import.sh"]    # the import, then Keycloak's user cache is cleared
           {{- if or .Values.keycloak.config.smtpSecret .Values.keycloak.config.googleSecret }}
           envFrom:
             {{- with .Values.keycloak.config.smtpSecret }}

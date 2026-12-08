@@ -2,6 +2,8 @@
 """Integration and functional checks of the Keycloak realm as code (YAW-31), against a running Keycloak.
 
 Usage:  python3 -I deploy/keycloak/test_realm.py            (make keycloak-check)
+Account deletion (HU-05) with Google uses a throwaway realm as the provider (IDP_REALM_INTERNAL_URL, how Keycloak
+reaches itself: http://localhost:8080, under compose and in the container).
 HU-02 (Google) is tested against a mock OIDC provider: start it with `make up PROFILE=idp-mock`; without it
 those checks are skipped. The test IdP `google-test` is created through the admin API and deleted afterwards.
 Env:    KC_URL (http://localhost:8080), KC_REALM (yawar-dev), KC_WEB_URL (http://localhost:5173),
@@ -143,6 +145,12 @@ def configuration_checks(token):
     _, _, composites = admin(f"/roles/default-roles-{REALM}/composites/realm", token)
     check("new users get the donor role", "donor" in {r["name"] for r in composites})
     check("new users get no staff role", not ({r["name"] for r in composites} & (set(ROLES) - {"donor"})))
+    account = admin("/clients?clientId=account", token)[2][0]["id"]
+    _, _, composites = admin(f"/roles/default-roles-{REALM}/composites/clients/{account}", token)
+    check("new users may delete their own account", "delete-account" in {r["name"] for r in composites})
+    _, _, action = admin("/authentication/required-actions/delete_account", token)
+    check("delete_account action enabled, never forced on users",
+          action.get("enabled") is True and action.get("defaultAction") is False, action)
 
     _, _, clients = admin(f"/clients?clientId={CLIENT}", token)
     c = clients[0] if clients else {}
@@ -256,6 +264,19 @@ def pkce_login_checks(token):
         check("donor token has no staff, agent or offline roles",
               not roles & {"recruitment", "logistics", "hospital", "administrator", "auditor", "agent", "offline_access"},
               sorted(roles))
+
+        # ms-donors refuses deleted accounts by auth_time: it is the time of the sign-in, not of the token.
+        time.sleep(1.5)
+        status, _, refreshed = request(f"{KC}/realms/{REALM}/protocol/openid-connect/token", {
+            "grant_type": "refresh_token", "client_id": CLIENT,
+            "refresh_token": json.loads(body).get("refresh_token")})
+        later = jwt_claims(json.loads(refreshed)["access_token"]) if status == 200 else {}
+        check("access token has a numeric auth_time that a refresh keeps",
+              type(claims.get("auth_time")) is int and later.get("auth_time") == claims["auth_time"]
+              and later.get("iat", 0) > claims.get("iat", 0),
+              f"status={status} auth_time={claims.get('auth_time')!r} after={later.get('auth_time')!r}")
+        print(f"      auth_time={claims.get('auth_time')!r} iat={claims.get('iat')} -> after refresh "
+              f"auth_time={later.get('auth_time')!r} iat={later.get('iat')}")
 
         status, headers, _ = request(auth_url(challenge).replace(urllib.parse.quote(REDIRECT, safe=""),
                                      urllib.parse.quote(WEB + "/evil", safe="")), opener=no_follow)
@@ -585,6 +606,260 @@ def _google_checks(token, new_email, verified_email, unverified_email):
           and len(users) == 1 and not links, f"asks={asks} early={early} code={bool(code)} links={links}")
 
 
+# --- HU-05: self-service account deletion (YAW-41), driven through the login pages -------------------------
+# Keycloak as the OIDC identity provider standing in for Google; the URL is how Keycloak reaches itself.
+IDP_REALM_INTERNAL = os.environ.get("IDP_REALM_INTERNAL_URL", "http://localhost:8080").rstrip("/")
+# delete_account accepts only an authentication of the current second: wait before asking, as a person would.
+REAUTH_WAIT_S = 1.5
+REFUSED = "No tiene suficientes permisos para eliminar su propia cuenta"
+DELETED = "Usuario eliminado con éxito"
+CONFIRM_FORM = "kc-deleteaccount-form"
+
+
+def page_text(page):
+    body = re.sub(r"(?s)<(script|style)\b.*?</\1>", " ", (page or "").split("<body", 1)[-1])
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
+
+
+def delete_url(challenge):
+    """The URL the web app calls to start the deletion."""
+    return auth_url(challenge) + "&kc_action=delete_account"
+
+
+def password_sign_in(username, password):
+    """Browser with a session. Returns (browser, code verifier, code)."""
+    _, nf = browser()
+    verifier, challenge = pkce_pair()
+    url, page, code = walk(nf, auth_url(challenge))
+    _, _, code = walk(nf, urllib.parse.urljoin(url, form_action(page)), {"username": username, "password": password})
+    return nf, verifier, code
+
+
+def submit(nf, url, page, data):
+    return walk(nf, urllib.parse.urljoin(url, form_action(page)), data)
+
+
+def ask_deletion(nf):
+    time.sleep(REAUTH_WAIT_S)
+    url, page, _ = walk(nf, delete_url(pkce_pair()[1]))
+    return url, page or ""
+
+
+def create_user(token, email, password):
+    status, headers, _ = admin("/users", token, "POST", {
+        "username": email, "email": email, "enabled": True, "emailVerified": True,
+        "attributes": {"privacy_consent": ["accepted"]},
+        "credentials": [{"type": "password", "value": password, "temporary": False}]})
+    assert status == 201, f"cannot create {email}: {status}"
+    return headers["Location"].rsplit("/", 1)[-1]
+
+
+def effective_roles(token, user_id):
+    """(realm roles, roles of the `account` client), composites included."""
+    account = admin("/clients?clientId=account", token)[2][0]["id"]
+    return tuple({r["name"] for r in admin(f"/users/{user_id}/role-mappings/{path}/composite", token)[2]}
+                 for path in ("realm", f"clients/{account}"))
+
+
+def deletion_checks(token):
+    emails = [f"delete-{secrets.token_hex(4)}@example.test" for _ in range(2)]
+    try:
+        _password_deletion_checks(token, emails[0])
+        _account_without_default_roles_check(token, emails[1])
+    finally:
+        for email in emails:
+            for u in users_by_email(token, email):
+                admin(f"/users/{u['id']}", token, "DELETE")
+
+
+def _password_deletion_checks(token, email):
+    password = "Prueba-" + secrets.token_hex(6)
+    create_user(token, email, password)
+    nf, verifier, code = password_sign_in(email, password)
+    status, _, body = request(f"{KC}/realms/{REALM}/protocol/openid-connect/token", {
+        "grant_type": "authorization_code", "client_id": CLIENT, "code": code, "redirect_uri": REDIRECT,
+        "code_verifier": verifier})
+    refresh = json.loads(body).get("refresh_token") if status == 200 else None
+
+    url, page = ask_deletion(nf)
+    check("hu05_deletion_asks_to_sign_in_again_despite_the_open_session",
+          'name="password"' in page and CONFIRM_FORM not in page, page_text(page)[:160])
+    url, page, _ = submit(nf, url, page, {"password": "Wrong-" + secrets.token_hex(6)})
+    check("hu05_deletion_with_a_wrong_password_is_not_offered",
+          CONFIRM_FORM not in (page or "") and len(users_by_email(token, email)) == 1, page_text(page)[:160])
+    url, page, _ = submit(nf, url, page, {"password": password})
+    check("hu05_deletion_confirmation_shown_after_signing_in_again", CONFIRM_FORM in (page or ""),
+          page_text(page)[:160])
+    url, page, code = submit(nf, url, page, {"cancel-aia": "true"})
+    check("hu05_cancel_returns_to_the_app_and_keeps_the_account", "kc_action_status=cancelled" in url and bool(code)
+          and len(users_by_email(token, email)) == 1, url.split("?")[0])
+
+    url, page = ask_deletion(nf)
+    url, page, _ = submit(nf, url, page, {"password": password})
+    url, page, _ = submit(nf, url, page, {})
+    check("hu05_donor_deletes_the_own_account", DELETED in page_text(page) and WEB + "/" in (page or "")
+          and not users_by_email(token, email), page_text(page)[:160])
+    status, _, _ = request(f"{KC}/realms/{REALM}/protocol/openid-connect/token", {
+        "grant_type": "refresh_token", "client_id": CLIENT, "refresh_token": refresh})
+    check("hu05_refresh_token_of_a_deleted_account_is_rejected", bool(refresh) and status == 400, status)
+    _, _, code = password_sign_in(email, password)
+    check("hu05_deleted_account_cannot_sign_in", not code)
+
+
+def _account_without_default_roles_check(token, email):
+    """What an administrator does to a Keycloak staff account (README, "Account deletion")."""
+    password = "Prueba-" + secrets.token_hex(6)
+    user_id = create_user(token, email, password)
+    _, _, default_role = admin(f"/roles/default-roles-{REALM}", token)
+    admin(f"/users/{user_id}/role-mappings/realm", token, "DELETE", [default_role])
+    realm_roles, account_roles = effective_roles(token, user_id)
+    nf, _, code = password_sign_in(email, password)
+    url, page = ask_deletion(nf)
+    if 'name="password"' in page:
+        url, page, _ = submit(nf, url, page, {"password": password})
+    check("hu05_account_without_the_default_roles_cannot_delete_itself",
+          bool(code) and "delete-account" not in account_roles and REFUSED in page_text(page)
+          and CONFIRM_FORM not in page and len(users_by_email(token, email)) == 1,
+          f"realm={sorted(realm_roles)} account={sorted(account_roles)} page={page_text(page)[:120]}")
+
+
+# --- The same for an account registered with Google (HU-02): no Keycloak password ----------------------------
+def google_deletion_checks(token):
+    """A throwaway realm plays Google. The alias and the IdP settings mirror `google` of the realm files."""
+    idp_realm, secret, password = "yawar-test-google-" + secrets.token_hex(4), secrets.token_hex(16), \
+        "Prueba-" + secrets.token_hex(6)
+    emails = [f"gdelete-{secrets.token_hex(4)}@example.test" for _ in range(2)]
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    public = f"{KC}/realms/{idp_realm}"
+    internal = f"{IDP_REALM_INTERNAL}/realms/{idp_realm}/protocol/openid-connect"
+    try:
+        status, _, body = request(f"{KC}/admin/realms", json.dumps({
+            "realm": idp_realm, "enabled": True, "attributes": {"frontendUrl": KC},
+            "clients": [{"clientId": "yawar", "secret": secret, "publicClient": False,
+                         "redirectUris": [f"{KC}/realms/{REALM}/broker/{TEST_IDP}/endpoint"]}],
+            "users": [{"username": e, "email": e, "emailVerified": True, "firstName": "Gabriela",
+                       "lastName": "Quishpe", "enabled": True,
+                       "credentials": [{"type": "password", "value": password}]} for e in emails],
+        }).encode(), headers, "POST")
+        check("throwaway realm standing in for Google created", status == 201, f"{status} {body[:120]}")
+        if status != 201:
+            return
+        _, _, google = admin("/identity-provider/instances/google", token)
+        admin(f"/identity-provider/instances/{TEST_IDP}", token, "DELETE")
+        settings = {k: google[k] for k in ("trustEmail", "storeToken", "firstBrokerLoginFlowAlias")}
+        status, _, _ = admin("/identity-provider/instances", token, "POST", dict(
+            settings, alias=TEST_IDP, providerId="oidc", enabled=True, config={
+                "clientId": "yawar", "clientSecret": secret, "clientAuthMethod": "client_secret_post",
+                "authorizationUrl": f"{public}/protocol/openid-connect/auth", "tokenUrl": internal + "/token",
+                "jwksUrl": internal + "/certs", "issuer": public, "validateSignature": "true",
+                "useJwksUrl": "true", "defaultScope": google["config"]["defaultScope"],
+                "syncMode": google["config"]["syncMode"]}))
+        check("identity provider like `google` created for the throwaway realm", status == 201, status)
+        if status == 201:
+            _google_deletion_checks(token, idp_realm, password, *emails)
+    finally:
+        admin(f"/identity-provider/instances/{TEST_IDP}", token, "DELETE")
+        request(f"{KC}/admin/realms/{idp_realm}", headers=headers, method="DELETE")
+        for email in emails:
+            for u in users_by_email(token, email):
+                admin(f"/users/{u['id']}", token, "DELETE")
+
+
+def _google_deletion_checks(token, idp_realm, password, email, other):
+    def sign_up(who):
+        _, nf = browser()
+        url, page, _ = walk(nf, auth_url(pkce_pair()[1]) + "&kc_idp_hint=" + TEST_IDP)
+        url, page, code = submit(nf, url, page, {"username": who, "password": password})
+        if page and "privacy_consent" in page:
+            url, page, code = submit(nf, url, page, dict(form_values(page), privacy_consent="accepted"))
+        return nf, code
+
+    def provider_accounts():
+        _, _, body = request(f"{KC}/admin/realms/{idp_realm}/users?email={urllib.parse.quote(email)}&exact=true",
+                             headers={"Authorization": f"Bearer {token}"})
+        return [(u["id"], u["enabled"]) for u in json.loads(body)]
+
+    def end_provider_session(nf):
+        jar = next(h for h in nf.handlers if isinstance(h, urllib.request.HTTPCookieProcessor)).cookiejar
+        for cookie in [c for c in jar if idp_realm in c.path]:
+            jar.clear(cookie.domain, cookie.path, cookie.name)
+
+    def again_through_provider(nf, who):
+        url, page = ask_deletion(nf)
+        link = re.search(rf'href="([^"]*broker/{TEST_IDP}/login[^"]*)"', page)
+        asked = CONFIRM_FORM not in page and link is not None
+        end_provider_session(nf)  # so that the stand-in has to ask for its password
+        url, page, _ = walk(nf, urllib.parse.urljoin(url, html.unescape(link.group(1)))) if link else (url, page, None)
+        at_provider = f"/realms/{idp_realm}/" in url and 'name="password"' in (page or "")
+        if at_provider:
+            url, page, _ = submit(nf, url, page, {"username": who, "password": password})
+        if page and "privacy_consent" in page:
+            url, page, _ = submit(nf, url, page, dict(form_values(page), privacy_consent="accepted"))
+        return asked and at_provider, url, page or ""
+
+    nf, code = sign_up(email)
+    at_provider_before = provider_accounts()
+    users = users_by_email(token, email)
+    credentials = admin(f"/users/{users[0]['id']}/credentials", token)[2] if users else None
+    check("hu05_google_donor_registered_without_a_keycloak_password", bool(code) and credentials == [], credentials)
+
+    # Another Google account at the re-authentication: Keycloak switches to it; the first account is never offered.
+    reauth, url, page = again_through_provider(nf, other)
+    if CONFIRM_FORM in page:
+        submit(nf, url, page, {})
+    check("hu05_another_google_account_cannot_delete_this_one", reauth and len(users_by_email(token, email)) == 1
+          and not users_by_email(token, other), page_text(page)[:160])
+
+    # What the old account holds, to prove that nothing of it comes back.
+    old = users_by_email(token, email)[0]
+    admin(f"/users/{old['id']}", token, "PUT", dict(old, lastName="Anterior"))
+    links = admin(f"/users/{old['id']}/federated-identity", token)[2]
+    google_id = links[0]["userId"] if links else ""
+    nf, _ = sign_up(email)
+    reauth, url, page = again_through_provider(nf, email)
+    check("hu05_google_donor_signs_in_again_through_the_provider", reauth and CONFIRM_FORM in page,
+          page_text(page)[:160])
+    if CONFIRM_FORM in page:
+        url, page, _ = submit(nf, url, page, {})
+    check("hu05_google_donor_deletes_the_own_account", DELETED in page_text(page)
+          and not users_by_email(token, email), page_text(page)[:160])
+
+    user_status = admin(f"/users/{old['id']}", token)[0]
+    link_status = admin(f"/users/{old['id']}/federated-identity", token)[0]
+    _, _, linked = admin(f"/users?idpAlias={TEST_IDP}&idpUserId={urllib.parse.quote(google_id)}", token)
+    check("hu05_deletion_removes_the_user_and_its_google_link",
+          bool(google_id) and user_status == 404 and link_status == 404 and linked == [],
+          f"user={user_status} link={link_status} users_with_that_google_id={linked}")
+    check("hu05_deletion_leaves_the_google_account_untouched",
+          len(at_provider_before) == 1 and provider_accounts() == at_provider_before, provider_accounts())
+
+    # The same Google account signs in again: a first sign-up from scratch.
+    _, nf = browser()
+    verifier, challenge = pkce_pair()
+    url, page, _ = walk(nf, auth_url(challenge) + "&kc_idp_hint=" + TEST_IDP)
+    url, page, code = submit(nf, url, page, {"username": email, "password": password})
+    consent = re.findall(r'<input[^>]*name="privacy_consent"[^>]*>', page or "")
+    check("hu05_google_again_asks_the_consent_again", bool(consent) and not any("checked" in i for i in consent)
+          and not code and not users_by_email(token, email), consent)
+    if consent:
+        url, page, code = submit(nf, url, page, dict(form_values(page), privacy_consent="accepted"))
+    users = users_by_email(token, email)
+    new = admin(f"/users/{users[0]['id']}", token)[2] if users else {}
+    _, _, mappings = admin(f"/users/{new.get('id')}/role-mappings", token)
+    mappings = mappings if isinstance(mappings, dict) else {}
+    roles = sorted(r["name"] for r in mappings.get("realmMappings", []))
+    sub = token_for(code, verifier).get("sub") if code else None
+    check("hu05_google_again_creates_a_new_empty_account",
+          len(users) == 1 and new.get("id") != old["id"] and sub == new.get("id")
+          and new.get("lastName") == "Quishpe" and new.get("attributes") == {"privacy_consent": ["accepted"]}
+          and new.get("createdTimestamp", 0) > old["createdTimestamp"]
+          and roles == [f"default-roles-{REALM}"] and not mappings.get("clientMappings"),
+          f"old={old['id']} new={new.get('id')} sub={sub} lastName={new.get('lastName')} "
+          f"attributes={new.get('attributes')} roles={roles} client={mappings.get('clientMappings')}")
+    print(f"      old sub={old['id']} lastName=Anterior -> new sub={sub} lastName={new.get('lastName')} "
+          f"attributes={new.get('attributes')} role mappings={roles}")
+
+
 if __name__ == "__main__":
     print(f"Keycloak {KC} realm {REALM}")
     tok = admin_token()
@@ -593,6 +868,8 @@ if __name__ == "__main__":
     registration_checks(admin_token())
     password_reset_checks(admin_token())
     google_checks(admin_token())
+    deletion_checks(admin_token())
+    google_deletion_checks(admin_token())
     failed = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")
     sys.exit(1 if failed else 0)

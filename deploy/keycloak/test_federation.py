@@ -114,8 +114,8 @@ def provider_checks(token):
     check("site mapper reads physicalDeliveryOfficeName, read-only",
           site.get("ldap.attribute") == ["physicalDeliveryOfficeName"] and site.get("read.only") == ["true"])
     roles = (names.get("staff roles") or {}).get("config", {})
-    check("role mapper reads GG-YAW-* groups under OU=Grupos, read-only",
-          roles.get("roles.ldap.filter") == ["(cn=GG-YAW-*)"] and roles.get("mode") == ["READ_ONLY"]
+    check("role mapper reads GG-YAW-* groups under OU=Grupos, LDAP_ONLY (no default roles, YAW-41)",
+          roles.get("roles.ldap.filter") == ["(cn=GG-YAW-*)"] and roles.get("mode") == ["LDAP_ONLY"]
           and roles.get("roles.dn", [""])[0].startswith("OU=Grupos"))
     return ad
 
@@ -140,7 +140,8 @@ def role_checks(token):
     for user, (role, site) in rows.items():
         claims, err = sign_in(user, password(user))
         no_consent += claims is not None and "privacy_consent" not in claims
-        good = claims is not None and staff_roles(claims) == [role] and claims.get("site") == site
+        good = claims is not None and staff_roles(claims) == [role] and claims.get("site") == site \
+            and "donor" not in claims["realm_access"]["roles"]
         ok += good
         if not good:
             print(f"      {user}: roles={staff_roles(claims) if claims else None} site={claims.get('site') if claims else None} {err}")
@@ -156,6 +157,27 @@ def role_checks(token):
     tr.check("tokens never carry the AD group roles (GG-YAW-*)",
              claims is not None and not any(r.startswith("GG-YAW-") for r in roles), sorted(roles))
     tr.check(f"staff_token_has_no_privacy_consent_claim ({no_consent}/{len(rows)})", no_consent == len(rows))
+
+
+def deletion_checks(token):
+    """YAW-41: no AD account may delete itself, although the realm default roles allow it to donors."""
+    rows = staff()
+    clean = refused = 0
+    for user in rows:
+        local = local_user(token, user)
+        realm_roles, account_roles = tr.effective_roles(token, local["id"])
+        clean += "delete-account" not in account_roles and "donor" not in realm_roles
+        nf, _, code = tr.password_sign_in(user, password(user))
+        url, page = tr.ask_deletion(nf)
+        if 'name="password"' in page:
+            url, page, _ = tr.submit(nf, url, page, {"password": password(user)})
+        good = bool(code) and tr.REFUSED in tr.page_text(page) and tr.CONFIRM_FORM not in page \
+            and local_user(token, user) is not None
+        refused += good
+        if not good:
+            print(f"      {user}: account={sorted(account_roles)} page={tr.page_text(page)[:120]}")
+    tr.check(f"AD accounts have neither delete-account nor donor ({clean}/{len(rows)})", clean == len(rows))
+    tr.check(f"hu05_ad_account_cannot_delete_itself ({refused}/{len(rows)})", refused == len(rows))
 
 
 def disabled_check():
@@ -202,6 +224,7 @@ def run_checks():
     if ad:
         sync_check(token, ad)
         role_checks(token)
+        deletion_checks(tr.admin_token())
         disabled_check()
         read_only_check(tr.admin_token())
     failed = [n for n, ok in tr.results if not ok]

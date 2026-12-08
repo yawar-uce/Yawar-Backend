@@ -113,7 +113,17 @@ roles:
       composites:
         realm: [donor, uma_authorization]   # no offline_access: no long-lived tokens in the browser
         client:
-          account: [view-profile, manage-account]
+          # delete-account: donors delete their own account (YAW-41). AD accounts get no default role (staff roles mapper).
+          account: [view-profile, manage-account, delete-account]
+
+# --- Self-service account deletion (YAW-41, HU-05): kc_action=delete_account; Keycloak asks to sign in again first. ---
+requiredActions:
+  - alias: delete_account
+    name: Delete Account
+    providerId: delete_account
+    enabled: true
+    defaultAction: false
+    priority: 60
 
 # --- Public app clients: Authorization Code + PKCE S256 only (no implicit, no password grant) ---
 clients:
@@ -472,7 +482,9 @@ components:
                 membership.attribute.type: ["DN"]
                 membership.user.ldap.attribute: ["sAMAccountName"]
                 roles.ldap.filter: ["(cn=GG-YAW-*)"]
-                mode: ["READ_ONLY"]
+                # LDAP_ONLY: the realm roles of an AD account come only from its AD groups, so it never gets the default
+                # roles (no donor, no delete-account, YAW-41). Nothing is written to AD (read-only bind account).
+                mode: ["LDAP_ONLY"]
                 user.roles.retrieve.strategy: ["LOAD_ROLES_BY_MEMBER_ATTRIBUTE"]
                 memberof.ldap.attribute: ["memberOf"]
                 use.realm.roles.mapping: ["true"]

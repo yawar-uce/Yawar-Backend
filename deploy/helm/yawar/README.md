@@ -81,7 +81,8 @@ about 500 MiB and 40 MiB.
 
 ## Realm config Job
 `keycloak-config` runs after every install and upgrade (Helm hook) with `IMPORT_CACHE_ENABLED=false`, imports
-`yawar-<env>.yaml` and enables the Active Directory federation. Logs: `kubectl -n <ns> logs job/keycloak-config`.
+`yawar-<env>.yaml`, enables the Active Directory federation and then clears Keycloak's user cache
+(`deploy/keycloak/import.sh`). Logs: `kubectl -n <ns> logs job/keycloak-config`.
 
 ## Local smoke test (kind)
 ```bash
