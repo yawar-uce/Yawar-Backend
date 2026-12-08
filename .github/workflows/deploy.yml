@@ -119,7 +119,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ~/.cache/yawar-buildx
-          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/**', '**/mvnw') }}
           restore-keys: buildx-stack-${{ runner.os }}-
 
       # qa, monorepo (YAW-224): a service whose files did not change keeps its image (no build, no restart); only the
