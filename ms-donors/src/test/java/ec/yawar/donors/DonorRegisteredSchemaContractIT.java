@@ -93,7 +93,7 @@ class DonorRegisteredSchemaContractIT extends AbstractDonorsIT {
     }
 
     /** Schema document: the message payload (envelope + eventType + payload) with {@code components} for local refs. */
-    private static JsonNode messageSchema(JsonNode asyncApi, String message) {
+    static JsonNode messageSchema(JsonNode asyncApi, String message) {
         ObjectNode root = ((ObjectNode) asyncApi.at("/components/messages/" + message + "/payload")).deepCopy();
         root.set("components", asyncApi.get("components"));
         return root;

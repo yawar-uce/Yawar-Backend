@@ -99,6 +99,44 @@ components:
           format: uri
           type: string
       type: object
+    UpdateDonorRequest:
+      description: "The editable profile, complete: a field left out or null is cleared"
+      properties:
+        birthDate:
+          description: Date of birth
+          format: date
+          type:
+          - string
+          - "null"
+        bloodType:
+          description: "Declared blood type, unconfirmed until staff confirm it"
+          example: O+
+          pattern: "(O|A|B|AB)[+-]"
+          type:
+          - string
+          - "null"
+        preferredPointId:
+          description: Preferred donation point
+          format: uuid
+          type:
+          - string
+          - "null"
+        sex:
+          description: "Sex, used for the donation interval"
+          enum:
+          - FEMALE
+          - MALE
+          type:
+          - string
+          - "null"
+        weightKg:
+          description: "Weight in kilograms, optional"
+          maximum: 499.99
+          minimum: 1
+          type:
+          - number
+          - "null"
+      type: object
   securitySchemes:
     keycloak:
       bearerFormat: JWT
@@ -159,6 +197,69 @@ paths:
           description: The token carries no accepted privacy consent; nothing is stored
       summary: Own donor profile; created on the first call from the privacy consent
         in the token
+      tags:
+      - Donors
+    put:
+      description: Replaces the editable profile of the caller (HU-03). Nothing is
+        mandatory to save; birth date and sex complete the profile. Send the ETag
+        of the last read in `If-Match`.
+      operationId: updateMyDonorProfile
+      parameters:
+      - description: ETag of the version being edited
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDonorRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DonorResponse"
+          description: The saved profile
+          headers:
+            ETag:
+              description: New version
+              schema:
+                type: string
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "A value is not valid; the body names the fields, never the\
+            \ values"
+        "401":
+          description: "Missing or invalid token; empty body, WWW-Authenticate header"
+        "403":
+          description: The token has no donor role; empty body
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "No profile yet: read it first with GET"
+        "412":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "If-Match is not the current version: read the profile again"
+        "428":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: If-Match is missing
+      summary: Save the caller's complementary profile
       tags:
       - Donors
 security:
