@@ -83,6 +83,14 @@ class JdbcDonorRepository implements DonorRepository {
     }
 
     @Override
+    public long lockForChange(DonorId id) {
+        return jdbc.sql("SELECT version FROM donor WHERE id = ? FOR NO KEY UPDATE")
+                .param(id.value())
+                .query(Long.class)
+                .single();
+    }
+
+    @Override
     public long bumpVersion(DonorId id) {
         return jdbc.sql("UPDATE donor SET version = version + 1, updated_at = now() WHERE id = ? RETURNING version")
                 .param(id.value())
