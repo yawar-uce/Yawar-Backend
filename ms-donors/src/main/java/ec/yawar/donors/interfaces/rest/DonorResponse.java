@@ -9,7 +9,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-/** Body of {@code GET /api/v1/donors/me}. */
+/** The donor as returned to its owner by the {@code /api/v1/donors/me} endpoints. */
 @Schema(description = "The caller's donor profile with its active consents")
 public record DonorResponse(
         @Schema(description = "Donor id") UUID id,
@@ -35,7 +35,8 @@ public record DonorResponse(
 
     @Schema(description = "An active consent")
     public record ConsentView(
-            @Schema(description = "Purpose the donor consented to", allowableValues = "DATA_PROCESSING") String purpose,
+            @Schema(description = "Purpose the donor consented to", allowableValues = {"DATA_PROCESSING", "COMMUNICATIONS"})
+            String purpose,
             @Schema(description = "Version of the privacy policy that was accepted", example = "2026-1") String policyVersion,
             @Schema(description = "When the consent was granted") Instant grantedAt) {
     }
