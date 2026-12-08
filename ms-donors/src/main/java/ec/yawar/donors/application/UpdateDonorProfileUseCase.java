@@ -2,6 +2,7 @@ package ec.yawar.donors.application;
 
 import ec.yawar.donors.application.port.ConsentRepository;
 import ec.yawar.donors.application.port.DonorRepository;
+import ec.yawar.donors.application.port.ProfileAudit;
 import ec.yawar.donors.domain.Donor;
 import ec.yawar.donors.domain.ProfileCompleted;
 import ec.yawar.donors.domain.ProfileData;
@@ -15,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Saves the complementary profile of the caller (HU-03). The change that completes it publishes ProfileCompleted in the
- * same transaction. The version the caller read must still be the current one.
+ * same transaction, and every changed field is audited there too (HU-04, RNF-03). The version the caller read must
+ * still be the current one.
  */
 @Service
 public class UpdateDonorProfileUseCase {
@@ -26,12 +28,15 @@ public class UpdateDonorProfileUseCase {
     private final ConsentRepository consents;
     private final Outbox outbox;
     private final Clock clock;
+    private final ProfileAudit audit;
 
-    public UpdateDonorProfileUseCase(DonorRepository donors, ConsentRepository consents, Outbox outbox, Clock clock) {
+    public UpdateDonorProfileUseCase(DonorRepository donors, ConsentRepository consents, Outbox outbox, Clock clock,
+                                     ProfileAudit audit) {
         this.donors = donors;
         this.consents = consents;
         this.outbox = outbox;
         this.clock = clock;
+        this.audit = audit;
     }
 
     @Transactional
@@ -45,6 +50,7 @@ public class UpdateDonorProfileUseCase {
         if (!donors.update(after, before.version())) {
             throw new StaleProfileException();
         }
+        audit.record(after.id(), userId, after.profile().changesSince(before.profile()), clock.instant());
         if (!before.profileComplete() && after.profileComplete()) {
             outbox.append(OutboxMessage.event(EVENT_TYPE, "donor", after.id().toString(), after.version(),
                     ProfileCompleted.of(before, clock.instant())));

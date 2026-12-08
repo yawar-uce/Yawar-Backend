@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 - Image builds no longer download Maven on every run (YAW-246): the layer cache key now covers `.mvn` and `mvnw` (a stale cache was kept forever after `maven.config` changed), the Maven layer depends only on the wrapper, and the JDK build image is pinned by digest.
 
 ### Added
+- Audit of the donor profile (YAW-40): each changed field is recorded with who, when and the previous value, encrypted at rest.
 - Contact data in the donor profile (YAW-40): `GET`/`PUT /donors/me` carry `phone`, `telegramUsername` and `preferredChannel`.
 - `PUT /donors/me` (YAW-39): saves the complementary profile with `If-Match` (428 without it, 412 if stale); the save that completes it publishes `donors.profile.completed` (field names only).
 - Complementary donor profile (YAW-39): `GET /donors/me` returns `birthDate`, `sex`, `weightKg`, `preferredPointId` and `missingFields`; the profile is complete with birth date and sex; weight stays optional (new column `sex`, migration V2).

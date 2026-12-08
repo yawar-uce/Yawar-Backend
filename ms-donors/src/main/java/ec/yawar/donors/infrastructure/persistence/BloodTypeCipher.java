@@ -14,7 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Field encryption of the blood type (RNF-02): AES-256-GCM, stored as {@code IV || ciphertext || tag} next to the id of
+ * Field encryption of the blood type and of the values kept in the profile audit (RNF-02): AES-256-GCM, stored as {@code IV || ciphertext || tag} next to the id of
  * the key. The donor id is authenticated data, so a ciphertext copied to another row does not decrypt. The key is
  * derived (SHA-256) from a secret of the environment ({@code DONORS_BLOOD_TYPE_KEY}, a Kubernetes Secret).
  */
@@ -45,10 +45,15 @@ class BloodTypeCipher {
     }
 
     byte[] encrypt(DonorId owner, BloodType type) {
+        // Padded to one length: the size of the ciphertext must not tell AB apart from the other groups.
+        return seal(owner, String.format("%-3s", type.label()));
+    }
+
+    /** Any other sensitive text of the same donor. Short values are padded, so their length says nothing either. */
+    byte[] seal(DonorId owner, String text) {
         byte[] iv = new byte[IV_BYTES];
         random.nextBytes(iv);
-        // Padded to one length: the size of the ciphertext must not tell AB apart from the other groups.
-        byte[] plain = String.format("%-3s", type.label()).getBytes(StandardCharsets.US_ASCII);
+        byte[] plain = String.format("%-3s", text).getBytes(StandardCharsets.UTF_8);
         byte[] sealed = run(Cipher.ENCRYPT_MODE, owner, iv, plain);
         byte[] stored = Arrays.copyOf(iv, IV_BYTES + sealed.length);
         System.arraycopy(sealed, 0, stored, IV_BYTES, sealed.length);
@@ -56,12 +61,16 @@ class BloodTypeCipher {
     }
 
     BloodType decrypt(DonorId owner, byte[] stored, String storedKeyId) {
+        return BloodType.fromLabel(open(owner, stored, storedKeyId));
+    }
+
+    String open(DonorId owner, byte[] stored, String storedKeyId) {
         if (!keyId.equals(storedKeyId)) {
-            throw new IllegalStateException("no key with id " + storedKeyId + " to decrypt the blood type");
+            throw new IllegalStateException("no key with id " + storedKeyId + " to decrypt a stored value");
         }
         byte[] plain = run(Cipher.DECRYPT_MODE, owner, Arrays.copyOf(stored, IV_BYTES),
                 Arrays.copyOfRange(stored, IV_BYTES, stored.length));
-        return BloodType.fromLabel(new String(plain, StandardCharsets.US_ASCII).strip());
+        return new String(plain, StandardCharsets.UTF_8).strip();
     }
 
     private byte[] run(int mode, DonorId owner, byte[] iv, byte[] input) {
