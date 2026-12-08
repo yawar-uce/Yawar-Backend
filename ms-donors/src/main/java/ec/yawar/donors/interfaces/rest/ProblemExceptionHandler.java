@@ -3,6 +3,7 @@ package ec.yawar.donors.interfaces.rest;
 import ec.yawar.donors.application.ConsentRequiredException;
 import ec.yawar.donors.application.DonorNotFoundException;
 import ec.yawar.donors.application.StaleProfileException;
+import ec.yawar.donors.domain.BloodTypeConfirmedException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -28,13 +29,19 @@ class ProblemExceptionHandler {
     @ExceptionHandler(DonorNotFoundException.class)
     ProblemDetail notFound(DonorNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "profile-not-found", "Perfil no encontrado",
-                "Aún no tienes un perfil de donante: vuelve a iniciar sesión.");
+                "No existe ese perfil de donante. Si es el tuyo, vuelve a iniciar sesión.");
     }
 
     @ExceptionHandler(StaleProfileException.class)
     ProblemDetail stale(StaleProfileException e) {
         return problem(HttpStatus.PRECONDITION_FAILED, "stale-profile", "El perfil cambió",
                 "Tu perfil cambió mientras lo editabas. Vuelve a cargarlo y repite el cambio.");
+    }
+
+    @ExceptionHandler(BloodTypeConfirmedException.class)
+    ProblemDetail confirmed(BloodTypeConfirmedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-confirmed", "Tipo de sangre confirmado",
+                "Tu tipo de sangre ya está confirmado y no se puede editar. Pide una corrección al personal.");
     }
 
     /** Names the fields, never the values: they are personal data. */

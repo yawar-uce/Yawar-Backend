@@ -46,9 +46,19 @@ class JdbcDonorRepository implements DonorRepository {
 
     @Override
     public Optional<Donor> findByUserId(UserId userId) {
-        return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, birth_date, sex, weight, "
-                        + "preferred_point_id, phone, telegram_username, preferred_channel, version FROM donor WHERE user_id = ?")
-                .param(userId.value())
+        return find("user_id", userId.value());
+    }
+
+    @Override
+    public Optional<Donor> findById(DonorId id) {
+        return find("id", id.value());
+    }
+
+    private Optional<Donor> find(String column, UUID value) {
+        return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, blood_type_confirmed_at, birth_date, sex, "
+                        + "weight, preferred_point_id, phone, telegram_username, preferred_channel, version "
+                        + "FROM donor WHERE " + column + " = ?")
+                .param(value)
                 .query((rs, n) -> map(rs))
                 .optional();
     }
@@ -57,12 +67,15 @@ class JdbcDonorRepository implements DonorRepository {
     public boolean update(Donor donor, long expectedVersion) {
         ProfileData profile = donor.profile();
         BloodType type = profile.bloodType();
-        return jdbc.sql("UPDATE donor SET blood_type = ?, blood_type_key_id = ?, birth_date = ?, sex = ?, weight = ?, "
+        return jdbc.sql("UPDATE donor SET blood_type = ?, blood_type_key_id = ?, "
+                        + "blood_type_confirmed_at = CASE WHEN ? THEN coalesce(blood_type_confirmed_at, now()) END, "
+                        + "birth_date = ?, sex = ?, weight = ?, "
                         + "preferred_point_id = ?, phone = ?, telegram_username = ?, preferred_channel = ?, profile_complete = ?, "
                         + "version = ?, updated_at = now() "
                         + "WHERE id = ? AND version = ?")
                 .params(type == null ? null : cipher.encrypt(donor.id(), type), type == null ? null : cipher.keyId(),
-                        profile.birthDate(), profile.sex() == null ? null : profile.sex().name(), profile.weightKg(),
+                        donor.bloodTypeConfirmed(), profile.birthDate(),
+                        profile.sex() == null ? null : profile.sex().name(), profile.weightKg(),
                         profile.preferredPointId(), profile.contact().phone(), profile.contact().telegramUsername(),
                         channel(profile), donor.profileComplete(), donor.version(), donor.id().value(), expectedVersion)
                 .update() == 1;
@@ -84,6 +97,7 @@ class JdbcDonorRepository implements DonorRepository {
                 sealed == null ? null : cipher.decrypt(id, sealed, rs.getString("blood_type_key_id")),
                 new Contact(rs.getString("phone"), rs.getString("telegram_username"),
                         channel == null ? null : PreferredChannel.valueOf(channel)));
-        return new Donor(id, new UserId(rs.getObject("user_id", UUID.class)), profile, rs.getLong("version"));
+        return new Donor(id, new UserId(rs.getObject("user_id", UUID.class)), profile, rs.getLong("version"),
+                rs.getObject("blood_type_confirmed_at") != null);
     }
 }

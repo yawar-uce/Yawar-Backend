@@ -16,6 +16,8 @@ public record DonorResponse(
         @Schema(description = "Blood type of the caller; null until it is provided", example = "O+",
                 allowableValues = {"O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"}, nullable = true)
         String bloodType,
+        @Schema(description = "True once staff confirmed the blood type: it is then read-only for the donor")
+        boolean bloodTypeConfirmed,
         @Schema(description = "Date of birth; null until provided", nullable = true) LocalDate birthDate,
         @Schema(description = "Sex, used for the donation interval; null until provided",
                 allowableValues = {"FEMALE", "MALE"}, nullable = true) String sex,
@@ -41,7 +43,8 @@ public record DonorResponse(
     static DonorResponse from(DonorProfile p) {
         ProfileData data = p.donor().profile();
         return new DonorResponse(p.donor().id().value(),
-                data.bloodType() == null ? null : data.bloodType().label(), data.birthDate(),
+                data.bloodType() == null ? null : data.bloodType().label(), p.donor().bloodTypeConfirmed(),
+                data.birthDate(),
                 data.sex() == null ? null : data.sex().name(), data.weightKg(), data.preferredPointId(),
                 data.contact().phone(), data.contact().telegramUsername(),
                 data.contact().preferredChannel() == null ? null : data.contact().preferredChannel().name(),

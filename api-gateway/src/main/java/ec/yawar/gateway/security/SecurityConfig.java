@@ -3,6 +3,7 @@ package ec.yawar.gateway.security;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
@@ -29,6 +30,8 @@ class SecurityConfig {
         return http
                 .authorizeExchange(auth -> auth
                         .pathMatchers("/health/live", "/health/ready", "/info").permitAll()
+                        // Staff confirm the blood type of a donor (RF-10).
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/donors/*/blood-type").hasRole("recruitment")
                         .pathMatchers("/api/v1/donors/**").hasRole("donor")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.

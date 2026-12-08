@@ -45,7 +45,7 @@ public class UpdateDonorProfileUseCase {
         if (!expectedVersion.test(before.version())) {
             throw new StaleProfileException();
         }
-        Donor after = new Donor(before.id(), before.userId(), profile, before.version() + 1);
+        Donor after = before.edit(profile);
         // The version is checked again by the database: of two simultaneous saves only one finds it.
         if (!donors.update(after, before.version())) {
             throw new StaleProfileException();

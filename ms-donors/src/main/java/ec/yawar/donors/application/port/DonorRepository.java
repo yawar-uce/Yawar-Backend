@@ -1,6 +1,7 @@
 package ec.yawar.donors.application.port;
 
 import ec.yawar.donors.domain.Donor;
+import ec.yawar.donors.domain.DonorId;
 import ec.yawar.donors.domain.UserId;
 import java.util.Optional;
 
@@ -13,4 +14,6 @@ public interface DonorRepository {
 
     /** Saves the profile if the stored version is still {@code expectedVersion}; false when it is not. */
     boolean update(Donor donor, long expectedVersion);
+
+    Optional<Donor> findById(DonorId id);
 }
