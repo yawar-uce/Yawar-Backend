@@ -25,6 +25,7 @@ curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS
 ```
 
 ## `PUT /api/v1/donors/me` (HU-03, HU-04)
+Every changed field is audited in `profile_audit` with who, when and the previous value, encrypted at rest (RNF-03).
 Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,
 `preferredPointId`, the declared `bloodType` (`O+`, `AB-`…), `phone` (digits, optional `+`), `telegramUsername`
 and `preferredChannel` (`TELEGRAM`/`EMAIL`/`PUSH`). A field left out or `null` is cleared. Nothing is

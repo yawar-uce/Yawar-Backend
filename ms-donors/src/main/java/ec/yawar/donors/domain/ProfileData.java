@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -53,6 +54,30 @@ public record ProfileData(
 
     public ProfileData withBloodType(BloodType type) {
         return new ProfileData(birthDate, sex, weightKg, preferredPointId, type, contact);
+    }
+
+    /** The fields whose value differs from {@code before}, each with the value it had there. */
+    public List<ProfileChange> changesSince(ProfileData before) {
+        List<ProfileChange> changes = new ArrayList<>();
+        diff(changes, "birthDate", before.birthDate, birthDate);
+        diff(changes, "sex", before.sex, sex);
+        diff(changes, "weightKg", before.weightKg, weightKg);
+        diff(changes, "preferredPointId", before.preferredPointId, preferredPointId);
+        diff(changes, "bloodType", label(before.bloodType), label(bloodType));
+        diff(changes, "phone", before.contact.phone(), contact.phone());
+        diff(changes, "telegramUsername", before.contact.telegramUsername(), contact.telegramUsername());
+        diff(changes, "preferredChannel", before.contact.preferredChannel(), contact.preferredChannel());
+        return List.copyOf(changes);
+    }
+
+    private static String label(BloodType type) {
+        return type == null ? null : type.label();
+    }
+
+    private static void diff(List<ProfileChange> changes, String field, Object before, Object after) {
+        if (!Objects.equals(before, after)) {
+            changes.add(new ProfileChange(field, before == null ? null : before.toString()));
+        }
     }
 
     /** Personal and health data never reach a log. */
