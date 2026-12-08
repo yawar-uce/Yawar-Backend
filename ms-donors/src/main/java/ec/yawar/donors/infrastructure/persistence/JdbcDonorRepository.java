@@ -4,7 +4,12 @@ import ec.yawar.donors.application.port.DonorRepository;
 import ec.yawar.donors.domain.BloodType;
 import ec.yawar.donors.domain.Donor;
 import ec.yawar.donors.domain.DonorId;
+import ec.yawar.donors.domain.ProfileData;
+import ec.yawar.donors.domain.Sex;
 import ec.yawar.donors.domain.UserId;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -23,27 +28,35 @@ class JdbcDonorRepository implements DonorRepository {
 
     @Override
     public boolean insertIfAbsent(Donor donor) {
-        BloodType type = donor.bloodType();
-        return jdbc.sql("INSERT INTO donor (id, user_id, blood_type, blood_type_key_id, profile_complete, version) "
-                        + "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING")
+        ProfileData profile = donor.profile();
+        BloodType type = profile.bloodType();
+        return jdbc.sql("INSERT INTO donor (id, user_id, blood_type, blood_type_key_id, birth_date, sex, weight, "
+                        + "preferred_point_id, profile_complete, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT (user_id) DO NOTHING")
                 .params(donor.id().value(), donor.userId().value(),
                         type == null ? null : cipher.encrypt(donor.id(), type), type == null ? null : cipher.keyId(),
-                        donor.profileComplete(), donor.version())
+                        profile.birthDate(), profile.sex() == null ? null : profile.sex().name(), profile.weightKg(),
+                        profile.preferredPointId(), donor.profileComplete(), donor.version())
                 .update() == 1;
     }
 
     @Override
     public Optional<Donor> findByUserId(UserId userId) {
-        return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, profile_complete, version "
-                        + "FROM donor WHERE user_id = ?")
+        return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, birth_date, sex, weight, "
+                        + "preferred_point_id, version FROM donor WHERE user_id = ?")
                 .param(userId.value())
-                .query((rs, n) -> {
-                    DonorId id = new DonorId(rs.getObject("id", UUID.class));
-                    byte[] sealed = rs.getBytes("blood_type");
-                    return new Donor(id, new UserId(rs.getObject("user_id", UUID.class)),
-                            sealed == null ? null : cipher.decrypt(id, sealed, rs.getString("blood_type_key_id")),
-                            rs.getBoolean("profile_complete"), rs.getLong("version"));
-                })
+                .query((rs, n) -> map(rs))
                 .optional();
+    }
+
+    private Donor map(ResultSet rs) throws SQLException {
+        DonorId id = new DonorId(rs.getObject("id", UUID.class));
+        byte[] sealed = rs.getBytes("blood_type");
+        String sex = rs.getString("sex");
+        ProfileData profile = new ProfileData(rs.getObject("birth_date", LocalDate.class),
+                sex == null ? null : Sex.valueOf(sex), rs.getBigDecimal("weight"),
+                rs.getObject("preferred_point_id", UUID.class),
+                sealed == null ? null : cipher.decrypt(id, sealed, rs.getString("blood_type_key_id")));
+        return new Donor(id, new UserId(rs.getObject("user_id", UUID.class)), profile, rs.getLong("version"));
     }
 }
