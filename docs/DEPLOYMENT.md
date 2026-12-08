@@ -6,7 +6,7 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 | | qa | production |
 |---|---|---|
 | AWS Academy account | A | B |
-| Nodes | one `t3.large` | three `t3.large` + bastion, no nightly stop |
+| Nodes | one `t3.large` + bastion (SSH only) | three `t3.large` + bastion, no nightly stop |
 | Entry point | Elastic IP of the node | network load balancer (TCP 80/443) on the two workers, with the Elastic IP |
 | Approval | none | required reviewer of the GitHub environment |
 | Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |
@@ -14,10 +14,11 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 
 ## What you do each session
 1. **Start Lab** (the account of the environment) and copy its credentials (AWS Details) to `~/.aws/credentials`.
-2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend.
-3. **Merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and Yawar-Backend. To deploy the
-   same commit again (new lab session, stopped instances), run the workflow `deploy` on that branch
-   (Actions → deploy → Run workflow) or re-run its failed jobs.
+2. `make aws-secrets ENV=qa` (or `ENV=production`) in Yawar-Backend: stores the credentials **and deploys** that
+   branch again (YAW-231), which also starts the instances the lab stopped. That is all a new session needs.
+3. To ship new code, **merge** the promotion PR (`dev → qa`, then `qa → production`) in Yawar-Frontend and
+   Yawar-Backend: the merge deploys. If you refresh the credentials just before a merge, use
+   `make aws-secrets ENV=qa DEPLOY=0` so the environment is not deployed twice.
 
 The URL and the public IP are in the summary of the run. They stay the same between sessions.
 
@@ -32,7 +33,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
-| `PUBLIC_HOST` | variable | production (optional) | domain whose DNS A record points to the public IP; empty: `sslip.io` |
+| `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
@@ -88,6 +89,26 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
   If the wait ran out, re-run the backend run afterwards.
 - A new node needs about 10 minutes to install Kubernetes.
 
+## Custom domain
+Each environment uses `https://yawar-<env>-<ip>.sslip.io` until it gets a domain (YAW-230). One host name per
+environment is enough: the web app, the API (`/api`), Keycloak (`/auth`), n8n (`/n8n/`) and Grafana (`/grafana/`)
+share it.
+
+1. Deploy once. The job summary shows *Public IP*: qa has one, production one per load balancer zone (two).
+2. Send those IPs to whoever manages the domain: one **A record** per IP for the chosen host name (TTL 300 or less),
+   e.g. `qa.yawar.<domain>` → qa IP, `yawar.<domain>` → both production IPs.
+3. Check it resolves: `nslookup <host>` must answer exactly those IPs.
+4. Set the variable and deploy again:
+   `gh variable set PUBLIC_HOST --env production --body "yawar.<domain>"` (or `--env qa`), then
+   `make aws-secrets ENV=production` (or *Actions → deploy → Run workflow* on that branch).
+   The deployment checks the DNS first (`check-domain.sh`, up to 5 minutes) and stops with the exact records to
+   create if they do not match, so Let's Encrypt is only asked once the name points here.
+5. Point the apps at it in Yawar-Frontend: variable `PUBLIC_URL` of its `qa` environment, and the repository
+   variable `PRODUCTION_PUBLIC_URL`, both `https://<host>`.
+
+With a domain the URL survives a change of AWS Academy account: after the new deployment only the A records change.
+To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
+
 ## When it fails
 | Message | Do |
 |---|---|
@@ -99,7 +120,7 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
 | `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
 | `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 
-SSH: `ssh -i labsuser.pem ubuntu@<Elastic IP>` (qa; production: through the bastion, `ssh -J ubuntu@<bastion> ubuntu@10.20.11.10`).
+SSH (through the bastion): `ssh -i labsuser.pem -J ubuntu@<bastion> ubuntu@10.0.1.10` (qa) and `ubuntu@10.20.11.10` (production).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
 
 To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In

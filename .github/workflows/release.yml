@@ -1,0 +1,93 @@
+name: release
+
+# Stable versions (YAW-223): every successful deployment of production gets one global SemVer tag (vX.Y.Z, annotated)
+# and a GitHub Release with its notes, the list of images and digests it runs and the verified JARs of its CI run.
+# Only production: the run must come from the production branch and the commit must be on it.
+on:
+  workflow_run:
+    workflows: [deploy]
+    types: [completed]
+    branches: [production]
+  workflow_dispatch:       # from the production branch: tag the deployed commit again after a failure
+
+permissions:
+  contents: write          # push the tag, create the release
+  actions: read            # download the artifacts of the deploy and ci runs
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+           github.event.workflow_run.head_branch == 'production' && github.event.workflow_run.event == 'push') ||
+          (github.event_name == 'workflow_dispatch' && github.ref_name == 'production') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      DEPLOY_RUN: ${{ github.event.workflow_run.id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Next version
+        id: version
+        run: |
+          git fetch -q origin production
+          git merge-base --is-ancestor "$SHA" origin/production ||
+            { echo "::error::$SHA is not on production: versions are only for production"; exit 1; }
+          version=$(.github/scripts/next-version.sh "$SHA")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "$version" ]; then
+            echo "Commit $SHA already has a version tag or nothing changed: no release." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect the release assets
+        if: ${{ steps.version.outputs.version != '' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p assets
+          if [ -n "$DEPLOY_RUN" ]; then
+            gh run download "$DEPLOY_RUN" -n production-images -D "$RUNNER_TEMP/images" ||
+              echo "::warning::The deploy run has no production-images artifact"
+          fi
+          if [ -f "$RUNNER_TEMP/images/images.tsv" ]; then
+            { printf 'image\ttag\tdigest\n'; cat "$RUNNER_TEMP/images/images.tsv"; } > "assets/images-$VERSION.tsv"
+          fi
+          # The verified JARs of the ci run of this commit (YAW-226), when it built any.
+          ci_run=$(gh run list --workflow ci.yml --commit "$SHA" --event push --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$ci_run" ] && gh run download "$ci_run" -n verified-jars -D "$RUNNER_TEMP/jars" 2>/dev/null; then
+            (cd "$RUNNER_TEMP/jars" && sha256sum -c --quiet SHA256SUMS)
+            cp "$RUNNER_TEMP"/jars/*.jar assets/
+          fi
+          (cd assets && if ls ./* >/dev/null 2>&1; then sha256sum -- * > SHA256SUMS; fi)
+          ls -l assets
+
+      - name: Tag and publish the release
+        if: ${{ steps.version.outputs.version != '' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          .github/scripts/release-notes.sh "$SHA" "$VERSION" > "$RUNNER_TEMP/notes.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "Yawar Backend $VERSION (production)" "$SHA"
+          git push origin "refs/tags/$VERSION"
+          shopt -s nullglob
+          files=(assets/*)
+          gh release create "$VERSION" --verify-tag --title "Yawar Backend $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest "${files[@]}"
+          {
+            echo "## Release $VERSION"
+            echo
+            echo "Tag \`$VERSION\` on \`$SHA\`, ${#files[@]} assets."
+          } >> "$GITHUB_STEP_SUMMARY"

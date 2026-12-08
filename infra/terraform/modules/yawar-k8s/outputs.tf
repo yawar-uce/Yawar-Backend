@@ -42,3 +42,9 @@ output "public_subnet_ids" {
 output "private_subnet_ids" {
   value = aws_subnet.private[*].id
 }
+
+# Every public address of the environment (YAW-230): the DNS A records of a custom domain point to all of them.
+# qa: the Elastic IP of the node. production: one Elastic IP per load balancer zone.
+output "public_ips" {
+  value = concat([aws_eip.this.public_ip], aws_eip.lb_extra[*].public_ip)
+}

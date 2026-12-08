@@ -62,6 +62,10 @@ run "private_network_in_two_zones" {
     condition     = module.cluster.vpc_cidr == "10.20.0.0/16" && length(module.cluster.public_subnet_ids) == 2 && length(module.cluster.private_subnet_ids) == 2
     error_message = "production has its own VPC with public and private subnets in two zones"
   }
+  assert {
+    condition     = length(split(" ", output.public_ips)) == 2
+    error_message = "one public address per load balancer zone (both go in the DNS A records)"
+  }
 }
 
 run "domain" {
