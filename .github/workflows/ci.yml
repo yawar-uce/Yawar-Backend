@@ -61,6 +61,9 @@ jobs:
       - name: Shell scripts are executable
         run: .github/scripts/check-executable-scripts.sh
 
+      - name: Blood type key handling
+        run: .github/scripts/test-blood-key.sh
+
       - name: Secret scan with gitleaks
         env:
           GITLEAKS_VERSION: 8.30.1

@@ -32,6 +32,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
+| `DONORS_BLOOD_TYPE_KEY` | secret | both | key of the blood types: written by `make blood-key-export` or `make blood-key-new`, never by hand ([Blood type key](#blood-type-key)) |
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
 | `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
@@ -48,6 +49,19 @@ gh secret set N8N_ADMIN_EMAIL --env qa
 ```
 `production` already requires a reviewer; both environments accept only their own branch.
 
+## Blood type key
+`donors_db` keeps the blood types encrypted with `DONORS_BLOOD_TYPE_KEY`. The key lives in the GitHub environment, so it
+survives a change of AWS account; the deployment copies it into the cluster and **stops** if the cluster holds a
+different one. Set it once per environment, **before the first deployment that needs it**:
+
+| The environment | Command (from WSL or Linux) |
+|---|---|
+| already runs and generated its own key | `make blood-key-export ENV=qa` (lab running; the value is never printed) |
+| has no data yet (or its cluster has no key: the command above says so) | `make blood-key-new ENV=qa` |
+
+Neither command replaces an existing secret, and a GitHub secret cannot be read back. Losing the key means losing the
+stored blood types.
+
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.
@@ -59,7 +73,7 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
    passwords, generated once; the SMTP Secrets and the n8n login are rewritten on every deployment) and runs
    `helm upgrade --install`.
-   The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
+   The config token, the SMTP account, the recipient and the n8n login and the blood type key travel in an encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n and Grafana (up, and closed without login).
    Then, on the node: the donor queue of n8n is bound and consumed, and its workflow is active with the addresses of the
    environment ([deploy/n8n/README.md](../deploy/n8n/README.md#operation)).

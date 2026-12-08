@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Changed
+- The blood type key lives outside the cluster (YAW-245): deployments of qa and production require the secret `DONORS_BLOOD_TYPE_KEY` of the GitHub environment and stop if it differs from the cluster's. **Before the next deployment** run once `make blood-key-export ENV=<env>` (or `make blood-key-new` for an environment without data).
+
 ### Security
 - Blood type encrypted at rest in `donors_db` (YAW-42): AES-256-GCM bound to the donor, key from `DONORS_BLOOD_TYPE_KEY` (Kubernetes Secret `ms-donors-secrets`, added to existing clusters on the next deployment); `GET /donors/me` returns `bloodType` to its owner only. Local setups need the new variable in `deploy/local/.env`.
 
