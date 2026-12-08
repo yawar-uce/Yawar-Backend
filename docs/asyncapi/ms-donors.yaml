@@ -56,7 +56,9 @@ channels:
     address: donors.consent.revoked
     description: >-
       The donor revoked a consent with `POST /api/v1/donors/me/consents` (HU-05); campaigns and notifications exclude
-      the donor at once. A grant publishes nothing.
+      the donor at once. A grant publishes nothing. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
+      every active consent, one message each with its own version; `DATA_PROCESSING` is only revoked that way, carries
+      the highest version and covers every purpose.
     servers:
       - $ref: '#/servers/rabbitmq'
     bindings:

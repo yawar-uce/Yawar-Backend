@@ -2,13 +2,13 @@
 
 Donor profile, consents (LOPDP) and eligibility — YAW-DOC-07 §7.3.1, EP-01. Spring Boot 4.1, Java 21, port **8081**,
 database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (HU-03, HU-04),
-`POST /donors/me/consents` and `GET /donors/me/export` (HU-05) exist; deletion of the account arrives with the rest of
-HU-05 (YAW-41, [ADR-047](../docs/adr/ADR-047-lopdp-rights-endpoints.md)).
+`POST /donors/me/consents`, `GET /donors/me/export` and `DELETE /donors/me` (HU-05, YAW-41,
+[ADR-047](../docs/adr/ADR-047-lopdp-rights-endpoints.md)) exist.
 
 | Documented | Value |
 |---|---|
-| Tables | `donor` (blood type as AES-GCM ciphertext + key id, `version` for If-Match), `consent` (one active per purpose), `last_donation` (projection of DonationRecorded), `outbox`, `inbox` |
-| Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` · `GET /api/v1/donors/me/export` (ADR-047) |
+| Tables | `donor` (blood type as AES-GCM ciphertext + key id, `version` for If-Match), `consent` (one active per purpose), `last_donation` (projection of DonationRecorded), `deleted_account` (hash of the deleted `sub` and when), `outbox`, `inbox` |
+| Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` · `GET /api/v1/donors/me/export` · `DELETE /api/v1/donors/me` (ADR-047) |
 | Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked, PersonalDataAccessed (outbox) |
 | Consumes | DonationRecorded (inbox, `BaseConsumer`) |
 
@@ -18,7 +18,9 @@ path). The **first call creates it** from the access token: claim `privacy_conse
 emits a list), otherwise `422 application/problem+json` and nothing is stored. Creation inserts the donor, a
 `DATA_PROCESSING` consent (policy version `yawar.privacy.policy-version`, default `2026-1`) and the outbox event
 `donors.donor.registered` (IDs only) in one transaction; concurrent first calls create exactly one of each.
-The response has `ETag: "<version>"`; `If-None-Match` with it answers `304`.
+The response has `ETag: "<version>"`; `If-None-Match` with it answers `304`. After a deletion of the account, a token
+whose sign-in (`auth_time`) is not later than it, or that has no `auth_time`, gets `410 account-deleted` and creates
+nothing.
 ```bash
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN"
 # 200 {"id":"…","profileComplete":false,"consents":[{"purpose":"DATA_PROCESSING","policyVersion":"2026-1","grantedAt":"…"}]}
@@ -46,6 +48,21 @@ of access. JSON with `exportedAt`, `account` (`email` and `name` from the token;
 the first `GET /donors/me`; it creates nothing and publishes nothing.
 ```bash
 curl -OJ http://localhost:8000/api/v1/donors/me/export -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+## `DELETE /api/v1/donors/me` (HU-05)
+Deletes the account by anonymization, immediately and for good. Role `donor`; a token with any staff role gets `403`.
+The body repeats the email of the account (compared with the token's `email`, ignoring case and surrounding spaces):
+`422 email-not-confirmed` if it is missing or different, or the token has none. `204` also when repeated; `409
+concurrent-change` if the profile was being changed, and then nothing is deleted. The donor id and the donation history
+stay; personal and health data, the link to the account and the audited values are removed, and each active consent is
+revoked with its own `donors.consent.revoked`. The Keycloak account is not touched: the donor deletes it in Keycloak,
+and the client ends the session right after the `204`; after a cancelled Keycloak `delete_account` it logs out without
+calling the API (ADR-047). `GET` and `PUT /donors/me`, consents and the correction request can answer `409
+concurrent-change` too: nothing was saved, repeat the request.
+```bash
+curl -i -X DELETE http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"email":"ana@example.test"}'
 ```
 
 ## `PUT /api/v1/donors/{donorId}/blood-type` (recruitment)

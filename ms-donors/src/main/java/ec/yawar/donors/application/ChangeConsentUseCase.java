@@ -51,7 +51,8 @@ public class ChangeConsentUseCase {
         DonorId id = donors.findByUserId(userId).orElseThrow(DonorNotFoundException::new).id();
         long version = donors.lockForChange(id);
         // Read under the lock: the profile returned is the one that belongs to the returned version.
-        Donor donor = donors.findById(id).orElseThrow();
+        // Empty when the account was deleted while waiting for the lock.
+        Donor donor = donors.findById(id).orElseThrow(DonorNotFoundException::new);
         if (granted) {
             if (consents.grantIfAbsent(id, Consent.grant(purpose, policyVersion, clock.instant()))) {
                 version = donors.bumpVersion(id);

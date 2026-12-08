@@ -2,6 +2,7 @@ package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ChangeConsentUseCase;
+import ec.yawar.donors.application.DeleteMyAccountUseCase;
 import ec.yawar.donors.application.DonorProfile;
 import ec.yawar.donors.application.ExportMyDataUseCase;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
@@ -31,6 +32,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.ErrorResponseException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -59,15 +61,19 @@ class DonorController {
 
     private final ExportMyDataUseCase exportMyData;
 
+    private final DeleteMyAccountUseCase deleteMyAccount;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
                     UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections,
-                    ChangeConsentUseCase changeConsent, ExportMyDataUseCase exportMyData) {
+                    ChangeConsentUseCase changeConsent, ExportMyDataUseCase exportMyData,
+                    DeleteMyAccountUseCase deleteMyAccount) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
         this.corrections = corrections;
         this.changeConsent = changeConsent;
         this.exportMyData = exportMyData;
+        this.deleteMyAccount = deleteMyAccount;
     }
 
     @GetMapping("/me")
@@ -86,6 +92,11 @@ class DonorController {
             content = @Content)
     @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body",
             content = @Content)
+    @ApiResponse(responseCode = "409", description = "`concurrent-change`: the data was being changed at the same time; nothing saved, repeat the request",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "410", description = "The account was deleted after the sign-in of this token (`auth_time`), or "
+            + "the token does not say when that was; no profile is created. Sign in again",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "422", description = "The token carries no accepted privacy consent; nothing is stored",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     ResponseEntity<DonorResponse> me(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
@@ -93,7 +104,7 @@ class DonorController {
                                      @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
         DonorProfile profile = getOrCreateDonor.execute(UserId.fromSubject(jwt.getSubject()),
                 consentAccepted(jwt.getClaims().get("privacy_consent")), source(jwt.getClaimAsString("idp")),
-                testAccounts.includes(jwt.getClaimAsString("email")));
+                testAccounts.includes(jwt.getClaimAsString("email")), jwt.getClaimAsInstant("auth_time"));
         String etag = "\"" + profile.donor().version() + "\"";
         if (matches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304).eTag(etag).build();
@@ -114,6 +125,8 @@ class DonorController {
             content = @Content)
     @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
     @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "`concurrent-change`: the data was being changed at the same time; nothing saved, repeat the request",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "412", description = "If-Match is not the current version: read the profile again",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
@@ -150,6 +163,8 @@ class DonorController {
     @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
     @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "`concurrent-change`: the data was being changed at the same time; nothing saved, repeat the request",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "422", description = "`DATA_PROCESSING` cannot be revoked; nothing changes",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     ResponseEntity<DonorResponse> consent(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
@@ -169,6 +184,8 @@ class DonorController {
             content = @Content)
     @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
     @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "`concurrent-change`: the data was being changed at the same time; nothing saved, repeat the request",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "422", description = "The blood type is not confirmed: the donor can edit it",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
@@ -203,6 +220,47 @@ class DonorController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(filename).build().toString())
                 .body(DataExportResponse.from(export, jwt.getClaimAsString("email"), jwt.getClaimAsString("name")));
+    }
+
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(operationId = "deleteMyAccount", summary = "Delete the caller's account by anonymization",
+            description = "Immediate and irreversible (HU-05, LOPDP right of deletion): personal and health data and the "
+                    + "link to the account are removed, every consent is revoked (one `donors.consent.revoked` each) and "
+                    + "the donation history stays without identity. The body repeats the email of the account. Only for "
+                    + "accounts without a staff role. Repeating it changes nothing. The Keycloak account is deleted by "
+                    + "the donor in Keycloak.",
+            requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = DeleteAccountRequest.class))))
+    @ApiResponse(responseCode = "204", description = "The account holds no data of the caller")
+    @ApiResponse(responseCode = "400", description = "The body is not JSON",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role or has a staff role; empty body",
+            content = @Content)
+    @ApiResponse(responseCode = "409", description = "The profile changed at the same time: nothing deleted, repeat the request",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "422", description = "The email is missing or is not the account's, or the token has no "
+            + "email; nothing changes",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    void delete(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+                @RequestBody(required = false) DeleteAccountRequest request) {
+        deleteMyAccount.execute(UserId.fromSubject(jwt.getSubject()), request == null ? null : request.email(),
+                jwt.getClaimAsString("email"));
+    }
+
+    @Schema(description = "Confirmation of the deletion")
+    record DeleteAccountRequest(
+            @Schema(description = "Email of the account, typed by the donor", example = "ana@example.test",
+                    requiredMode = Schema.RequiredMode.REQUIRED) String email) {
+
+        /** The email stays out of logs. */
+        @Override
+        public String toString() {
+            return "DeleteAccountRequest[…]";
+        }
     }
 
     /** If-Match uses the strong comparison: a weak validator never matches. */
