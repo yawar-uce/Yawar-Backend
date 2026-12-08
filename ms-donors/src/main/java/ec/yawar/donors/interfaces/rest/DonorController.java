@@ -1,6 +1,7 @@
 package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
+import ec.yawar.donors.application.ChangeConsentUseCase;
 import ec.yawar.donors.application.DonorProfile;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
@@ -49,12 +50,16 @@ class DonorController {
 
     private final BloodTypeCorrectionUseCase corrections;
 
+    private final ChangeConsentUseCase changeConsent;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
-                    UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections) {
+                    UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections,
+                    ChangeConsentUseCase changeConsent) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
         this.corrections = corrections;
+        this.changeConsent = changeConsent;
     }
 
     @GetMapping("/me")
@@ -118,6 +123,31 @@ class DonorController {
         }
         DonorProfile profile = updateDonor.execute(UserId.fromSubject(jwt.getSubject()),
                 version -> strongMatch(ifMatch, "\"" + version + "\""), request.toProfile());
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+    }
+
+    @PostMapping("/me/consents")
+    @Operation(operationId = "changeMyConsent", summary = "Grant or revoke one of the caller's consents",
+            description = "States the wanted state of a consent (HU-05), so repeating the request changes nothing. "
+                    + "`COMMUNICATIONS` is opt-in: off until the donor grants it. `DATA_PROCESSING` cannot be revoked "
+                    + "here, because that means deleting the account. A change moves the profile version, and a "
+                    + "revocation publishes `donors.consent.revoked`. No If-Match needed.")
+    @ApiResponse(responseCode = "200", description = "The profile with its active consents after the request",
+            headers = @Header(name = HttpHeaders.ETAG, description = "Current version", schema = @Schema(type = "string")),
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = DonorResponse.class)))
+    @ApiResponse(responseCode = "400", description = "The purpose or the wanted state is missing or not valid",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
+    @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "422", description = "`DATA_PROCESSING` cannot be revoked; nothing changes",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    ResponseEntity<DonorResponse> consent(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
+                                          @Valid @RequestBody ChangeConsentRequest request) {
+        DonorProfile profile = changeConsent.execute(UserId.fromSubject(jwt.getSubject()), request.purpose(),
+                request.granted());
         return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
     }
 

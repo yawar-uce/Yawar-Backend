@@ -6,6 +6,7 @@ import ec.yawar.donors.application.ConsentRequiredException;
 import ec.yawar.donors.application.DonorNotFoundException;
 import ec.yawar.donors.application.StaleProfileException;
 import ec.yawar.donors.domain.BloodTypeConfirmedException;
+import ec.yawar.donors.domain.ConsentNotRevocableException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -44,6 +45,12 @@ class ProblemExceptionHandler {
     ProblemDetail confirmed(BloodTypeConfirmedException e) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-confirmed", "Tipo de sangre confirmado",
                 "Tu tipo de sangre ya está confirmado y no se puede editar. Pide una corrección al personal.");
+    }
+
+    @ExceptionHandler(ConsentNotRevocableException.class)
+    ProblemDetail notRevocable(ConsentNotRevocableException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "consent-not-revocable", "Consentimiento necesario",
+                "Tu perfil necesita el tratamiento de datos: retirarlo implica eliminar tu cuenta.");
     }
 
     @ExceptionHandler(ConfirmBloodTypeUseCase.UnknownDonorException.class)

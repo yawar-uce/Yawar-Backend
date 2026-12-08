@@ -8,8 +8,7 @@ info:
     carries only identifiers and consent metadata. **No personal data** (name, email, phone, blood type, Keycloak
     user id) ever travels in an event (LOPDP).
 
-    Routing keys follow `<context>.<entity>.<fact>`. Messages marked `x-status: planned` belong to stories that are
-    not implemented yet (HU-05) and may change until they ship; additive changes only afterwards, an
+    Routing keys follow `<context>.<entity>.<fact>`. Changes to a published message are additive only; an
     incompatible change creates `schemaVersion: 2` next to the old one.
 
     `ms-donors` also consumes `DonationRecorded` (ms-appointments) through the inbox; it is documented in the
@@ -55,7 +54,9 @@ channels:
         $ref: '#/components/messages/ProfileCompleted'
   consentRevoked:
     address: donors.consent.revoked
-    description: The donor revoked a consent (HU-05); campaigns and notifications exclude the donor at once. Planned.
+    description: >-
+      The donor revoked a consent with `POST /api/v1/donors/me/consents` (HU-05); campaigns and notifications exclude
+      the donor at once. A grant publishes nothing.
     servers:
       - $ref: '#/servers/rabbitmq'
     bindings:
@@ -85,8 +86,7 @@ operations:
       - $ref: '#/channels/profileCompleted/messages/ProfileCompleted'
   publishConsentRevoked:
     action: send
-    summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications). Planned.
-    x-status: planned
+    summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications)
     channel:
       $ref: '#/channels/consentRevoked'
     messages:
@@ -127,7 +127,7 @@ components:
       name: ConsentRevoked
       title: Consent revoked
       summary: The donor revoked a consent.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -229,7 +229,7 @@ components:
           format: date-time
     ConsentRevoked:
       type: object
-      description: Payload of donors.consent.revoked (planned, HU-05).
+      description: Payload of donors.consent.revoked (HU-05). Class ec.yawar.donors.domain.ConsentRevoked.
       additionalProperties: false
       required: [donorId, purpose, revokedAt]
       properties:

@@ -1,8 +1,8 @@
 # ms-donors
 
 Donor profile, consents (LOPDP) and eligibility — YAW-DOC-07 §7.3.1, EP-01. Spring Boot 4.1, Java 21, port **8081**,
-database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01) and `PUT /donors/me` (HU-03) exist; the rest arrives with
-HU-04 and HU-05 (YAW-40, YAW-41).
+database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (HU-03, HU-04) and
+`POST /donors/me/consents` (HU-05) exist; download and deletion of the data arrive with the rest of HU-05 (YAW-41).
 
 | Documented | Value |
 |---|---|
@@ -22,6 +22,18 @@ The response has `ETag: "<version>"`; `If-None-Match` with it answers `304`.
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN"
 # 200 {"id":"…","profileComplete":false,"consents":[{"purpose":"DATA_PROCESSING","policyVersion":"2026-1","grantedAt":"…"}]}
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" -H 'If-None-Match: "0"'   # 304
+```
+
+## `POST /api/v1/donors/me/consents` (HU-05)
+Body `{"purpose":"COMMUNICATIONS","granted":false}`: the wanted state of one consent, so repeating it changes nothing.
+Answers `200` with the profile and its `ETag`. `COMMUNICATIONS` is opt-in: no donor has it until they grant it. A real
+change increments the donor `version` (ADR-046); revoking also publishes `donors.consent.revoked` (donor id, purpose,
+date) through the outbox in the same transaction, and granting publishes nothing. Revoked consents are kept as
+evidence. Revoking `DATA_PROCESSING` answers `422 consent-not-revocable` (it means deleting the account); `400` for an
+invalid body, `404` before the first `GET`.
+```bash
+curl -i -X POST http://localhost:8000/api/v1/donors/me/consents -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"purpose":"COMMUNICATIONS","granted":true}'
 ```
 
 ## `PUT /api/v1/donors/{donorId}/blood-type` (recruitment)
@@ -51,8 +63,8 @@ curl -i -X PUT http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer 
 ## Contracts (RNF-10, V-02)
 | Contract | File | Checked by |
 |---|---|---|
-| OpenAPI 3 (REST; consents are returned inside `GET /donors/me`) | `docs/openapi/ms-donors.yaml` | `DonorsOpenApiContractIT` compares it with the served `/v3/api-docs`; Redocly lint in CI |
-| AsyncAPI 3 (`yawar.events`: `donors.donor.registered`, `donors.profile.completed`; planned `donors.consent.revoked`) | `docs/asyncapi/ms-donors.yaml` | `DonorRegisteredSchemaContractIT` and `ProfileCompletedSchemaContractIT` validate the real messages against their schemas; AsyncAPI CLI validate in CI |
+| OpenAPI 3 (REST) | `docs/openapi/ms-donors.yaml` | `DonorsOpenApiContractIT` compares it with the served `/v3/api-docs`; Redocly lint in CI |
+| AsyncAPI 3 (`yawar.events`: `donors.donor.registered`, `donors.profile.completed`, `donors.consent.revoked`) | `docs/asyncapi/ms-donors.yaml` | `DonorRegisteredSchemaContractIT`, `ProfileCompletedSchemaContractIT` and `ConsentRevokedSchemaContractIT` validate the real messages against their schemas; AsyncAPI CLI validate in CI |
 
 ```bash
 make contract S=ms-donors                          # run the contract tests (Docker must be running)

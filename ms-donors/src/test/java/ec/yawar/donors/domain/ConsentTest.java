@@ -41,6 +41,12 @@ class ConsentTest {
     }
 
     @Test
+    void onlyTheDataProcessingConsentCannotBeRevoked() {
+        assertThat(ConsentPurpose.DATA_PROCESSING.revocable()).isFalse();
+        assertThat(ConsentPurpose.COMMUNICATIONS.revocable()).isTrue();
+    }
+
+    @Test
     void consentRevokedCarriesOnlyWhatItsContractDeclares() {
         assertThat(ConsentRevoked.class.getRecordComponents()).extracting("name")
                 .containsExactly("donorId", "purpose", "revokedAt");

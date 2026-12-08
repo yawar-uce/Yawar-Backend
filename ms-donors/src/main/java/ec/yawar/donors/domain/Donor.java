@@ -40,6 +40,11 @@ public record Donor(DonorId id, UserId userId, ProfileData profile, long version
         return new Donor(id, userId, profile.withBloodType(type), version + 1, true);
     }
 
+    /** This donor after a change outside its own data, such as a consent, which also moves the version. */
+    public Donor atVersion(long newVersion) {
+        return new Donor(id, userId, profile, newVersion, bloodTypeConfirmed);
+    }
+
     /** First profile of an account: empty, version 0. */
     public static Donor register(UserId userId) {
         return new Donor(DonorId.newId(), userId, ProfileData.empty(), 0);
