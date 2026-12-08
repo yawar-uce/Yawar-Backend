@@ -12,7 +12,10 @@ import ec.yawar.donors.application.port.DonorRepository;
 import ec.yawar.donors.application.port.ProfileAudit;
 import ec.yawar.donors.domain.DonorId;
 import ec.yawar.donors.domain.UserId;
+import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,12 +24,15 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** HU-04 scenario 2: a confirmed blood type is read-only for the donor; only recruitment changes it (RF-10). */
 class Hu04ConfirmedBloodTypeIT extends AbstractDonorsIT {
 
     @Autowired DonorRepository donors;
     @Autowired ProfileAudit audit;
+    @Autowired PlatformTransactionManager transactions;
 
     private final UUID sub = UUID.randomUUID();
     private final UUID staff = UUID.randomUUID();
@@ -75,9 +81,45 @@ class Hu04ConfirmedBloodTypeIT extends AbstractDonorsIT {
         mvc.perform(put("/api/v1/donors/{id}/blood-type", donor.value()).with(donorToken(sub))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"bloodType\":\"O-\"}"))
                 .andExpect(status().isForbidden());
-        confirm(DonorId.newId(), "O-").andExpect(status().isNotFound());
+        confirm(DonorId.newId(), "O-").andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail").value("No existe un donante con ese id."));
         confirm(donor, "C+").andExpect(status().isBadRequest());
         assertThat(donors.findById(donor).orElseThrow().bloodTypeConfirmed()).isFalse();
+    }
+
+    @Test
+    void aConfirmationThatLosesAgainstAnotherWriteIsAConflictAndSavesNothing() throws Exception {
+        long audited = audit.findByDonor(donor).size();
+        CompletableFuture<ResultActions> response = new CompletableFuture<>();
+
+        // Another write holds the row; the confirmation reads the old version, waits for it and then loses.
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.sql("UPDATE donor SET version = version + 1 WHERE id = ?").param(donor.value()).update();
+            Thread.ofVirtual().start(() -> {
+                try {
+                    response.complete(confirm(donor, "O-"));
+                } catch (Exception e) {
+                    response.completeExceptionally(e);
+                }
+            });
+            awaitABlockedWrite();
+        });
+
+        response.get(10, TimeUnit.SECONDS).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/blood-type-conflict"))
+                .andExpect(jsonPath("$.detail")
+                        .value("El perfil del donante cambió al mismo tiempo. Repite la confirmación."));
+
+        assertThat(audit.findByDonor(donor)).hasSize((int) audited);
+        assertThat(donors.findById(donor).orElseThrow().bloodTypeConfirmed()).isFalse();
+    }
+
+    private void awaitABlockedWrite() {
+        Instant deadline = Instant.now().plusSeconds(10);
+        while (jdbc.sql("SELECT count(*) FROM pg_locks WHERE NOT granted").query(Long.class).single() == 0) {
+            assertThat(Instant.now()).as("the confirmation never reached the locked row").isBefore(deadline);
+            Thread.onSpinWait();
+        }
     }
 
     private RequestPostProcessor recruitmentToken() {

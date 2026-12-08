@@ -67,6 +67,7 @@ class JdbcDonorRepository implements DonorRepository {
     public boolean update(Donor donor, long expectedVersion) {
         ProfileData profile = donor.profile();
         BloodType type = profile.bloodType();
+        // coalesce keeps blood_type_confirmed_at as "confirmed since": a correction does not move it.
         return jdbc.sql("UPDATE donor SET blood_type = ?, blood_type_key_id = ?, "
                         + "blood_type_confirmed_at = CASE WHEN ? THEN coalesce(blood_type_confirmed_at, now()) END, "
                         + "birth_date = ?, sex = ?, weight = ?, "

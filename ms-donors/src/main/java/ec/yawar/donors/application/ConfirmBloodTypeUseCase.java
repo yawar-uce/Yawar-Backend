@@ -32,18 +32,26 @@ public class ConfirmBloodTypeUseCase {
 
     @Transactional
     public void execute(DonorId donor, BloodType type, UserId staff) {
-        Donor before = donors.findById(donor).orElseThrow(DonorNotFoundException::new);
+        Donor before = donors.findById(donor).orElseThrow(UnknownDonorException::new);
         if (before.bloodTypeConfirmed() && before.bloodType() == type) {
             return; // Repeating a confirmation changes nothing.
         }
         Donor after = before.confirmBloodType(type);
         if (!donors.update(after, before.version())) {
-            throw new StaleProfileException();
+            throw new ConcurrentChangeException();
         }
         List<ProfileChange> changes = new ArrayList<>(after.profile().changesSince(before.profile()));
         if (!before.bloodTypeConfirmed()) {
             changes.add(new ProfileChange("bloodTypeConfirmed", "false"));
         }
         audit.record(donor, staff, changes, clock.instant());
+    }
+
+    /** Staff named a donor that does not exist. */
+    public static class UnknownDonorException extends RuntimeException {
+    }
+
+    /** The profile changed while it was being confirmed: nothing was saved, and repeating is safe. */
+    public static class ConcurrentChangeException extends RuntimeException {
     }
 }

@@ -362,12 +362,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
           description: No donor with that id
-        "412":
+        "409":
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "The profile changed at the same time: repeat the request"
+          description: "The profile changed at the same time: nothing saved, repeat\
+            \ the request"
       summary: Confirm or correct a donor's blood type (recruitment)
       tags:
       - Staff

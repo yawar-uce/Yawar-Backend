@@ -1,5 +1,6 @@
 package ec.yawar.donors.interfaces.rest;
 
+import ec.yawar.donors.application.ConfirmBloodTypeUseCase;
 import ec.yawar.donors.application.ConsentRequiredException;
 import ec.yawar.donors.application.DonorNotFoundException;
 import ec.yawar.donors.application.StaleProfileException;
@@ -29,7 +30,7 @@ class ProblemExceptionHandler {
     @ExceptionHandler(DonorNotFoundException.class)
     ProblemDetail notFound(DonorNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "profile-not-found", "Perfil no encontrado",
-                "No existe ese perfil de donante. Si es el tuyo, vuelve a iniciar sesión.");
+                "Aún no tienes un perfil de donante: vuelve a iniciar sesión.");
     }
 
     @ExceptionHandler(StaleProfileException.class)
@@ -42,6 +43,18 @@ class ProblemExceptionHandler {
     ProblemDetail confirmed(BloodTypeConfirmedException e) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-confirmed", "Tipo de sangre confirmado",
                 "Tu tipo de sangre ya está confirmado y no se puede editar. Pide una corrección al personal.");
+    }
+
+    @ExceptionHandler(ConfirmBloodTypeUseCase.UnknownDonorException.class)
+    ProblemDetail unknownDonor(ConfirmBloodTypeUseCase.UnknownDonorException e) {
+        return problem(HttpStatus.NOT_FOUND, "profile-not-found", "Perfil no encontrado",
+                "No existe un donante con ese id.");
+    }
+
+    @ExceptionHandler(ConfirmBloodTypeUseCase.ConcurrentChangeException.class)
+    ProblemDetail concurrentConfirmation(ConfirmBloodTypeUseCase.ConcurrentChangeException e) {
+        return problem(HttpStatus.CONFLICT, "blood-type-conflict", "Cambio simultáneo",
+                "El perfil del donante cambió al mismo tiempo. Repite la confirmación.");
     }
 
     /** Names the fields, never the values: they are personal data. */

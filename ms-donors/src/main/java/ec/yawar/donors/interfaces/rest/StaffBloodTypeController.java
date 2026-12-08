@@ -11,6 +11,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -49,11 +51,22 @@ class StaffBloodTypeController {
     @ApiResponse(responseCode = "403", description = "The token has no recruitment role; empty body", content = @Content)
     @ApiResponse(responseCode = "404", description = "No donor with that id",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "412", description = "The profile changed at the same time: repeat the request",
+    @ApiResponse(responseCode = "409", description = "The profile changed at the same time: nothing saved, repeat the request",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     void confirm(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt, @PathVariable UUID donorId,
                  @Valid @RequestBody ConfirmBloodTypeRequest request) {
         confirm.execute(new DonorId(donorId), BloodType.fromLabel(request.bloodType()),
                 UserId.fromSubject(jwt.getSubject()));
+    }
+
+    record ConfirmBloodTypeRequest(
+            @Schema(description = "Blood type determined by staff", example = "O+")
+            @NotNull @Pattern(regexp = "(O|A|B|AB)[+-]") String bloodType) {
+
+        /** Health data stays out of logs. */
+        @Override
+        public String toString() {
+            return "ConfirmBloodTypeRequest[…]";
+        }
     }
 }
