@@ -24,6 +24,11 @@ curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS
 curl -i http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" -H 'If-None-Match: "0"'   # 304
 ```
 
+## `PUT /api/v1/donors/{donorId}/blood-type` (recruitment)
+Confirms or corrects the blood type (RN-10). The donor then reads `bloodTypeConfirmed: true` and cannot change it
+(422 `blood-type-confirmed`). Audited with who did it and the previous value. Unknown donor → 404; if the profile
+changes at the same time, 409 `blood-type-conflict` and nothing is saved: repeat the request (it is idempotent).
+
 ## `PUT /api/v1/donors/me` (HU-03, HU-04)
 Every changed field is audited in `profile_audit` with who, when and the previous value, encrypted at rest (RNF-03).
 Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,

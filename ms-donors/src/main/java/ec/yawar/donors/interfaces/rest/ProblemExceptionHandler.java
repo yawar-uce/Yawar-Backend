@@ -1,8 +1,10 @@
 package ec.yawar.donors.interfaces.rest;
 
+import ec.yawar.donors.application.ConfirmBloodTypeUseCase;
 import ec.yawar.donors.application.ConsentRequiredException;
 import ec.yawar.donors.application.DonorNotFoundException;
 import ec.yawar.donors.application.StaleProfileException;
+import ec.yawar.donors.domain.BloodTypeConfirmedException;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -35,6 +37,24 @@ class ProblemExceptionHandler {
     ProblemDetail stale(StaleProfileException e) {
         return problem(HttpStatus.PRECONDITION_FAILED, "stale-profile", "El perfil cambió",
                 "Tu perfil cambió mientras lo editabas. Vuelve a cargarlo y repite el cambio.");
+    }
+
+    @ExceptionHandler(BloodTypeConfirmedException.class)
+    ProblemDetail confirmed(BloodTypeConfirmedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-confirmed", "Tipo de sangre confirmado",
+                "Tu tipo de sangre ya está confirmado y no se puede editar. Pide una corrección al personal.");
+    }
+
+    @ExceptionHandler(ConfirmBloodTypeUseCase.UnknownDonorException.class)
+    ProblemDetail unknownDonor(ConfirmBloodTypeUseCase.UnknownDonorException e) {
+        return problem(HttpStatus.NOT_FOUND, "profile-not-found", "Perfil no encontrado",
+                "No existe un donante con ese id.");
+    }
+
+    @ExceptionHandler(ConfirmBloodTypeUseCase.ConcurrentChangeException.class)
+    ProblemDetail concurrentConfirmation(ConfirmBloodTypeUseCase.ConcurrentChangeException e) {
+        return problem(HttpStatus.CONFLICT, "blood-type-conflict", "Cambio simultáneo",
+                "El perfil del donante cambió al mismo tiempo. Repite la confirmación.");
     }
 
     /** Names the fields, never the values: they are personal data. */
