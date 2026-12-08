@@ -67,6 +67,14 @@ _verify:
 aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only)
 	@.github/scripts/aws-secrets.sh
 
+.PHONY: blood-key-export
+blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub secret (once)
+	@ENV=$(ENV) .github/scripts/blood-key.sh export
+
+.PHONY: blood-key-new
+blood-key-new: ## Generate a blood type key for an ENV without data and store it in GitHub
+	@ENV=$(ENV) .github/scripts/blood-key.sh new
+
 ##@ End-to-end tests (YAW-47, need the running stack)
 
 # Runs e2e-tests/ against the stack of `make up PROFILE=platform` + `make keycloak-import`. The Keycloak admin

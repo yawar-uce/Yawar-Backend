@@ -9,6 +9,8 @@
 #        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n,
 #                          sent from SMTP_USER) and, in production, keycloak-smtp (sent from SMTP_FROM if set).
 #                          Required in production while those Secrets do not exist.
+#        DONORS_BLOOD_TYPE_KEY   key of the blood types (GitHub secret of the environment); without it (kind) the
+#                          cluster generates one once. A value different from the cluster's stops the script.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -71,8 +73,21 @@ keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
 # The encryption key must never change: n8n could not read its stored credentials any more.
 n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
 n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
-# Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more.
-blood_key=$(keep ms-donors-secrets DONORS_BLOOD_TYPE_KEY "$(random)$(random)")
+# Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more, so a given
+# key that differs from the one of the cluster stops here, before anything is written (YAW-245).
+cluster_key=$(keep ms-donors-secrets DONORS_BLOOD_TYPE_KEY "")
+if [ -n "${DONORS_BLOOD_TYPE_KEY:-}" ]; then
+  if [ "${#DONORS_BLOOD_TYPE_KEY}" -lt 32 ]; then
+    echo "DONORS_BLOOD_TYPE_KEY must have at least 32 characters." >&2
+    exit 1
+  fi
+  if [ -n "$cluster_key" ] && [ "$cluster_key" != "$DONORS_BLOOD_TYPE_KEY" ]; then
+    echo "DONORS_BLOOD_TYPE_KEY of the environment differs from the key of this cluster, which may already have" \
+      "encrypted data: nothing changed. Put the cluster's key in the GitHub secret (docs/DEPLOYMENT.md)." >&2
+    exit 1
+  fi
+fi
+blood_key=${DONORS_BLOOD_TYPE_KEY:-${cluster_key:-$(random)$(random)}}
 n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
 n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
 login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
