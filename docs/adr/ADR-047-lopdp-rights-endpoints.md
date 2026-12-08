@@ -21,7 +21,7 @@ profile is found by the token's `sub`).
    its owner), every consent, the profile changes with their previous values, the blood type correction requests and
    the account email and name taken from the token. A change made by staff says `STAFF`, never who. Sent with
    `Cache-Control: no-store` and `Content-Disposition: attachment`.
-2. **Deletion, `DELETE /api/v1/donors/me`** (later change, not implemented yet):
+2. **Deletion, `DELETE /api/v1/donors/me`** (implemented), answers 204 and is idempotent:
    - Only donor accounts can be deleted, never Active Directory accounts: ms-donors refuses a token that carries a
      staff role, and Keycloak self-deletion is not offered to federated users.
    - The request carries the email the donor types, so a single click does not delete an account. It is compared with
@@ -34,6 +34,20 @@ profile is found by the token's `sub`).
      actor that does not identify them; rows written by staff keep the staff actor (RNF-03).
    - The Keycloak account is deleted by the donor through Keycloak's own account self-service. ms-donors gets **no
      Keycloak administrator credentials** and calls no one (C-02, ADR-046).
+   - One transaction that locks the donor first. The donor id stays; `user_id` becomes a random UUID, the personal and
+     health columns become NULL, `anonymized_at` is set (and a constraint keeps those columns empty from then on).
+     Every active consent is revoked and published as its own `donors.consent.revoked` with its own newer version,
+     `DATA_PROCESSING` last so that it carries the highest. The open blood type correction is closed without a member
+     of staff. Audit rows written by the donor get the nil UUID as actor. `last_donation` stays. A lock that cannot be
+     taken or a deadlock answers 409 and nothing is deleted.
+   - The anonymized donor is nobody's profile: every other operation answers as for an unknown donor (404), including
+     the staff confirmation of the blood type.
+   - Until the Keycloak account is gone its tokens are still valid. ms-donors remembers a SHA-256 of the `sub` with the
+     deletion time (`deleted_account`, no donor id; a repeated request moves the time forward) and `GET /donors/me`
+     answers `410 account-deleted`, creating nothing, for a token whose `auth_time` (when the person signed in, kept by
+     a refresh) is not after that time. A token without `auth_time` gets the same answer: `iat` is not a substitute,
+     because a refresh renews it. A later sign-in may create a new, empty profile that is not linked to the anonymized
+     one.
 
 ## Consequences
 - The edge surface grows from 27 documented operations; YAW-DOC must list both when it is next revised.
@@ -43,8 +57,20 @@ profile is found by the token's `sub`).
 - Reading one's own data is not a `PersonalDataAccessed` case: RF-51 covers reads by staff.
 - The downloaded file contains health data and leaves the platform's protection: the donor is responsible for it.
 - Deletion spans two systems without a distributed transaction. Anonymizing first means the data is gone even if the
-  Keycloak step is not finished; but while the account exists, `GET /donors/me` would create a new empty profile from
-  the consent claim (ADR-046). The change that implements deletion must handle this.
-- The realm configuration does not offer account self-deletion today; the same change has to enable it without
-  granting it to federated users, so it cannot simply be added to the default roles.
+  Keycloak step is not finished.
+- The clients' tokens must carry `auth_time` (Keycloak's `basic` client scope); without it a deleted account cannot
+  come back until the claim is there. The client ends the session right after the 204. Keycloak asks the donor to sign
+  in again before `delete_account`: if the donor then cancels, that sign-in is newer than the deletion, so the client
+  must log out **without calling the API**, or an empty profile is created.
+- The realm configuration has to offer account self-deletion without granting it to federated users; that is a change
+  of the Keycloak configuration, outside ms-donors.
+- Known limit: `deleted_account` is pseudonymous, not unlinkable. Its time matches `donor.anonymized_at` and
+  `consent.revoked_at`, so whoever knows the old `sub` and reads the database can tell that the account was deleted and
+  find the donor id. The rows are not purged.
+- The outbox keeps its events: donor id, purposes, dates, field names, registration source and test flag, no personal
+  values; published rows are purged by yawar-platform. The inbox holds event ids only.
+- Database backups taken before a deletion still hold the data; restoring one brings the account back.
+- Services that come to hold donor data (appointments, notifications, campaigns) must erase their own part on
+  `donors.consent.revoked` of `DATA_PROCESSING`, and the future consumer of `DonationRecorded` must accept a donation of
+  an anonymized donor.
 - Anonymization cannot be undone.

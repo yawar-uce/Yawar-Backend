@@ -22,9 +22,11 @@ class JdbcBloodTypeCorrections implements BloodTypeCorrections {
 
     @Override
     public void open(DonorId donor, Instant at) {
-        jdbc.sql("INSERT INTO blood_type_correction (id, donor_id, requested_at) VALUES (?, ?, ?) "
+        // The row lock waits for a deletion in progress, and then finds no donor to open a request for.
+        jdbc.sql("INSERT INTO blood_type_correction (id, donor_id, requested_at) "
+                        + "SELECT ?, id, ? FROM donor WHERE id = ? AND anonymized_at IS NULL FOR KEY SHARE "
                         + "ON CONFLICT (donor_id) WHERE resolved_at IS NULL DO NOTHING")
-                .params(UUID.randomUUID(), donor.value(), OffsetDateTime.ofInstant(at, ZoneOffset.UTC))
+                .params(UUID.randomUUID(), OffsetDateTime.ofInstant(at, ZoneOffset.UTC), donor.value())
                 .update();
     }
 

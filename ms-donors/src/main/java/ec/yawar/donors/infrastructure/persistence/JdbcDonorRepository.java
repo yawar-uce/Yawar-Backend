@@ -67,7 +67,8 @@ class JdbcDonorRepository implements DonorRepository {
     private Optional<Donor> find(String column, UUID value) {
         return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, blood_type_confirmed_at, birth_date, sex, "
                         + "weight, preferred_point_id, phone, telegram_username, preferred_channel, version "
-                        + "FROM donor WHERE " + column + " = ?")
+                        // An anonymized donor is nobody's profile: no operation reads or changes it (ADR-047).
+                        + "FROM donor WHERE " + column + " = ? AND anonymized_at IS NULL")
                 .param(value)
                 .query((rs, n) -> map(rs))
                 .optional();

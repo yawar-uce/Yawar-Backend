@@ -3,14 +3,19 @@ package ec.yawar.donors.interfaces.rest;
 import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ConfirmBloodTypeUseCase;
 import ec.yawar.donors.application.ConsentRequiredException;
+import ec.yawar.donors.application.DeleteMyAccountUseCase;
 import ec.yawar.donors.application.DonorNotFoundException;
+import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.StaleProfileException;
 import ec.yawar.donors.domain.BloodTypeConfirmedException;
 import ec.yawar.donors.domain.ConsentNotRevocableException;
 import java.net.URI;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -69,6 +74,30 @@ class ProblemExceptionHandler {
     ProblemDetail notConfirmed(BloodTypeCorrectionUseCase.NotConfirmedException e) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-not-confirmed", "Tipo de sangre sin confirmar",
                 "Tu tipo de sangre aún no está confirmado: puedes editarlo en tu perfil.");
+    }
+
+    /** The detail is fixed: neither the email of the account nor the one typed goes back. */
+    @ExceptionHandler(DeleteMyAccountUseCase.EmailNotConfirmedException.class)
+    ProblemDetail emailNotConfirmed(DeleteMyAccountUseCase.EmailNotConfirmedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "email-not-confirmed", "Correo no confirmado",
+                "Para eliminar tu cuenta escribe el correo con el que iniciaste sesión. No se cambió nada.");
+    }
+
+    @ExceptionHandler(GetOrCreateDonorUseCase.AccountDeletedException.class)
+    ProblemDetail accountDeleted(GetOrCreateDonorUseCase.AccountDeletedException e) {
+        return problem(HttpStatus.GONE, "account-deleted", "Cuenta eliminada",
+                "Eliminaste tu cuenta. Cierra la sesión; si quieres volver, inicia sesión de nuevo.");
+    }
+
+    /** A lock wait that timed out or a deadlock: the transaction was rolled back, so repeating is safe. */
+    @ExceptionHandler({ConcurrencyFailureException.class, UncategorizedSQLException.class})
+    ProblemDetail concurrentChange(DataAccessException e) {
+        // Spring leaves PostgreSQL's lock timeout (55P03) uncategorized; any other such error stays a 500.
+        if (e instanceof UncategorizedSQLException sql && !"55P03".equals(sql.getSQLException().getSQLState())) {
+            throw sql;
+        }
+        return problem(HttpStatus.CONFLICT, "concurrent-change", "Cambio simultáneo",
+                "Los datos cambiaban al mismo tiempo y no se guardó nada. Repite la operación.");
     }
 
     /** Names the fields, never the values: they are personal data. */

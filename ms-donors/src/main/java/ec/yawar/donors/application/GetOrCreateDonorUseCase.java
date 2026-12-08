@@ -1,5 +1,6 @@
 package ec.yawar.donors.application;
 
+import ec.yawar.donors.application.port.AccountDeletion;
 import ec.yawar.donors.application.port.ConsentRepository;
 import ec.yawar.donors.application.port.DonorRepository;
 import ec.yawar.donors.domain.Consent;
@@ -11,6 +12,7 @@ import ec.yawar.donors.domain.UserId;
 import ec.yawar.platform.outbox.Outbox;
 import ec.yawar.platform.outbox.OutboxMessage;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Lazy creation of the donor profile on the first {@code GET /donors/me} (HU-01). Ownership is implicit: the
  * profile is looked up by the token's subject only. The database arbitrates concurrent first requests through
  * {@code UNIQUE(user_id)}: exactly one of them inserts the donor, its consent and the DonorRegistered outbox row.
+ * A deleted account (ADR-047) gets no profile from a sign-in made before its deletion.
  */
 @Service
 public class GetOrCreateDonorUseCase {
@@ -31,23 +34,34 @@ public class GetOrCreateDonorUseCase {
     private final Outbox outbox;
     private final Clock clock;
     private final String policyVersion;
+    private final AccountDeletion deletion;
 
     public GetOrCreateDonorUseCase(DonorRepository donors, ConsentRepository consents, Outbox outbox, Clock clock,
-                                   @Value("${yawar.privacy.policy-version:2026-1}") String policyVersion) {
+                                   @Value("${yawar.privacy.policy-version:2026-1}") String policyVersion,
+                                   AccountDeletion deletion) {
         this.donors = donors;
         this.consents = consents;
         this.outbox = outbox;
         this.clock = clock;
         this.policyVersion = policyVersion;
+        this.deletion = deletion;
     }
 
+    /** @param signedInAt the {@code auth_time} of the token, may be null; a refreshed token keeps it */
     @Transactional
     public DonorProfile execute(UserId userId, boolean consentAccepted, RegistrationSource source,
-                                boolean testAccount) {
+                                boolean testAccount, Instant signedInAt) {
         var existing = donors.findByUserId(userId);
         if (existing.isPresent()) {
             return profile(existing.get());
         }
+        // Locked before asking: a deletion running now has either finished or not started.
+        deletion.lock(userId);
+        deletion.deletedAt(userId).ifPresent(deletedAt -> {
+            if (signedInAt == null || !signedInAt.isAfter(deletedAt)) {
+                throw new AccountDeletedException();
+            }
+        });
         if (!consentAccepted) {
             throw new ConsentRequiredException();
         }
@@ -65,5 +79,9 @@ public class GetOrCreateDonorUseCase {
 
     private DonorProfile profile(Donor donor) {
         return new DonorProfile(donor, consents.findByDonor(donor.id()));
+    }
+
+    /** The sign-in is not known to be later than the deletion of the account: it creates no profile. */
+    public static class AccountDeletedException extends RuntimeException {
     }
 }
