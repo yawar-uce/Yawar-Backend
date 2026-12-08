@@ -30,7 +30,8 @@ class SecurityConfig {
         return http
                 .authorizeExchange(auth -> auth
                         .pathMatchers("/health/live", "/health/ready", "/info").permitAll()
-                        // Staff confirm the blood type of a donor (RF-10).
+                        // Staff confirm the blood type of a donor and see the correction requests (RF-10).
+                        .pathMatchers(HttpMethod.GET, "/api/v1/donors/blood-type-corrections").hasRole("recruitment")
                         .pathMatchers(HttpMethod.PUT, "/api/v1/donors/*/blood-type").hasRole("recruitment")
                         .pathMatchers("/api/v1/donors/**").hasRole("donor")
                         // Reached only by the circuit breaker's forward: (which does not pass through this

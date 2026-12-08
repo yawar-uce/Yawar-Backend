@@ -1,5 +1,6 @@
 package ec.yawar.donors.interfaces.rest;
 
+import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ConfirmBloodTypeUseCase;
 import ec.yawar.donors.application.ConsentRequiredException;
 import ec.yawar.donors.application.DonorNotFoundException;
@@ -55,6 +56,12 @@ class ProblemExceptionHandler {
     ProblemDetail concurrentConfirmation(ConfirmBloodTypeUseCase.ConcurrentChangeException e) {
         return problem(HttpStatus.CONFLICT, "blood-type-conflict", "Cambio simultáneo",
                 "El perfil del donante cambió al mismo tiempo. Repite la confirmación.");
+    }
+
+    @ExceptionHandler(BloodTypeCorrectionUseCase.NotConfirmedException.class)
+    ProblemDetail notConfirmed(BloodTypeCorrectionUseCase.NotConfirmedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "blood-type-not-confirmed", "Tipo de sangre sin confirmar",
+                "Tu tipo de sangre aún no está confirmado: puedes editarlo en tu perfil.");
     }
 
     /** Names the fields, never the values: they are personal data. */

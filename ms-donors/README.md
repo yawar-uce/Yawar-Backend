@@ -29,6 +29,11 @@ Confirms or corrects the blood type (RN-10). The donor then reads `bloodTypeConf
 (422 `blood-type-confirmed`). Audited with who did it and the previous value. Unknown donor → 404; if the profile
 changes at the same time, 409 `blood-type-conflict` and nothing is saved: repeat the request (it is idempotent).
 
+## Correction of a confirmed blood type (HU-04)
+`POST /api/v1/donors/me/blood-type-correction` (donor, no body) → 202; 422 `blood-type-not-confirmed` if they can still
+edit it. `GET /api/v1/donors/blood-type-corrections` (recruitment) lists the open ones (donor id and date); confirming
+the donor's blood type closes the request.
+
 ## `PUT /api/v1/donors/me` (HU-03, HU-04)
 Every changed field is audited in `profile_audit` with who, when and the previous value, encrypted at rest (RNF-03).
 Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`), `weightKg`,

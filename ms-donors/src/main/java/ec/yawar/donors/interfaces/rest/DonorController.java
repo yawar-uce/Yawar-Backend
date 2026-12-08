@@ -1,5 +1,6 @@
 package ec.yawar.donors.interfaces.rest;
 
+import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.DonorProfile;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
@@ -25,10 +26,12 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -44,11 +47,14 @@ class DonorController {
 
     private final UpdateDonorProfileUseCase updateDonor;
 
+    private final BloodTypeCorrectionUseCase corrections;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
-                    UpdateDonorProfileUseCase updateDonor) {
+                    UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
+        this.corrections = corrections;
     }
 
     @GetMapping("/me")
@@ -113,6 +119,23 @@ class DonorController {
         DonorProfile profile = updateDonor.execute(UserId.fromSubject(jwt.getSubject()),
                 version -> strongMatch(ifMatch, "\"" + version + "\""), request.toProfile());
         return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+    }
+
+    @PostMapping("/me/blood-type-correction")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(operationId = "requestBloodTypeCorrection", summary = "Ask staff to review the confirmed blood type",
+            description = "For a blood type already confirmed, which the donor cannot edit (HU-04). No body. "
+                    + "Asking again while the request is open changes nothing.")
+    @ApiResponse(responseCode = "202", description = "Staff will review it")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role; empty body", content = @Content)
+    @ApiResponse(responseCode = "404", description = "No profile yet: read it first with GET",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "422", description = "The blood type is not confirmed: the donor can edit it",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    void requestCorrection(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
+        corrections.request(UserId.fromSubject(jwt.getSubject()));
     }
 
     /** If-Match uses the strong comparison: a weak validator never matches. */

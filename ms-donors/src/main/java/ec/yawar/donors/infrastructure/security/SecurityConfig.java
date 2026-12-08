@@ -27,6 +27,7 @@ class SecurityConfig {
                         .requestMatchers("/health/live", "/health/ready", "/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.PUT, "/api/v1/donors/*/blood-type").hasRole("recruitment")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/donors/blood-type-corrections").hasRole("recruitment")
                         .requestMatchers("/api/v1/donors/**").hasRole("donor")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))

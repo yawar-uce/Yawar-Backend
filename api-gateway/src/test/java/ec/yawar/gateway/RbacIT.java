@@ -58,6 +58,18 @@ class RbacIT extends GatewayRedisITSupport {
     }
 
     @Test
+    void correctionRequests_areListedOnlyForRecruitment() {
+        String path = "/api/v1/donors/blood-type-corrections";
+
+        client.get().uri(path).header("Authorization", "Bearer " + tokenWithRoles("donor"))
+                .exchange().expectStatus().isForbidden();
+        DONORS.verify(0, getRequestedFor(urlPathEqualTo(path)));
+
+        client.get().uri(path).header("Authorization", "Bearer " + tokenWithRoles("recruitment")).exchange();
+        DONORS.verify(1, getRequestedFor(urlPathEqualTo(path)));
+    }
+
+    @Test
     void unknownApiPath_isDenied() {
         client.get().uri("/api/v1/unknown").header("Authorization", "Bearer " + tokenWithRoles("administrator"))
                 .exchange().expectStatus().isForbidden();
