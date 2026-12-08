@@ -49,5 +49,5 @@ Outputs: `public_ip`, `public_url` (`https://yawar-<env>-<ip>.sslip.io`), `contr
   rebuilding any production node means rebuilding the cluster (the join token lasts 24 hours).
 - Cost estimate (list prices, us-east-1): qa about 0.09 USD per running hour. Production about 0.31 USD per hour
   (3 `t3.large` 0.25, bastion 0.01, load balancer 0.03, 5 public IPv4 addresses 0.025) plus 0.34 USD per day of
-  disks: about 7.90 USD per day (240 per month) without the nightly stop, so 100 USD of lab credit last about 12
-  days. With the instances stopped (end of a lab session) it still costs about 1.20 USD per day.
+  disks: about 7.90 USD per day (240 per month) without the nightly stop, so the 50 USD credit of a lab account lasts
+  about 6 days. With the instances stopped (end of a lab session) it still costs about 1.20 USD per day.
