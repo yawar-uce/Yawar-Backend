@@ -37,6 +37,20 @@ class JdbcBloodTypeCorrections implements BloodTypeCorrections {
     }
 
     @Override
+    public List<Request> findByDonor(DonorId donor) {
+        // resolved_by is left out on purpose: the donor never learns which member of staff answered.
+        return jdbc.sql("SELECT requested_at, resolved_at FROM blood_type_correction WHERE donor_id = ? "
+                        + "ORDER BY requested_at, id")
+                .param(donor.value())
+                .query((rs, n) -> {
+                    OffsetDateTime resolved = rs.getObject("resolved_at", OffsetDateTime.class);
+                    return new Request(rs.getObject("requested_at", OffsetDateTime.class).toInstant(),
+                            resolved == null ? null : resolved.toInstant());
+                })
+                .list();
+    }
+
+    @Override
     public List<Pending> findOpen(int limit) {
         return jdbc.sql("SELECT donor_id, requested_at FROM blood_type_correction WHERE resolved_at IS NULL "
                         + "ORDER BY requested_at LIMIT ?")
