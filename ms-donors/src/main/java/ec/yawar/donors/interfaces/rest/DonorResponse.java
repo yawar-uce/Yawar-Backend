@@ -1,8 +1,11 @@
 package ec.yawar.donors.interfaces.rest;
 
 import ec.yawar.donors.application.DonorProfile;
+import ec.yawar.donors.domain.ProfileData;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -13,7 +16,14 @@ public record DonorResponse(
         @Schema(description = "Blood type of the caller; null until it is provided", example = "O+",
                 allowableValues = {"O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"}, nullable = true)
         String bloodType,
-        @Schema(description = "True once the profile data has been completed") boolean profileComplete,
+        @Schema(description = "Date of birth; null until provided", nullable = true) LocalDate birthDate,
+        @Schema(description = "Sex, used for the donation interval; null until provided",
+                allowableValues = {"FEMALE", "MALE"}, nullable = true) String sex,
+        @Schema(description = "Weight in kilograms, optional; null until provided", nullable = true) BigDecimal weightKg,
+        @Schema(description = "Preferred donation point; null until chosen", nullable = true) UUID preferredPointId,
+        @Schema(description = "True when no mandatory field is missing") boolean profileComplete,
+        @Schema(description = "Mandatory fields still empty; needed only to record a donation",
+                example = "[\"sex\"]") List<String> missingFields,
         @Schema(description = "Active consents, one per purpose") List<ConsentView> consents) {
 
     @Schema(description = "An active consent")
@@ -24,8 +34,11 @@ public record DonorResponse(
     }
 
     static DonorResponse from(DonorProfile p) {
+        ProfileData data = p.donor().profile();
         return new DonorResponse(p.donor().id().value(),
-                p.donor().bloodType() == null ? null : p.donor().bloodType().label(), p.donor().profileComplete(),
+                data.bloodType() == null ? null : data.bloodType().label(), data.birthDate(),
+                data.sex() == null ? null : data.sex().name(), data.weightKg(), data.preferredPointId(),
+                data.isComplete(), data.missingFields(),
                 p.consents().stream().filter(c -> c.isActive())
                         .map(c -> new ConsentView(c.purpose().name(), c.policyVersion(), c.grantedAt())).toList());
     }

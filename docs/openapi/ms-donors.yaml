@@ -20,6 +20,12 @@ components:
     DonorResponse:
       description: The caller's donor profile with its active consents
       properties:
+        birthDate:
+          description: Date of birth; null until provided
+          format: date
+          type:
+          - string
+          - "null"
         bloodType:
           description: Blood type of the caller; null until it is provided
           enum:
@@ -44,9 +50,35 @@ components:
           description: Donor id
           format: uuid
           type: string
+        missingFields:
+          description: Mandatory fields still empty; needed only to record a donation
+          example:
+          - sex
+          items:
+            type: string
+          type: array
+        preferredPointId:
+          description: Preferred donation point; null until chosen
+          format: uuid
+          type:
+          - string
+          - "null"
         profileComplete:
-          description: True once the profile data has been completed
+          description: True when no mandatory field is missing
           type: boolean
+        sex:
+          description: "Sex, used for the donation interval; null until provided"
+          enum:
+          - FEMALE
+          - MALE
+          type:
+          - string
+          - "null"
+        weightKg:
+          description: "Weight in kilograms, optional; null until provided"
+          type:
+          - number
+          - "null"
       type: object
     ProblemDetail:
       properties:
