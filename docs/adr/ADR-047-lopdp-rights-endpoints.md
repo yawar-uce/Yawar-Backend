@@ -62,8 +62,8 @@ profile is found by the token's `sub`).
   come back until the claim is there. The client ends the session right after the 204. Keycloak asks the donor to sign
   in again before `delete_account`: if the donor then cancels, that sign-in is newer than the deletion, so the client
   must log out **without calling the API**, or an empty profile is created.
-- The realm configuration has to offer account self-deletion without granting it to federated users; that is a change
-  of the Keycloak configuration, outside ms-donors.
+- The realm configuration offers account self-deletion without granting it to federated users; it is a change of the
+  Keycloak configuration, outside ms-donors (see "Keycloak configuration" below).
 - Known limit: `deleted_account` is pseudonymous, not unlinkable. Its time matches `donor.anonymized_at` and
   `consent.revoked_at`, so whoever knows the old `sub` and reads the database can tell that the account was deleted and
   find the donor id. The rows are not purged.
@@ -74,3 +74,15 @@ profile is found by the token's `sub`).
   `donors.consent.revoked` of `DATA_PROCESSING`, and the future consumer of `DonationRecorded` must accept a donation of
   an anonymized donor.
 - Anonymization cannot be undone.
+
+## Keycloak configuration (YAW-41)
+Deleting removes the whole Keycloak user, with its Google link; the Google account is not touched, and signing in with
+Google again creates a new, empty account. For an account without password the new sign-in goes through Google, which
+may not ask for a password; the typed email is the confirmation.
+- The realms enable Keycloak's `delete_account` action and add the account role `delete-account` to the default roles.
+- The AD `staff roles` mapper is `LDAP_ONLY` instead of `READ_ONLY`: the realm roles of an AD account come only from its
+  AD groups, so it gets none of the default roles (not `delete-account`, not `donor`). Staff tokens no longer carry
+  `donor`, and AD accounts have no account console.
+- The AD bind account must stay read-only: it is what keeps Keycloak from writing role changes to AD.
+- Not covered: `delete-account` granted by hand to an AD account (directly or through a group), and accounts created in
+  Keycloak and given a staff role, which keep the default roles unless these are removed.

@@ -113,6 +113,7 @@ services:
   keycloak-config:
     image: adorsys/keycloak-config-cli:6.6.0-26.8.1
     restart: "no"
+    entrypoint: ["sh", "/import.sh"]    # the import, then Keycloak's user cache is cleared
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
@@ -135,6 +136,7 @@ services:
       KC_AD_BIND_PASSWORD: ${KC_AD_BIND_PASSWORD:-not-configured}
     volumes:
       - ../keycloak/realms:/config:ro
+      - ../keycloak/import.sh:/import.sh:ro
     depends_on:
       keycloak:
         condition: service_healthy
