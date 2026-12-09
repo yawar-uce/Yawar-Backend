@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Regression test of the image reuse of the monorepo deployment (YAW-224). changed-modules.sh --images ended with status 1
+# when the last module (samba-ad) had not changed, and "! changed-modules.sh | grep -qx" in resolve-image-tags.sh (with
+# pipefail) then marked every service "unchanged": qa kept running the images of 95feef6 (7 Dec) after #68-#88.
+#   1. between 95feef6 and 4e1f818 (real history) ms-donors changed: the script exits 0, lists it, and resolve builds it;
+#   2. in a throw-away repository where only api-gateway changed, resolve builds api-gateway and still reuses the others;
+#   3. changed-modules.sh exits 0 whatever its answer, in the three modes.
+# Needs the full history (fetch-depth 0). AWS is faked.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+scripts=$root/.github/scripts
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+
+eq() { # <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: expected '$2', got '$3'"; failures=$((failures + 1)); fi
+}
+has() { # <name> <module> <list>: the module is a line of the list
+  if grep -qx "$2" <<<"$3"; then echo "PASS $1"; else echo "FAIL $1: '$2' is not in: $(tr '\n' ' ' <<<"$3")"; failures=$((failures + 1)); fi
+}
+status() { # <command...>: its exit status, without stopping the test
+  local code=0
+  "$@" >/dev/null 2>&1 || code=$?
+  echo "$code"
+}
+
+# aws: every tag lookup fails (the image of TAG is not in ECR); the newest image of every repository is $FAKE_NEWEST.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/aws" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *--image-ids*) exit 254 ;;
+  *) echo "$FAKE_NEWEST" ;;
+esac
+EOF
+chmod +x "$tmp/bin/aws"
+export PATH="$tmp/bin:$PATH" AWS_REGION=us-east-1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+resolve() { # <tag> <newest> <out-file>: prints the modules to build; run from the repository to resolve
+  TAG=$1 FAKE_NEWEST=$2 "$scripts/resolve-image-tags.sh" "$3"
+}
+tag_of() { awk -F'\t' -v m="$2" '$1 == m {print $2}' "$1"; }
+
+# --- 1. the real case ---
+old=$(git -C "$root" rev-parse 95feef68ae7abfaaf8de616e817ffad59fea4d8e)
+new=$(git -C "$root" rev-parse 4e1f818)
+cd "$root"
+eq "changed-modules --images exits 0 (95feef6..4e1f818)" 0 "$(status "$scripts/changed-modules.sh" --images "$old" "$new")"
+changed=$("$scripts/changed-modules.sh" --images "$old" "$new")
+has "ms-donors changed between 95feef6 and 4e1f818" ms-donors "$changed"
+to_build=$(resolve "$new" "$old" "$tmp/real.tsv" 2>/dev/null)
+has "resolve builds ms-donors" ms-donors "$to_build"
+eq "resolve gives ms-donors the new tag" "$new" "$(tag_of "$tmp/real.tsv" ms-donors)"
+while read -r module; do
+  [ -n "$module" ] || continue
+  eq "resolve gives $module the new tag" "$new" "$(tag_of "$tmp/real.tsv" "$module")"
+done <<<"$changed"
+
+# --- 2. the reuse still works: only api-gateway changed ---
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo"
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=t@example.com
+mkdir -p api-gateway ms-donors deploy/ad docs
+for m in api-gateway ms-donors; do echo '<project/>' >$m/pom.xml; echo 'FROM scratch' >$m/Dockerfile; done
+echo 'FROM scratch' >deploy/ad/Dockerfile
+echo '<project/>' >pom.xml
+git add -A && git commit -qm first
+first=$(git rev-parse HEAD)
+echo changed >api-gateway/Gateway.java
+git add -A && git commit -qm "only api-gateway"
+second=$(git rev-parse HEAD)
+eq "changed-modules --images exits 0 when samba-ad did not change" 0 "$(status "$scripts/changed-modules.sh" --images "$first" "$second")"
+eq "changed-modules --images lists only api-gateway" "api-gateway" "$("$scripts/changed-modules.sh" --images "$first" "$second")"
+to_build=$(resolve "$second" "$first" "$tmp/synthetic.tsv" 2>/dev/null)
+eq "resolve builds only api-gateway" "api-gateway" "$to_build"
+eq "api-gateway gets the new tag" "$second" "$(tag_of "$tmp/synthetic.tsv" api-gateway)"
+eq "ms-donors is reused" "$first" "$(tag_of "$tmp/synthetic.tsv" ms-donors)"
+eq "samba-ad is reused" "$first" "$(tag_of "$tmp/synthetic.tsv" samba-ad)"
+
+echo docs >docs/readme.md
+git add -A && git commit -qm "docs only"
+third=$(git rev-parse HEAD)
+to_build=$(resolve "$third" "$second" "$tmp/docs.tsv" 2>/dev/null)
+eq "a docs-only commit builds nothing" "" "$to_build"
+eq "and keeps the tag of api-gateway" "$second" "$(tag_of "$tmp/docs.tsv" api-gateway)"
+
+# --- 3. status 0 in every mode, with or without changes ---
+for mode in --maven --images --stack; do
+  eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
+  eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
+done
+
+[ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
+echo "Image reuse checks passed."
