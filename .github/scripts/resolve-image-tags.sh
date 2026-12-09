@@ -30,11 +30,16 @@ while read -r module; do
   else
     newest=$(aws ecr describe-images --repository-name "$repository" --filter tagStatus=TAGGED \
       --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text 2>/dev/null || true)
-    if [[ $newest =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$newest^{commit}" 2>/dev/null &&
-      ! "$script_dir/changed-modules.sh" --images "$newest" "$TAG" | grep -qx "$module"; then
-      tag=$newest why="unchanged since ${newest:0:7}: reused, not restarted"
-    else
-      tag=$TAG why="changed (or no earlier image): built now"
+    tag=$TAG why="changed (or no earlier image): built now"
+    if [[ $newest =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$newest^{commit}" 2>/dev/null; then
+      # The output is saved first: a failure of changed-modules.sh stops the script instead of reading as "unchanged"
+      # (in "! changed-modules.sh | grep -qx", with pipefail, its status 1 made every module look unchanged).
+      changed=$("$script_dir/changed-modules.sh" --images "$newest" "$TAG")
+      if ! grep -qx "$module" <<<"$changed"; then
+        tag=$newest why="unchanged since ${newest:0:7}: reused, not restarted"
+      fi
+    fi
+    if [ "$tag" = "$TAG" ]; then
       echo "$module"
     fi
   fi
