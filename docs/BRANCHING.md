@@ -11,9 +11,42 @@ feature/YAW-xx-name ──PR──▶ dev ──PR──▶ qa ──PR──▶
 |---|---|---|---|
 | `dev` | team | PR, `ci` + `branch-guard` green, Jira key and commit/PR format (see below) | In DEV |
 | `qa` | team | PR only from `dev`, `ci` + `branch-guard` green | QA |
-| `production` | **@JuanGuevara90** approves | PR only from `qa`, `professor-approval` check (his approval on the latest commit), QA report | Done |
+| `production` | **@JuanGuevara90** approves | PR only from `qa` (the first promotion also takes `release/production-<1..7>`, see below), `professor-approval` check (his approval on the latest commit), QA report | Done |
 
 Direct pushes, force pushes and deletion are blocked on the three branches.
+
+## First promotion to production, in 8 parts
+
+`production` is far behind `qa`, so the first promotion goes in 8 small PRs (about 65 files at most each) and one
+tag, `v1.0.0`, at the end. Parts 1 to 7 come from `release/production-<n>`, part 8 is the normal PR `qa → production`.
+
+| Part | Contents | Production runs |
+|---|---|---|
+| 1 | base: `.github`, `.mvn`, root files (`pom.xml`, `mvnw`, `Makefile`…), `docs`, `load-tests` | nothing, it only verifies |
+| 2 | infra: `infra/`, `deploy/aws`, `deploy/local`, `deploy/kind` | Terraform only |
+| 3 | `api-gateway` | nothing, it only verifies |
+| 4 | `config-server`, `discovery-service`, `e2e-tests`, `deploy/n8n`, `deploy/ad` | nothing, it only verifies |
+| 5 | `yawar-platform` | nothing, it only verifies |
+| 6 | `deploy/helm`, `deploy/keycloak` | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
+| 7 | `ms-donors`, first half: `domain`, `application/port`, `infrastructure/persistence` and the Flyway migrations (with their tests; the persistence implements the ports, so the half compiles on its own) | nothing, it only verifies |
+| 8 | everything else: `qa → production` (second half of `ms-donors` and any file not listed above) | the normal flow, then the tag and the Release |
+
+The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows how many files each part still has).
+
+- `make release-part PART=<1..7>` creates the local branch `release/production-<n>` from `origin/production`, brings
+  the part's files with `git checkout origin/qa -- <paths>` and removes what qa removed. It stages, it does not commit
+  or push: review, `git commit -S`, `git push -u origin release/production-<n>` and open the PR to `production`.
+- `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
+  `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and there is no
+  label, input or variable to skip it.
+- `ci` builds and tests nothing for these PRs (and for the push that merges them into `production`): qa already tested
+  those files. Only the `scope` job runs, and the required `ci` gate passes with the other jobs skipped; the check that
+  matters is `branch-guard`. Part 8 (from `qa`) runs the whole `ci`.
+- `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa
+  run verified those files, with no environment approval and no secrets; part 2 applies Terraform and stops; part 6
+  deploys the platform services with the images of that qa run; part 8 is the normal flow (the images of the qa run
+  with the same files).
+- `release` creates no tag or Release for parts 1 to 7. Part 8 gets `v1.0.0`; its notes list the 8 parts.
 
 ## Commit and PR format
 

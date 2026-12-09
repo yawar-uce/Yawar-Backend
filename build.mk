@@ -83,6 +83,17 @@ blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub 
 blood-key-new: ## Generate a blood type key for an ENV without data and store it in GitHub
 	@ENV=$(ENV) .github/scripts/blood-key.sh new
 
+##@ Promotion to production in 8 parts (YAW-29, docs/BRANCHING.md)
+
+.PHONY: release-part
+release-part: ## Local branch release/production-<PART> (PART=1..7): origin/production plus that part's files from origin/qa
+	@.github/scripts/release-parts.sh create "$(PART)"
+
+.PHONY: release-parts
+release-parts: ## Files left in each of the 8 parts (origin/qa against origin/production)
+	@git fetch -q origin qa production
+	@.github/scripts/release-parts.sh count
+
 ##@ End-to-end tests (YAW-47, need the running stack)
 
 # Runs e2e-tests/ against the stack of `make up PROFILE=platform` + `make keycloak-import`. The Keycloak admin
