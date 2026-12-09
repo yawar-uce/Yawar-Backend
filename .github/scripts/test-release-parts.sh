@@ -42,7 +42,11 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=t@example.com
 
 git init -q -b production "$tmp/repo"
 cd "$tmp/repo"
-mkdir -p api-gateway deploy/helm infra
+donors=ms-donors/src/main/java/ec/yawar/donors
+mkdir -p api-gateway deploy/helm infra $donors/domain $donors/application/port
+echo old >$donors/domain/Donor.java
+echo old >$donors/application/port/DonorRepository.java
+echo old >$donors/application/GetOrCreateDonorUseCase.java
 echo old >api-gateway/Gateway.java
 echo old >deploy/helm/values.yaml
 echo keep >infra/main.tf
@@ -52,6 +56,9 @@ git switch -q -c qa
 echo new >api-gateway/Gateway.java
 echo new >deploy/helm/values.yaml
 echo new >pom.xml
+echo new >$donors/domain/Donor.java
+echo new >$donors/application/port/DonorRepository.java
+echo new >$donors/application/GetOrCreateDonorUseCase.java
 git rm -q infra/main.tf
 git commit -qam qa
 git switch -q production
@@ -81,6 +88,13 @@ ok "the guard passes with the root files" "$parts" verify HEAD
 part_branch 2
 eq "part 2 removes what qa removed" "" "$(git ls-files infra)"
 ok "the guard passes when the part deletes what qa deleted" "$parts" verify HEAD
+
+git switch -q production
+"$parts" create 7 >/dev/null
+eq "part 7 brings the domain and the application ports, not the use cases" \
+  "$donors/application/port/DonorRepository.java,$donors/domain/Donor.java" "$(staged)"
+git commit -qm "part 7"
+ok "the guard passes with part 7" "$parts" verify HEAD
 
 no "creating a part twice is refused" "$parts" create 2
 git switch -q production
@@ -127,6 +141,35 @@ eq "part 8 (merge from qa) gets the first version" "v1.0.0" "$(FAKE_PR_REFS=qa "
 git tag -a v1.0.0 -m v1.0.0 "$sha"
 eq "a tagged commit is not tagged twice" "" "$(FAKE_PR_REFS=qa "$parts" release-version "$sha")"
 git tag -d v1.0.0 >/dev/null
+
+# --- ci: the parts build and test nothing ---
+repo=$GITHUB_REPOSITORY
+scope() { FAKE_PR_REFS=${FAKE_PR_REFS:-} "$parts" ci-scope "$@"; }
+for n in 1 2 3 4 5 6 7; do
+  eq "ci skips the PR of part $n" true "$(scope pull_request production "release/production-$n" "$repo" "1/merge" "$sha")"
+done
+eq "ci runs for release/production-8" false "$(scope pull_request production release/production-8 "$repo" 1/merge "$sha")"
+eq "ci runs for release/production-0" false "$(scope pull_request production release/production-0 "$repo" 1/merge "$sha")"
+eq "ci runs for a part from a fork" false "$(scope pull_request production release/production-3 someone/Yawar-Backend 1/merge "$sha")"
+eq "ci runs for a release branch into dev" false "$(scope pull_request dev release/production-3 "$repo" 1/merge "$sha")"
+eq "ci runs for qa into production" false "$(scope pull_request production qa "$repo" 1/merge "$sha")"
+eq "ci runs for a feature PR into dev" false "$(scope pull_request dev feature/YAW-1-x "$repo" 1/merge "$sha")"
+eq "ci skips the push that merged a part" true "$(FAKE_PR_REFS=release/production-4 scope push '' '' '' production "$sha")"
+eq "ci skips the push of part 2" true "$(FAKE_PR_REFS=release/production-2 scope push '' '' '' production "$sha")"
+eq "ci runs for the push that merged qa" false "$(FAKE_PR_REFS=qa scope push '' '' '' production "$sha")"
+eq "ci runs for a push without pull request" false "$(FAKE_PR_REFS= scope push '' '' '' production "$sha")"
+eq "ci runs for a push to dev" false "$(FAKE_PR_REFS=release/production-4 scope push '' '' '' dev "$sha")"
+eq "ci runs for a push to qa" false "$(FAKE_PR_REFS=release/production-4 scope push '' '' '' qa "$sha")"
+
+# The workflow honours it: only the scope job runs without a condition, and the gate accepts the skipped jobs.
+ci_yml=$scripts/../workflows/ci.yml
+eq "ci.yml: only the scope job has no needs" "scope" \
+  "$(awk '/^jobs:/ {j = 1; next} j && /^  [a-z0-9-]+:$/ {if (name != "" && !n) print name; name = $1; n = 0; next} j && /^    needs:/ {n = 1} END {if (name != "" && !n) print name}' "$ci_yml" | tr -d ':')"
+for job in changes security terraform contracts; do
+  eq "ci.yml: $job is skipped for a part" 1 \
+    "$(awk -v j="$job" '$0 == "  " j ":" {on = 1; next} on && /^  [a-z0-9-]+:$/ {exit} on && /needs.scope.outputs.release_part != .true./ {print 1; exit}' "$ci_yml")"
+done
+eq "ci.yml: the gate depends on scope" 1 "$(grep -c '^    needs: \[scope, security, unit, functional\]' "$ci_yml")"
 
 # --- notes of the first release ---
 notes=$("$scripts/release-notes.sh" "$sha" v1.0.0)

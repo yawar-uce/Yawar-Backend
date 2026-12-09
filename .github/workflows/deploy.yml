@@ -237,7 +237,7 @@ jobs:
               awk -F'\t' '$1 == "config-server" || $1 == "discovery-service" || $1 == "api-gateway"' "$bundle/images.tsv" > "$bundle/platform.tsv"
               [ "$(wc -l < "$bundle/platform.tsv")" -eq 3 ] || { echo "::error::The qa images do not have the 3 platform services."; exit 1; }
               mv "$bundle/platform.tsv" "$bundle/images.tsv"
-              helm_extra="--set ms-donors.replicaCount=0 --set web.replicaCount=0"
+              helm_extra=$(.github/scripts/release-parts.sh platform-helm-args)   # tested by test-platform-release.sh
             fi
             .github/scripts/image-bundle.sh import "$bundle"
             tags_file=$bundle/images.tsv
