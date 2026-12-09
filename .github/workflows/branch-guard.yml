@@ -81,6 +81,17 @@ jobs:
             printf '%s\n' "$bad" | sed 's/^/  commit: /'
             fail=1
           fi
+          # A header longer than 72 characters is an error too (characters, not bytes: LC_ALL above). Reword the
+          # commit on the feature branch and push with --force-with-lease.
+          # (bash counts characters; mawk, the awk of the runner, counts bytes.)
+          long=$(git log --no-merges --format=%s "origin/$BASE..HEAD" | while IFS= read -r h; do
+            if [ "${#h}" -gt 72 ]; then echo "${#h} characters: $h"; fi
+          done)
+          if [ -n "$long" ]; then
+            echo "::error::Commit headers must have at most 72 characters"
+            printf '%s\n' "$long" | sed 's/^/  commit: /'
+            fail=1
+          fi
           [ "$fail" -eq 0 ] || { echo "See docs/BRANCHING.md → Commit and PR format"; exit 1; }
           git log --no-merges --format='  ok: %s' "origin/$BASE..HEAD"
           echo "Commit and PR title format OK"
