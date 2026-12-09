@@ -590,7 +590,9 @@ jobs:
   # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: deploy.yml publishes.
   images:
     needs: [scope, changes, ci]
-    if: ${{ needs.scope.outputs.release_part != 'true' }}
+    # always(): helm, keycloak, terraform and contracts are skipped in most runs; as ancestors through ci they would skip
+    # this job too (the implicit success() looks at every ancestor).
+    if: ${{ always() && needs.ci.result == 'success' && needs.changes.result == 'success' && needs.scope.outputs.release_part != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
