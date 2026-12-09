@@ -2,6 +2,8 @@
 """Integration and functional checks of the Keycloak realm as code (YAW-31), against a running Keycloak.
 
 Usage:  python3 -I deploy/keycloak/test_realm.py            (make keycloak-check)
+Account deletion (HU-05) is checked with the ms-donors service account: DONORS_KEYCLOAK_CLIENT_SECRET.
+The same account then attacks staff accounts, the protection of ADR-047.
 HU-02 (Google) is tested against a mock OIDC provider: start it with `make up PROFILE=idp-mock`; without it
 those checks are skipped. The test IdP `google-test` is created through the admin API and deleted afterwards.
 Env:    KC_URL (http://localhost:8080), KC_REALM (yawar-dev), KC_WEB_URL (http://localhost:5173),
@@ -76,7 +78,7 @@ def admin_token():
 
 
 def admin(path, token, method="GET", payload=None):
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     data = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -143,6 +145,12 @@ def configuration_checks(token):
     _, _, composites = admin(f"/roles/default-roles-{REALM}/composites/realm", token)
     check("new users get the donor role", "donor" in {r["name"] for r in composites})
     check("new users get no staff role", not ({r["name"] for r in composites} & (set(ROLES) - {"donor"})))
+    account = admin("/clients?clientId=account", token)[2][0]["id"]
+    _, _, composites = admin(f"/roles/default-roles-{REALM}/composites/clients/{account}", token)
+    check("new users cannot delete their account in Keycloak (YAW-41)",
+          "delete-account" not in {r["name"] for r in composites})
+    _, _, action = admin("/authentication/required-actions/delete_account", token)
+    check("delete_account action disabled", action.get("enabled") is False, action)
 
     _, _, clients = admin(f"/clients?clientId={CLIENT}", token)
     c = clients[0] if clients else {}
@@ -257,6 +265,19 @@ def pkce_login_checks(token):
               not roles & {"recruitment", "logistics", "hospital", "administrator", "auditor", "agent", "offline_access"},
               sorted(roles))
 
+        # ms-donors refuses deleted accounts by auth_time: it is the time of the sign-in, not of the token.
+        time.sleep(1.5)
+        status, _, refreshed = request(f"{KC}/realms/{REALM}/protocol/openid-connect/token", {
+            "grant_type": "refresh_token", "client_id": CLIENT,
+            "refresh_token": json.loads(body).get("refresh_token")})
+        later = jwt_claims(json.loads(refreshed)["access_token"]) if status == 200 else {}
+        check("access token has a numeric auth_time that a refresh keeps",
+              type(claims.get("auth_time")) is int and later.get("auth_time") == claims["auth_time"]
+              and later.get("iat", 0) > claims.get("iat", 0),
+              f"status={status} auth_time={claims.get('auth_time')!r} after={later.get('auth_time')!r}")
+        print(f"      auth_time={claims.get('auth_time')!r} iat={claims.get('iat')} -> after refresh "
+              f"auth_time={later.get('auth_time')!r} iat={later.get('iat')}")
+
         status, headers, _ = request(auth_url(challenge).replace(urllib.parse.quote(REDIRECT, safe=""),
                                      urllib.parse.quote(WEB + "/evil", safe="")), opener=no_follow)
         check("unregistered redirect_uri is refused", status == 400 or "evil" not in headers.get("Location", ""))
@@ -341,6 +362,103 @@ def _registration_checks(token, email):
         _, _, same = admin(f"/users?email={urllib.parse.quote(email)}&exact=true", token)
         check("hu01_sc2_duplicate_email_suggests_signin_or_recovery",
               DUPLICATE_EMAIL in html.unescape(page) and len(same) == 1, " ".join(re.findall(r"(?:Necesit|Este correo|obligatorio|Please|exist|registrad)[^<]{0,120}", html.unescape(page))))
+        member(token, u["id"], "yawar-donors")
+        status = admin(f"/users/{u['id']}", service_token(), "DELETE")[0]
+        check("ms-donors deletes an account that just signed up with a password", status == 204, status)
+
+
+# --- HU-35: recover my password ---------------------------------------------------------------------------
+def mails_to(email):
+    _, _, body = request(f"{MAILPIT}/api/v1/search?query=" + urllib.parse.quote(f"to:{email}"))
+    return json.loads(body).get("messages") or []
+
+
+def request_reset(email):
+    """"Forgot password" from the login page. Returns the browser and the page Keycloak answers with."""
+    _, no_follow = browser()
+    url, login, _ = walk(no_follow, auth_url(pkce_pair()[1]))
+    m = re.search(r'href="([^"]*login-actions/reset-credentials[^"]*)"', login or "")
+    if not m:
+        return no_follow, None
+    url, form, _ = walk(no_follow, urllib.parse.urljoin(url, html.unescape(m.group(1))))
+    _, page, _ = walk(no_follow, urllib.parse.urljoin(url, form_action(form)), {"username": email})
+    return no_follow, page
+
+
+def password_login(email, password):
+    _, no_follow = browser()
+    url, page, _ = walk(no_follow, auth_url(pkce_pair()[1]))
+    return bool(walk(no_follow, urllib.parse.urljoin(url, form_action(page)),
+                     {"username": email, "password": password})[2])
+
+
+def password_reset_checks(token):
+    email = f"reset-{secrets.token_hex(4)}@example.test"
+    unknown = f"nobody-{secrets.token_hex(4)}@example.test"
+    old, new = ("Prueba-" + secrets.token_hex(6) for _ in range(2))
+    status, headers, _ = admin("/users", token, "POST", {
+        "username": email, "email": email, "enabled": True, "emailVerified": True,
+        "attributes": {"privacy_consent": ["accepted"]},
+        "credentials": [{"type": "password", "value": old, "temporary": False}]})
+    check("pre-created account for the password reset", status == 201, status)
+    user_id = headers.get("Location", "").rsplit("/", 1)[-1]
+    try:
+        _password_reset_checks(email, unknown, old, new)
+    finally:
+        if user_id:
+            admin(f"/users/{user_id}", token, "DELETE")
+        request(f"{MAILPIT}/api/v1/search?query=" + urllib.parse.quote(f"to:{email}"), method="DELETE")
+
+
+def _password_reset_checks(email, unknown, old, new):
+    _, unknown_page = request_reset(unknown)
+    browser_of_user, page = request_reset(email)
+    check("login page links to forgot password", page is not None)
+    if page is None:
+        return
+
+    def notice(p):
+        m = re.search(r'class="[^"]*kc-feedback-text[^"]*"[^>]*>([^<]+)<', p or "")
+        return m.group(1).strip() if m else None
+
+    messages = []
+    for _ in range(10):
+        messages = mails_to(email)
+        if messages:
+            break
+        time.sleep(1)
+    check("password reset does not reveal whether the email exists",
+          notice(page) and notice(page) == notice(unknown_page) and not mails_to(unknown),
+          f"{notice(page)!r} / {notice(unknown_page)!r}")
+    text = ""
+    if messages:
+        _, _, body = request(f"{MAILPIT}/api/v1/message/{messages[0]['ID']}")
+        text = json.loads(body).get("Text", "")
+    m = re.search(r"https?://\S+login-actions/action-token\?\S+", text)
+    check("password reset email delivered to Mailpit with its link", m is not None, text[:120])
+    if not m:
+        return
+    link = m.group(0).rstrip(">)")
+    claims = jwt_claims(urllib.parse.parse_qs(urllib.parse.urlparse(link).query)["key"][0])
+    lifespan = claims.get("exp", 0) - claims.get("iat", 0)
+    # iat and exp are taken one after the other, so a second boundary may fall between them.
+    check("hu35_sc1_reset_link_expires_in_30_minutes", claims.get("typ") == "reset-credentials"
+          and 1799 <= lifespan <= 1801 and "30 minutos" in text, f"{claims.get('typ')} {lifespan}s")
+
+    url, page, _ = walk(browser_of_user, link)
+    asks_new_password = 'name="password-new"' in (page or "")
+    code = None
+    if asks_new_password:
+        _, _, code = walk(browser_of_user, urllib.parse.urljoin(url, form_action(page)),
+                          {"password-new": new, "password-confirm": new})
+    check("hu35_sc1_reset_link_sets_a_new_password", asks_new_password and bool(code)
+          and password_login(email, new) and not password_login(email, old))
+
+    for who, opener in (("the same browser", browser_of_user), ("another browser", browser()[1])):
+        _, page, code = walk(opener, link)
+        # With a session, a used link may land in the app, but never on the new password form again.
+        check(f"hu35_sc1_reset_link_is_single_use_in_{who.replace(' ', '_')}",
+              'name="password-new"' not in (page or "") and (opener is browser_of_user or not code))
 
 
 # --- HU-02: sign up with Google (the realm's first broker login flow, tested with an OIDC stub) -------------
@@ -456,6 +574,12 @@ def _google_checks(token, new_email, verified_email, unverified_email):
     check("google login token carries idp, donor role and consent", at.get("idp") == TEST_IDP
           and "donor" in (at.get("realm_access") or {}).get("roles", []) and at.get("privacy_consent") == ["accepted"], at.get("idp"))
 
+    if u:
+        member(token, u["id"], "yawar-donors")
+        status = admin(f"/users/{u['id']}", service_token(), "DELETE")[0]
+        check("ms-donors deletes an account that just signed up with Google",
+              status == 204 and not users_by_email(token, new_email), status)
+
     # Scenario 2: the email already belongs to an account: it is linked (not duplicated) once its password is entered.
     pw = "Prueba-" + secrets.token_hex(6)
     for email, verified in ((verified_email, True), (unverified_email, False)):
@@ -491,13 +615,337 @@ def _google_checks(token, new_email, verified_email, unverified_email):
           and len(users) == 1 and not links, f"asks={asks} early={early} code={bool(code)} links={links}")
 
 
+# --- HU-05: account deletion (YAW-41): ms-donors deletes the user with its service account -----------------
+SERVICE_CLIENT = "ms-donors"
+CONFIRM_FORM = "kc-deleteaccount-form"
+
+
+def service_token():
+    status, _, body = request(f"{KC}/realms/{REALM}/protocol/openid-connect/token", {
+        "grant_type": "client_credentials", "client_id": SERVICE_CLIENT,
+        "client_secret": os.environ.get("DONORS_KEYCLOAK_CLIENT_SECRET", "")})
+    return json.loads(body)["access_token"] if status == 200 else None
+
+
+def offered_self_deletion(username, password):
+    """Signs in and asks Keycloak for kc_action=delete_account, as apps did before. True if it offers to delete."""
+    _, nf = browser()
+    url, page, _ = walk(nf, auth_url(pkce_pair()[1]))
+    walk(nf, urllib.parse.urljoin(url, form_action(page)), {"username": username, "password": password})
+    time.sleep(1.5)
+    url, page, _ = walk(nf, auth_url(pkce_pair()[1]) + "&kc_action=delete_account")
+    if page and 'name="password"' in page:
+        _, page, _ = walk(nf, urllib.parse.urljoin(url, form_action(page)), {"password": password})
+    return CONFIRM_FORM in (page or "")
+
+
+def create_user(token, email, password):
+    status, headers, _ = admin("/users", token, "POST", {
+        "username": email, "email": email, "enabled": True, "emailVerified": True,
+        "firstName": "Prueba", "lastName": "Quishpe", "attributes": {"privacy_consent": ["accepted"]},
+        "credentials": [{"type": "password", "value": password, "temporary": False}]})
+    assert status == 201, f"cannot create {email}: {status}"
+    user = headers["Location"].rsplit("/", 1)[-1]
+    member(token, user, "yawar-donors")
+    return user
+
+
+def service_account_checks(token):
+    emails = [f"delete-{name}-{secrets.token_hex(4)}@example.test" for name in ("a", "b", "staff")]
+    group = None
+    try:
+        _, headers, _ = admin("/groups", token, "POST", {"name": "delete-check-" + secrets.token_hex(4)})
+        group = headers["Location"].rsplit("/", 1)[-1]
+        _service_account_checks(token, group, *emails)
+    finally:
+        for email in emails:
+            for u in users_by_email(token, email):
+                admin(f"/users/{u['id']}", token, "DELETE")
+        if group:
+            admin(f"/groups/{group}", token, "DELETE")
+
+
+def _service_account_checks(token, group, a_email, b_email, staff_email):
+    client = admin(f"/clients?clientId={SERVICE_CLIENT}", token)[2][0]
+    check("ms-donors is confidential and has only its service account", not client["publicClient"]
+          and client["serviceAccountsEnabled"] and not client["standardFlowEnabled"]
+          and not client["implicitFlowEnabled"] and not client["directAccessGrantsEnabled"]
+          and not client["fullScopeAllowed"])
+    account = admin(f"/clients/{client['id']}/service-account-user", token)[2]["id"]
+    management = admin("/clients?clientId=realm-management", token)[2][0]["id"]
+    _, _, granted = admin(f"/users/{account}/role-mappings/clients/{management}/composite", token)
+    check("ms-donors holds no realm-management role", granted == [], granted)
+    permissions = admin("/clients?clientId=admin-permissions", token)[2][0]["id"]
+    authz = f"/clients/{permissions}/authz/resource-server"
+    policies = [p["name"] for p in admin(f"{authz}/policy?permission=false&max=50", token)[2]]
+    granted = [p["name"] for p in admin(f"{authz}/permission?max=50", token)[2]]
+    check("two policies and three permissions, not duplicated by re-imports",
+          sorted(policies) == ["ms-donors-client", "ms-donors-never"]
+          and sorted(granted) == ["ms-donors-donors", "ms-donors-protected", "ms-donors-users"], f"{policies} {granted}")
+    users = admin(f"{authz}/permission?name=ms-donors-users", token)[2]
+    scopes = [s["name"] for s in admin(f"{authz}/permission/{users[0]['id']}/scopes", token)[2]] if users else None
+    check("on all users ms-donors may only view", scopes == ["view"], scopes)
+    joining = admin("/workflows?search=yawar-join-donors&exact=true", token)[2]
+    check("every account created in Keycloak joins yawar-donors, by a workflow without condition, not a default group",
+          len(joining) == 1 and joining[0]["on"] == "user-created" and not joining[0].get("if")
+          and admin("/default-groups", token)[2] == [], joining)
+
+    password = "Prueba-" + secrets.token_hex(6)
+    a, b, staff = (create_user(token, e, password) for e in (a_email, b_email, staff_email))
+    recruitment = admin("/roles/recruitment", token)[2]
+    admin(f"/groups/{group}/role-mappings/realm", token, "POST", [recruitment])
+    admin(f"/users/{staff}/groups/{group}", token, "PUT")
+    check("kc_action=delete_account offers no deletion", not offered_self_deletion(a_email, password)
+          and len(users_by_email(token, a_email)) == 1)
+
+    service = service_token()
+    check("ms-donors gets a token with its secret", service is not None)
+    if not service:
+        return
+
+    def call(path, method="GET", payload=None):
+        return admin(path, service, method, payload)[0]
+
+    status, _, roles = admin(f"/users/{staff}/role-mappings/realm/composite", service)
+    check("ms-donors reads a user and its effective roles, also those of a group", call(f"/users/{a}") == 200
+          and status == 200 and "recruitment" in {r["name"] for r in roles}, f"{status} {roles}")
+    for name, user in (("a user", a), ("itself", account)):
+        status = call(f"/users/{user}/role-mappings/realm", "POST", [recruitment])
+        check(f"ms-donors cannot map a role to {name} (403)", status == 403, status)
+    realm_admin = admin(f"/clients/{management}/roles/realm-admin", token)[2]
+    status = call(f"/users/{account}/role-mappings/clients/{management}", "POST", [realm_admin])
+    check("ms-donors cannot give itself realm-admin (403)", status == 403, status)
+    refused = (call(f"/users/{a}/groups/{group}", "PUT"), call("", "PUT", {"displayName": "x"}), call("/clients"),
+               call(f"/users/{a}/impersonation", "POST"))
+    check("ms-donors cannot join groups, change the realm, list clients or impersonate",
+          refused == (403, 403, 403, 403), refused)
+
+    deleted = call(f"/users/{a}", "DELETE")
+    check("hu05_deleting_user_a_removes_a_and_nobody_else", deleted == 204 and not users_by_email(token, a_email)
+          and len(users_by_email(token, b_email)) == 1 and len(users_by_email(token, staff_email)) == 1, deleted)
+    again = call(f"/users/{a}", "DELETE")
+    check("deleting it again answers 404 (a retry counts as done)", again == 404, again)
+
+
+# --- YAW-41: what the ms-donors secret reaches. AD and staff accounts: nothing. ------------------------------
+PROTECTED_GROUP = "yawar-protected"
+STAFF_ROLES = [r for r in ROLES if r != "donor"]
+# The other ways to be privileged: a role that carries a staff role, and administration of the realm.
+MAPPED_ROLES = ["GG-YAW-" + r.upper() for r in STAFF_ROLES if r != "agent"]
+MANAGEMENT_SAMPLE = ["view-users", "manage-users", "realm-admin"]
+
+
+def member(token, user, group=PROTECTED_GROUP, wait=True):
+    for _ in range(20 if wait else 1):  # the workflows run right after the event, on their own thread
+        if group in [g["name"] for g in admin(f"/users/{user}/groups", token)[2]]:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def account_attempts(token, user):
+    """Every change of an account that needs `manage` on it; deletion apart."""
+    rep = admin(f"/users/{user}", token)[2]
+    credential = next((c["id"] for c in admin(f"/users/{user}/credentials", token)[2] if c.get("id")),
+                      secrets.token_hex(16))
+    return {
+        "link a federated identity": ("POST", "/federated-identity/google",
+                                      {"identityProvider": "google", "userId": secrets.token_hex(8), "userName": "x"}),
+        "unlink a federated identity": ("DELETE", "/federated-identity/google", None),
+        "set a password": ("PUT", "/reset-password",
+                           {"type": "password", "value": "Otra-" + secrets.token_hex(8), "temporary": False}),
+        "remove a credential": ("DELETE", f"/credentials/{credential}", None),
+        "disable credential types": ("PUT", "/disable-credential-types", ["password"]),
+        "change the email": ("PUT", "", {**rep, "email": f"taken-{secrets.token_hex(4)}@example.test"}),
+        "disable": ("PUT", "", {**rep, "enabled": False}),
+        "require an action": ("PUT", "", {**rep, "requiredActions": ["UPDATE_PASSWORD"]}),
+        "send a required-action email": ("PUT", "/execute-actions-email", ["UPDATE_PASSWORD"]),
+        "send a verification email": ("PUT", "/send-verify-email", None),
+        "revoke a consent": ("DELETE", "/consents/" + CLIENT, None),
+        "end its sessions": ("POST", "/logout", None),
+    }
+
+
+def membership_attempts(token, user, group):
+    """Group, role and impersonation requests: refused for any account, donors included."""
+    protected = admin(f"/group-by-path/{PROTECTED_GROUP}", token)[2]["id"]
+    management = admin("/clients?clientId=realm-management", token)[2][0]["id"]
+    roles = admin(f"/users/{user}/role-mappings/realm", token)[2]
+    return {
+        "leave the protecting group": ("DELETE", f"/groups/{protected}", None),
+        "join a group": ("PUT", f"/groups/{group}", None),
+        "map a role": ("POST", "/role-mappings/realm", [admin("/roles/administrator", token)[2]]),
+        "remove its roles": ("DELETE", "/role-mappings/realm", roles),
+        "map a client role": ("POST", f"/role-mappings/clients/{management}",
+                              [admin(f"/clients/{management}/roles/realm-admin", token)[2]]),
+        "impersonate": ("POST", "/impersonation", None),
+    }
+
+
+def send(service, user, attempts):
+    return {name: admin(f"/users/{user}{path}", service, method, body)[0]
+            for name, (method, path, body) in attempts.items()}
+
+
+def snapshot(token, user):
+    rep = admin(f"/users/{user}", token)[2]
+    listed = [sorted(x.get(key, "") for x in admin(f"/users/{user}/{path}", token)[2]) for path, key in (
+        ("credentials", "id"), ("federated-identity", "identityProvider"), ("groups", "name"),
+        ("role-mappings/realm/composite", "name"))]
+    return [rep.get(k) for k in ("username", "email", "enabled", "federationLink", "requiredActions")] + listed
+
+
+def refused(token, service, user):
+    """For an account ms-donors must not reach: (what was not answered 403, whether the account is unchanged).
+    Deletion is tried last and only if all the rest was refused: these checks also run on qa."""
+    group = admin("/groups", token, "POST", {"name": "attempt-" + secrets.token_hex(4)})[1]["Location"]
+    group = group.rsplit("/", 1)[-1]
+    try:
+        before = snapshot(token, user)
+        statuses = send(service, user, {**account_attempts(token, user), **membership_attempts(token, user, group)})
+        through = {name: status for name, status in statuses.items() if status != 403}
+        if not through:
+            status = admin(f"/users/{user}", service, "DELETE")[0]
+            through = {} if status == 403 else {"delete": status}
+        return through, snapshot(token, user) == before
+    finally:
+        admin(f"/groups/{group}", token, "DELETE")
+
+
+def protection_checks(token):
+    password = "Prueba-" + secrets.token_hex(6)
+    privileged = [*STAFF_ROLES, *MAPPED_ROLES, *(f"realm-management/{r}" for r in MANAGEMENT_SAMPLE)]
+    emails = {role: f"guard-{role.split('/')[-1]}-{secrets.token_hex(4)}@example.test" for role in [*privileged, "donor"]}
+    client = "guard-agent-" + secrets.token_hex(4)
+    group = None
+    try:
+        group = admin("/groups", token, "POST", {"name": "guard-" + secrets.token_hex(4)})[1]["Location"]
+        group = group.rsplit("/", 1)[-1]
+        _protection_checks(token, group, password, emails, client)
+    finally:
+        for email in emails.values():
+            for u in admin(f"/users?username={urllib.parse.quote(email)}&exact=true", token)[2]:
+                admin(f"/users/{u['id']}", token, "DELETE")
+        for c in admin(f"/clients?clientId={client}", token)[2]:
+            admin(f"/clients/{c['id']}", token, "DELETE")
+        if group:
+            admin(f"/groups/{group}", token, "DELETE")
+
+
+def grant(token, user, role):
+    """Gives a realm role, or the realm-management role of `realm-management/<name>`."""
+    if "/" in role:
+        management = admin("/clients?clientId=realm-management", token)[2][0]["id"]
+        found = admin(f"/clients/{management}/roles/{role.split('/')[1]}", token)[2]
+        return admin(f"/users/{user}/role-mappings/clients/{management}", token, "POST", [found])[0]
+    return admin(f"/users/{user}/role-mappings/realm", token, "POST", [admin(f"/roles/{role}", token)[2]])[0]
+
+
+def _protection_checks(token, group, password, emails, client):
+    accounts = {role: create_user(token, emails[role], password) for role in emails}
+    donor = accounts.pop("donor")
+    admin("/clients", token, "POST", {"clientId": client, "publicClient": False, "serviceAccountsEnabled": True,
+                                      "standardFlowEnabled": False})
+    internal = admin(f"/clients?clientId={client}", token)[2][0]["id"]
+    accounts["agent service account"] = admin(f"/clients/{internal}/service-account-user", token)[2]["id"]
+    for name, user in accounts.items():
+        grant(token, user, "agent" if name == "agent service account" else name)
+    joined = [name for name, user in accounts.items() if member(token, user)]
+    check(f"a local account given a privileged role joins {PROTECTED_GROUP} ({len(joined)}/{len(accounts)})",
+          len(joined) == len(accounts), joined)
+
+    service = service_token()
+    if not service:
+        check("ms-donors gets a token with its secret", False)
+        return
+    for name, user in accounts.items():
+        through, unchanged = refused(token, service, user)
+        check(f"ms-donors can do nothing to a local account: {name}", not through and unchanged,
+              f"{through} unchanged={unchanged}")
+
+    gid = admin(f"/group-by-path/{PROTECTED_GROUP}", token)[2]["id"]
+    workflows = admin("/workflows?search=yawar-protect-staff&exact=true", token)[2]
+    management = admin("/clients?clientId=realm-management", token)[2][0]["id"]
+    expected = {f"user-role-granted({r})" for r in [*STAFF_ROLES, *MAPPED_ROLES]}
+    expected |= {f"user-role-granted(realm-management/{r['name']})"
+                 for r in admin(f"/clients/{management}/roles", token)[2]}
+    triggers = set(workflows[0]["on"].split(" or ")) if workflows else set()
+    check("the protecting workflow names every staff, GG-YAW and realm-management role and has no condition "
+          "(it breaks AD import)", len(workflows) == 1 and triggers == expected
+          and not workflows[0].get("if") and workflows[0].get("enabled", True), triggers ^ expected)
+    service_accounts = [admin(f"/clients/{c['id']}/service-account-user", token)[2]["id"]
+                        for c in admin("/clients", token)[2] if c.get("serviceAccountsEnabled")]
+    among = [u for u in service_accounts if member(token, u, "yawar-donors", wait=False)]
+    check(f"no service account is a member of yawar-donors (0 of {len(service_accounts)})",
+          service_accounts and not among, among)
+    permissions = admin("/clients?clientId=admin-permissions", token)[2][0]["id"]
+    authz = f"/clients/{permissions}/authz/resource-server"
+    found = admin(f"{authz}/permission?name=ms-donors-protected", token)[2]
+    permission = found[0]["id"] if found else "missing"
+    donor_role = admin("/roles/donor", token)[2]
+    newcomer = {"username": f"x-{secrets.token_hex(4)}@example.test", "enabled": True,
+                "attributes": {"privacy_consent": ["accepted"]}}
+    newcomer["email"] = newcomer["username"]
+    emails["newcomer"] = newcomer["email"]
+    escapes = {name: admin(path, service, method, body)[0] for name, (method, path, body) in {
+        "rename the group": ("PUT", f"/groups/{gid}", {"name": "other"}),
+        "delete the group": ("DELETE", f"/groups/{gid}", None),
+        "add a child group": ("POST", f"/groups/{gid}/children", {"name": "child"}),
+        "give the group a role": ("POST", f"/groups/{gid}/role-mappings/realm", [donor_role]),
+        "create a group": ("POST", "/groups", {"name": "other"}),
+        "delete the workflow": ("DELETE", f"/workflows/{workflows[0]['id']}", None),
+        "add a workflow": ("POST", "/workflows", {"name": "x", "on": "user-created", "steps": []}),
+        "add a default group": ("PUT", f"/default-groups/{gid}", None),
+        "delete the permission": ("DELETE", f"{authz}/permission/{permission}", None),
+        "read the LDAP mappers": ("GET", "/components", None),
+    }.items()}
+    check("ms-donors cannot edit what protects the accounts (403)", set(escapes.values()) == {403}, escapes)
+
+    provider = admin("/components?type=org.keycloak.storage.UserStorageProvider", token)[2]
+    created = {name: admin("/users", service, "POST", {**newcomer, **extra})[0] for name, extra in {
+        "plain": {}, "among the donors": {"groups": ["/yawar-donors"]}, "with staff roles": {"realmRoles": STAFF_ROLES},
+        "as a directory account": {"federationLink": provider[0]["id"] if provider else "x"},
+    }.items()}
+    check("ms-donors cannot create accounts (403)", set(created.values()) == {403}
+          and not users_by_email(token, newcomer["email"]), created)
+
+    # Operations on the whole realm, which `manage` on all users would allow. A staff member stays signed in.
+    victim = next(iter(accounts))
+    password_login(emails[victim], password)
+    sessions = admin(f"/users/{accounts[victim]}/sessions", token)[2]
+    realm_wide = {name: admin(path, service, method)[0] for name, (method, path) in {
+        "end a staff session": ("DELETE", f"/sessions/{sessions[0]['id'] if sessions else 'none'}"),
+        "end every session": ("POST", "/logout-all"),
+        "clear every lockout": ("DELETE", "/attack-detection/brute-force/users"),
+    }.items()}
+    check("ms-donors cannot end sessions or clear lockouts of the realm (403)", set(realm_wide.values()) == {403}
+          and bool(sessions) and len(admin(f"/users/{accounts[victim]}/sessions", token)[2]) == len(sessions),
+          f"{realm_wide} sessions={len(sessions)}")
+
+    # Control: the same requests on a donor pass the authorization, so the 403 above are not malformed requests.
+    statuses = send(service, donor, membership_attempts(token, donor, group))
+    check("not even on a donor can ms-donors change groups or roles, or impersonate",
+          set(statuses.values()) == {403}, statuses)
+    statuses = send(service, donor, account_attempts(token, donor))
+    check("on a donor, outside the protected group, the other requests are allowed",
+          403 not in statuses.values() and statuses["set a password"] == 204
+          and statuses["link a federated identity"] == 204 and not member(token, donor, wait=False), statuses)
+    deleted = admin(f"/users/{donor}", service, "DELETE")[0]
+    again = admin(f"/users/{donor}", service, "DELETE")[0]
+    check("a donor is deleted, and deleting it again answers 404 (a retry counts as done)",
+          (deleted, again) == (204, 404), (deleted, again))
+
+
 if __name__ == "__main__":
     print(f"Keycloak {KC} realm {REALM}")
     tok = admin_token()
     configuration_checks(tok)
     pkce_login_checks(tok)
     registration_checks(admin_token())
+    password_reset_checks(admin_token())
     google_checks(admin_token())
+    service_account_checks(admin_token())
+    protection_checks(admin_token())
     failed = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")
     sys.exit(1 if failed else 0)

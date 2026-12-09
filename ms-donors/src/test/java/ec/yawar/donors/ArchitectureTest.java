@@ -28,6 +28,8 @@ class ArchitectureTest {
 
     @ArchTest
     static final ArchRule noHttpClientsToOtherServices = noClasses()
+            // The one exception: Keycloak is not a Yawar service (ADR-047).
+            .that().resideOutsideOfPackage("..donors.infrastructure.identity..")
             .should().dependOnClassesThat().resideInAnyPackage("org.springframework.web.client..",
                     "org.springframework.web.reactive.function.client..", "java.net.http..", "feign..")
             .as("no REST between services (C-02): integrate through RabbitMQ; an external adapter uses "

@@ -61,7 +61,7 @@ class CorsIT extends GatewayRedisITSupport {
         HttpHeaders headers = result.getResponseHeaders();
         assertThat(headers.get(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).containsExactly("http://localhost:5173");
         assertThat(headers.getFirst(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS)).contains("ETag", "Retry-After",
-                "X-RateLimit-Remaining", "X-Correlation-Id", "Location");
+                "X-RateLimit-Remaining", "X-Correlation-Id", "Location", "Content-Disposition");
     }
 
     @Test

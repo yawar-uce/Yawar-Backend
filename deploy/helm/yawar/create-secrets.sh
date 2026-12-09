@@ -9,6 +9,10 @@
 #        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n,
 #                          sent from SMTP_USER) and, in production, keycloak-smtp (sent from SMTP_FROM if set).
 #                          Required in production while those Secrets do not exist.
+#        DONORS_BLOOD_TYPE_KEY   key of the blood types (GitHub secret of the environment); without it (kind) the
+#                          cluster generates one once. A value different from the cluster's stops the script.
+#        DONORS_KEYCLOAK_CLIENT_SECRET   secret of the Keycloak client ms-donors (GitHub secret of the environment),
+#                          letters and digits; without it (kind) the cluster's is kept or one is generated.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -28,7 +32,8 @@ exists() { local out; out=$(k get secret "$1" --ignore-not-found -o name) || exi
 keep() { # <secret> <key> <fallback>
   local value=""
   if exists "$1"; then
-    value=$(k get secret "$1" -o "go-template={{index .data \"$2\" | base64decode}}")
+    # "with": a key added later is missing in existing Secrets and must fall back, not stop the script.
+    value=$(k get secret "$1" -o "go-template={{with index .data \"$2\"}}{{. | base64decode}}{{end}}")
   fi
   printf '%s' "${value:-$3}"
 }
@@ -70,6 +75,27 @@ keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
 # The encryption key must never change: n8n could not read its stored credentials any more.
 n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
 n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
+# Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more, so a given
+# key that differs from the one of the cluster stops here, before anything is written (YAW-245).
+cluster_key=$(keep ms-donors-secrets DONORS_BLOOD_TYPE_KEY "")
+if [ -n "${DONORS_BLOOD_TYPE_KEY:-}" ]; then
+  if [ "${#DONORS_BLOOD_TYPE_KEY}" -lt 32 ]; then
+    echo "DONORS_BLOOD_TYPE_KEY must have at least 32 characters." >&2
+    exit 1
+  fi
+  if [ -n "$cluster_key" ] && [ "$cluster_key" != "$DONORS_BLOOD_TYPE_KEY" ]; then
+    echo "DONORS_BLOOD_TYPE_KEY of the environment differs from the key of this cluster, which may already have" \
+      "encrypted data: nothing changed. Put the cluster's key in the GitHub secret (docs/DEPLOYMENT.md)." >&2
+    exit 1
+  fi
+fi
+blood_key=${DONORS_BLOOD_TYPE_KEY:-${cluster_key:-$(random)$(random)}}
+# The ms-donors service account of Keycloak (YAW-41). It can be rotated: a given value replaces the cluster's.
+if [ -n "${DONORS_KEYCLOAK_CLIENT_SECRET:-}" ] && ! [[ $DONORS_KEYCLOAK_CLIENT_SECRET =~ ^[A-Za-z0-9]{32,}$ ]]; then
+  echo "DONORS_KEYCLOAK_CLIENT_SECRET must be 32 or more letters and digits." >&2
+  exit 1
+fi
+donors_client=${DONORS_KEYCLOAK_CLIENT_SECRET:-$(keep ms-donors-secrets DONORS_KEYCLOAK_CLIENT_SECRET "$(random)$(random)")}
 n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
 n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
 login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
@@ -105,9 +131,11 @@ create discovery-service-secrets EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config"
 create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
-create ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
+# upsert: a cluster created before YAW-42 gets the new key; the other values are the ones it already had.
+upsert ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
-  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
+  DONORS_BLOOD_TYPE_KEY "$blood_key" DONORS_KEYCLOAK_CLIENT_SECRET "$donors_client"
 n8n_secrets=(n8n-secrets N8N_ENCRYPTION_KEY "$n8n_key" N8N_OWNER_EMAIL "$n8n_email"
   N8N_OWNER_PASSWORD "$n8n_password" N8N_RABBITMQ_PASSWORD "$n8n_rabbit")
 if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_secrets[@]}"; fi

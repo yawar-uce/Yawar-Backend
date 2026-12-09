@@ -32,6 +32,8 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `SMTP_USER`, `SMTP_PASSWORD` | secrets | both | Gmail address and [app password](../deploy/keycloak/README.md): n8n, and Keycloak in production |
 | `N8N_ADMIN_EMAIL` | secret | both | who n8n notifies (a secret so the address never shows in the public run logs) |
 | `N8N_OWNER_EMAIL`, `N8N_OWNER_PASSWORD` | secrets | both | [n8n login](../deploy/n8n/README.md): 8 to 64 characters, a number and an uppercase letter |
+| `DONORS_BLOOD_TYPE_KEY` | secret | both | key of the blood types: written by `make blood-key-export` or `make blood-key-new`, never by hand ([Blood type key](#blood-type-key)) |
+| `DONORS_KEYCLOAK_CLIENT_SECRET` | secret | both | secret of the Keycloak client `ms-donors`, which deletes donor accounts ([Keycloak](../deploy/keycloak/README.md#account-deletion-yaw-41-hu-05)): 32 or more letters and digits, a different one per environment |
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
 | `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
@@ -45,8 +47,56 @@ gh secret set CONFIG_GIT_TOKEN --env qa      # asks for the value
 gh secret set SMTP_USER --env qa             # same three for production
 gh secret set SMTP_PASSWORD --env qa
 gh secret set N8N_ADMIN_EMAIL --env qa
+# generated and stored without being shown; the same line with --env production
+openssl rand -hex 32 | tr -d '\n' | gh secret set DONORS_KEYCLOAK_CLIENT_SECRET --env qa
 ```
+To rotate `DONORS_KEYCLOAK_CLIENT_SECRET`, set it again, deploy, and restart the pods that read it:
+`kubectl -n yawar-<environment> rollout restart deployment/ms-donors`.
 `production` already requires a reviewer; both environments accept only their own branch.
+
+## Blood type key
+`donors_db` keeps the blood types encrypted with `DONORS_BLOOD_TYPE_KEY`. The key lives in the GitHub environment, so it
+survives a change of AWS account; the deployment copies it into the cluster and **stops** if the cluster holds a
+different one. Set it once per environment, **before the first deployment that needs it**:
+
+| The environment | Command (from WSL or Linux) |
+|---|---|
+| already runs and generated its own key | `make blood-key-export ENV=qa` (lab running; the value is never printed) |
+| has no data yet (or its cluster has no key: the command above says so) | `make blood-key-new ENV=qa` |
+
+Neither command replaces an existing secret, and a GitHub secret cannot be read back. Losing the key means losing the
+stored blood types.
+
+## Database backup
+With the lab of the environment running, from WSL or Linux:
+
+```bash
+make aws-secrets ENV=qa DEPLOY=0     # fresh credentials (it also reads them from ~/.aws)
+make db-backup ENV=qa                # asks for a passphrase twice (or set BACKUP_PASSPHRASE)
+```
+It saves `backups/<env>-<UTC time>.tar.gpg` and its `.sha256` (ignored by git). The node dumps every database of the
+environment's PostgreSQL, the n8n workflows and the Keycloak administrator password, and encrypts them with the
+passphrase (gpg, AES-256) before they leave; the file crosses the private downloads bucket and is deleted from it.
+Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
+also need `DONORS_BLOOD_TYPE_KEY` of the environment.
+
+## Change of AWS account
+Everything that must survive: the databases (a backup) and `DONORS_BLOOD_TYPE_KEY` (already in the GitHub
+environment, see [Blood type key](#blood-type-key)). Run it from WSL or Linux, example for qa:
+
+1. **Old account, lab running:** `make db-backup ENV=qa`. Keep the file, its `.sha256` and the passphrase.
+2. **New account:** copy its lab credentials to `~/.aws/credentials`, then `make aws-secrets ENV=qa`: it stores them
+   in GitHub and deploys an empty environment with the same key. Wait until the deployment succeeds.
+3. `make db-restore ENV=qa FILE=backups/qa-<time>.tar.gpg` and type `qa` to confirm. It stops `ms-donors` and
+   Keycloak, replaces the databases, checks the row counts, starts them and reports whether the key reads the stored
+   blood types.
+4. Deploy again so Keycloak gets the new addresses: `gh workflow run deploy.yml --ref qa`.
+5. With a custom domain, point its DNS records to the new IPs (they are in the job summary); `PUBLIC_HOST` stays.
+6. Check: sign in as a donor that had a blood type and open the profile; the value is the same.
+
+What does not move: Active Directory users are recreated by the new environment (staff sign in with the new
+passwords), n8n execution history, logs and metrics, and messages waiting in RabbitMQ (the unsent ones of the outbox
+are in the database and are sent again).
 
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
@@ -59,7 +109,7 @@ gh secret set N8N_ADMIN_EMAIL --env qa
    commit, creates the missing Kubernetes Secrets ([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh): random
    passwords, generated once; the SMTP Secrets and the n8n login are rewritten on every deployment) and runs
    `helm upgrade --install`.
-   The config token, the SMTP account, the recipient and the n8n login travel in an encrypted SSM parameter that is deleted afterwards.
+   The config token, the SMTP account, the recipient and the n8n login, the blood type key and the Keycloak client secret travel in an encrypted SSM parameter that is deleted afterwards.
 6. Smoke test over HTTPS: web, `/config.js`, Keycloak issuer, API, n8n and Grafana (up, and closed without login).
    Then, on the node: the donor queue of n8n is bound and consumed, and its workflow is active with the addresses of the
    environment ([deploy/n8n/README.md](../deploy/n8n/README.md#operation)).

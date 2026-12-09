@@ -21,6 +21,12 @@ public record Consent(ConsentPurpose purpose, String policyVersion, Instant gran
         return new Consent(purpose, policyVersion, at, null);
     }
 
+    /** Revoking again changes nothing: the first revocation date is the evidence. */
+    public Consent revoke(Instant at) {
+        Objects.requireNonNull(at, "at");
+        return isActive() ? new Consent(purpose, policyVersion, grantedAt, at) : this;
+    }
+
     public boolean isActive() {
         return revokedAt == null;
     }

@@ -31,6 +31,11 @@ ssoSessionMaxLifespan: 36000
 revokeRefreshToken: true
 refreshTokenMaxReuse: 0
 
+# --- Password recovery (HU-35, RF-06): the emailed link works once and expires after 30 minutes ---
+# Only the reset link; the other emails keep the Keycloak lifespans.
+attributes:
+  actionTokenGeneratedByUserLifespan.reset-credentials: "1800"
+
 # --- Spanish UI, English as second language ---
 internationalizationEnabled: true
 supportedLocales: [es, en]
@@ -108,10 +113,47 @@ roles:
       composites:
         realm: [donor, uma_authorization]   # no offline_access: no long-lived tokens in the browser
         client:
+          # No delete-account: ms-donors deletes the account of the donor who asks for it (YAW-41, ADR-047).
           account: [view-profile, manage-account]
+
+# What the ms-donors service account may delete (YAW-41, ADR-047, permissions and workflows in import.sh): members of
+# yawar-donors, joined by every account created in Keycloak and by no AD account, except members of yawar-protected:
+# every AD account (mapper below) and every holder of a privileged role. Never rename or delete these groups.
+groups:
+  - name: yawar-donors
+  - name: yawar-protected
+
+# --- Account deletion (YAW-41, HU-05): not self-service, Keycloak's action stays off (declared to switch it off). ---
+requiredActions:
+  - alias: delete_account
+    name: Delete Account
+    providerId: delete_account
+    enabled: false
+    defaultAction: false
+    priority: 60
+
+# Fine-grained admin permissions: what the ms-donors service account may do is granted by import.sh, because
+# keycloak-config-cli cannot write the client `admin-permissions`.
+adminPermissionsEnabled: true
 
 # --- Public app clients: Authorization Code + PKCE S256 only (no implicit, no password grant) ---
 clients:
+  # Service account of ms-donors (YAW-41): looks a user up and deletes it with the Admin API. It holds no
+  # realm-management role; its permissions, view users and manage donors, are applied by import.sh (ADR-047).
+  - clientId: ms-donors
+    name: ms-donors account deletion
+    enabled: true
+    publicClient: false
+    protocol: openid-connect
+    clientAuthenticatorType: client-secret
+    secret: "$(env:DONORS_KEYCLOAK_CLIENT_SECRET)"
+    standardFlowEnabled: false
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: true
+    fullScopeAllowed: false
+    defaultClientScopes: [basic, kc-admin-api]    # kc-admin-api: without it the Admin API answers 401
+    optionalClientScopes: []
   - clientId: yawar-web
     name: Yawar web
     enabled: true
@@ -453,6 +495,11 @@ components:
                 always.read.value.from.ldap: ["true"]
                 is.mandatory.in.ldap: ["false"]
                 attribute.force.default: ["false"]
+            # Every AD account is a member of yawar-protected, from its first import; nothing is written to AD (YAW-41).
+            - name: protected accounts
+              providerId: hardcoded-ldap-group-mapper
+              config:
+                group: ["/yawar-protected"]
             - name: MSAD account controls
               providerId: msad-user-account-control-mapper
               config:
@@ -467,7 +514,9 @@ components:
                 membership.attribute.type: ["DN"]
                 membership.user.ldap.attribute: ["sAMAccountName"]
                 roles.ldap.filter: ["(cn=GG-YAW-*)"]
-                mode: ["READ_ONLY"]
+                # LDAP_ONLY: the realm roles of an AD account come only from its AD groups, so it never gets the default
+                # roles (no donor, no delete-account, YAW-41). Nothing is written to AD (read-only bind account).
+                mode: ["LDAP_ONLY"]
                 user.roles.retrieve.strategy: ["LOAD_ROLES_BY_MEMBER_ATTRIBUTE"]
                 memberof.ldap.attribute: ["memberOf"]
                 use.realm.roles.mapping: ["true"]

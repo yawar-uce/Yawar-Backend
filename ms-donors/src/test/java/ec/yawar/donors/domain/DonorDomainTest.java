@@ -20,6 +20,42 @@ class DonorDomainTest {
     }
 
     @Test
+    void anotherBloodTypeThanTheConfirmedOneIsRejected() {
+        Donor confirmed = Donor.register(new UserId(UUID.randomUUID())).confirmBloodType(BloodType.A_POSITIVE);
+
+        assertThatThrownBy(() -> confirmed.edit(ProfileData.empty().withBloodType(BloodType.O_NEGATIVE)))
+                .isInstanceOf(BloodTypeConfirmedException.class);
+    }
+
+    @Test
+    void anEditWithoutBloodTypeKeepsTheConfirmedOne() {
+        Donor confirmed = Donor.register(new UserId(UUID.randomUUID())).confirmBloodType(BloodType.A_POSITIVE);
+
+        Donor edited = confirmed.edit(ProfileData.empty());
+
+        assertThat(edited.bloodType()).isEqualTo(BloodType.A_POSITIVE);
+        assertThat(edited.bloodTypeConfirmed()).isTrue();
+        assertThat(edited.version()).isEqualTo(confirmed.version() + 1);
+    }
+
+    @Test
+    void aBloodTypeCanBeConfirmedOnAProfileThatHadNone() {
+        Donor donor = Donor.register(new UserId(UUID.randomUUID()));
+
+        Donor confirmed = donor.confirmBloodType(BloodType.B_NEGATIVE);
+
+        assertThat(confirmed.bloodType()).isEqualTo(BloodType.B_NEGATIVE);
+        assertThat(confirmed.bloodTypeConfirmed()).isTrue();
+        assertThat(confirmed.version()).isEqualTo(1);
+    }
+
+    @Test
+    void nothingCanBeConfirmedWithoutABloodType() {
+        assertThatThrownBy(() -> new Donor(DonorId.newId(), new UserId(UUID.randomUUID()), ProfileData.empty(), 0, true))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void grantedConsentIsActiveAndRevokedOneIsNot() {
         Consent granted = Consent.grant(ConsentPurpose.DATA_PROCESSING, "2026-1", NOW);
 

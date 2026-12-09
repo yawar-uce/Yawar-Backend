@@ -8,6 +8,8 @@ metadata:
 data:
   {{ $realm }}: |
     {{- .Files.Get (printf "files/realms/%s" $realm) | required (printf "realm file %s is missing" $realm) | nindent 4 }}
+  import.sh: |
+    {{- .Files.Get "files/keycloak/import.sh" | required "import.sh is missing" | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -31,6 +33,7 @@ spec:
       containers:
         - name: keycloak-config
           image: {{ .Values.keycloak.config.image }}
+          command: ["sh", "/config/import.sh"]    # the import, then Keycloak's user cache is cleared
           {{- if or .Values.keycloak.config.smtpSecret .Values.keycloak.config.googleSecret }}
           envFrom:
             {{- with .Values.keycloak.config.smtpSecret }}
@@ -49,9 +52,12 @@ spec:
             - { name: IMPORT_FILES_LOCATIONS, value: "/config/{{ $realm }}" }
             - { name: IMPORT_VARSUBSTITUTION_ENABLED, value: "true" }
             - { name: IMPORT_MANAGED_REQUIRED_ACTION, value: no-delete }
+            # Without this, the import that first declares groups deletes every group made by hand.
+            - { name: IMPORT_MANAGED_GROUP, value: no-delete }
             # Without this a new SMTP password is ignored while the realm file is unchanged.
             - { name: IMPORT_CACHE_ENABLED, value: "false" }
             - { name: KC_WEB_URL, value: {{ include "yawar.publicUrl" . | quote }} }
+            {{- include "yawar.secretEnv" (list "DONORS_KEYCLOAK_CLIENT_SECRET" "ms-donors-secrets" "DONORS_KEYCLOAK_CLIENT_SECRET") | nindent 12 }}
             - { name: KC_AD_ENABLED, value: "true" }
             - { name: KC_AD_URL, value: "ldaps://samba-ad:636" }
             - { name: KC_AD_BIND_DN, value: "CN=svc.keycloak,OU=Servicios,OU=Yawar,DC=yawar,DC=lab" }

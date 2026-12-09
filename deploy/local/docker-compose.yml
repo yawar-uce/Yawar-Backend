@@ -113,6 +113,7 @@ services:
   keycloak-config:
     image: adorsys/keycloak-config-cli:6.6.0-26.8.1
     restart: "no"
+    entrypoint: ["sh", "/import.sh"]    # the import, then Keycloak's user cache is cleared
     environment:
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
@@ -122,7 +123,10 @@ services:
       IMPORT_FILES_LOCATIONS: /config/${KC_IMPORT_REALM:-yawar-dev}.yaml
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
       IMPORT_MANAGED_REQUIRED_ACTION: no-delete
+      # Without this, the import that first declares groups deletes every group made by hand.
+      IMPORT_MANAGED_GROUP: no-delete
       KC_WEB_URL: ${KC_WEB_URL:-http://localhost:5173}
+      DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env (see .env.example)}
       KC_SMTP_HOST: mailpit
       KC_SMTP_PORT: "1025"
       KC_GOOGLE_ENABLED: ${KC_GOOGLE_ENABLED:-false}
@@ -135,6 +139,7 @@ services:
       KC_AD_BIND_PASSWORD: ${KC_AD_BIND_PASSWORD:-not-configured}
     volumes:
       - ../keycloak/realms:/config:ro
+      - ../keycloak/import.sh:/import.sh:ro
     depends_on:
       keycloak:
         condition: service_healthy
@@ -326,6 +331,8 @@ services:
       DONORS_DB_URL: jdbc:postgresql://postgres:5432/${DONORS_DB_NAME}
       DONORS_DB_USER: ${DONORS_DB_USER}
       DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
+      DONORS_BLOOD_TYPE_KEY: ${DONORS_BLOOD_TYPE_KEY:?set DONORS_BLOOD_TYPE_KEY in deploy/local/.env (see .env.example)}
+      DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}

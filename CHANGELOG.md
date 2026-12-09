@@ -4,6 +4,34 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Fixed
+- A leaked `ms-donors` client secret could take over staff accounts (YAW-41, ADR-047): the service account now reads users and manages only donors (group `yawar-donors`), never AD accounts or accounts given a staff, `GG-YAW-*` or `realm-management` role (group `yawar-protected`), and can no longer create accounts or run realm-wide operations. It can still take over donor accounts. The realm import sets this up and adds the missing accounts to both groups on every run; on its first run deletions answer 403 until it finishes. What stays unprotected, the manual rules and the check of existing accounts are in ADR-047. `DELETE /donors/me` answers `403 account-not-deletable` for an account Keycloak does not let it manage.
+- Deleting an account could delete another one (YAW-41): choosing a different Google account at Keycloak's sign-in removed that account. `kc_action=delete_account` is gone; `DELETE /donors/me` now makes ms-donors delete the Keycloak user of the token's `sub` with a service account, retrying until Keycloak confirms. It answers `403 account-not-deletable` for federated, staff or non-donor accounts and `503 identity-unavailable` when Keycloak cannot be asked. **Before the next deployment** create the secret `DONORS_KEYCLOAK_CLIENT_SECRET` in the GitHub environment (docs/DEPLOYMENT.md). New migration V8.
+- Image builds no longer download Maven on every run (YAW-246): the layer cache key now covers `.mvn` and `mvnw` (a stale cache was kept forever after `maven.config` changed), the Maven layer depends only on the wrapper, and the JDK build image is pinned by digest.
+
+### Added
+- `DELETE /donors/me` (YAW-41, HU-05): the donor deletes the account by anonymization (204, idempotent; the body repeats the account email, 422 otherwise; staff accounts refused). Personal and health data, the link to the account and the audited values are removed, every consent is revoked and published, and the donation history stays under the donor id. A sign-in made before the deletion (`auth_time`), also with a refreshed token, creates no new profile (410). A lock timeout or deadlock now answers `409 concurrent-change` instead of 500. New migration V7.
+- `GET /donors/me/export` (YAW-41): the donor downloads their data as a JSON file that is not cached: profile with the blood type, every consent, profile changes (previous value, `SELF` or `STAFF`), blood type correction requests and the account email and name of the token. ADR-047 records the LOPDP rights endpoints.
+- Account deletion (YAW-41, HU-05): donors have no self-deletion in Keycloak; Active Directory accounts get none of the realm default roles. **Behaviour change:** AD staff tokens no longer carry `donor` (deploy/keycloak/README.md, "Account deletion").
+- `POST /donors/me/consents` (YAW-41): the donor grants or revokes a consent; `COMMUNICATIONS` is opt-in and `DATA_PROCESSING` cannot be revoked (422). A change increments the profile version and a revocation publishes `donors.consent.revoked`.
+- Consent domain (YAW-41): the `COMMUNICATIONS` purpose, and granting and revoking a consent in `donors_db`.
+- Correction of a confirmed blood type (YAW-40): the donor requests it with `POST /donors/me/blood-type-correction`; recruitment lists the open requests with `GET /donors/blood-type-corrections`.
+- Confirmed blood type (YAW-40): recruitment confirms or corrects it with `PUT /donors/{donorId}/blood-type`; it is then read-only for the donor and `GET /donors/me` returns `bloodTypeConfirmed`.
+- Audit of the donor profile (YAW-40): each changed field is recorded with who, when and the previous value, encrypted at rest.
+- Contact data in the donor profile (YAW-40): `GET`/`PUT /donors/me` carry `phone`, `telegramUsername` and `preferredChannel`.
+- `PUT /donors/me` (YAW-39): saves the complementary profile with `If-Match` (428 without it, 412 if stale); the save that completes it publishes `donors.profile.completed` (field names only).
+- Complementary donor profile (YAW-39): `GET /donors/me` returns `birthDate`, `sex`, `weightKg`, `preferredPointId` and `missingFields`; the profile is complete with birth date and sex; weight stays optional (new column `sex`, migration V2).
+- `make db-restore ENV=qa|production FILE=…` (YAW-245): replaces the databases with a backup after checking its SHA-256 and that the environment has the blood type key; stops the writers, checks row counts and the key. `ms-donors` logs at start-up whether the key reads the stored blood types. Guide "Change of AWS account" in `docs/DEPLOYMENT.md`.
+
+### Added
+- `make db-backup ENV=qa|production` (YAW-245): encrypted backup of every database, the n8n workflows and the Keycloak administrator, downloaded to `backups/` with its SHA-256; nothing unencrypted leaves the node.
+
+### Changed
+- The blood type key lives outside the cluster (YAW-245): deployments of qa and production require the secret `DONORS_BLOOD_TYPE_KEY` of the GitHub environment and stop if it differs from the cluster's. **Before the next deployment** run once `make blood-key-export ENV=<env>` (or `make blood-key-new` for an environment without data).
+
+### Security
+- Blood type encrypted at rest in `donors_db` (YAW-42): AES-256-GCM bound to the donor, key from `DONORS_BLOOD_TYPE_KEY` (Kubernetes Secret `ms-donors-secrets`, added to existing clusters on the next deployment); `GET /donors/me` returns `bloodType` to its owner only. Local setups need the new variable in `deploy/local/.env`.
+
 ### Changed
 - QA gets a bastion (YAW-234): SSH to the node only through a t3.micro bastion, which only accepts `ADMIN_CIDR`; the node, its Elastic IP and the URL stay the same.
 - Network tiers per environment (YAW-228): qa stays light (VPC 10.0.0.0/16, one public subnet in one zone, one node, no load balancer or bastion); production gets its own VPC 10.20.0.0/16 with public subnets in two zones for the NLB and the bastion and private subnets in two zones for the three nodes, which reach the internet through the bastion acting as NAT instance (no NAT gateway cost).

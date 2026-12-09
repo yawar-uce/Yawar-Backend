@@ -13,9 +13,10 @@ import org.springframework.context.annotation.Configuration;
 @OpenAPIDefinition(
         info = @Info(title = "ms-donors API", version = "0.1.0",
                 description = "Donor profile, consents (LOPDP) and eligibility. Reached through the API Gateway.\n\n"
-                        + "Implemented: `GET /api/v1/donors/me`. The donor's consents are returned inside that response; "
-                        + "`PUT /api/v1/donors/me` (If-Match) and `POST /api/v1/donors/me/consents` are planned "
-                        + "(HU-02..HU-05) and not part of this contract yet."),
+                        + "Implemented: `GET` and `PUT /api/v1/donors/me` (If-Match), "
+                        + "`POST /api/v1/donors/me/consents`, `GET /api/v1/donors/me/export` (data download), "
+                        + "`DELETE /api/v1/donors/me` (account deletion) and the staff confirmation of the blood type. "
+                        + "The donor's active consents are returned inside the profile."),
         servers = @Server(url = "http://localhost:8000", description = "API Gateway (local; every environment uses its own host)"),
         security = @SecurityRequirement(name = "keycloak"))
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",

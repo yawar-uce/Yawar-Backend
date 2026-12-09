@@ -47,10 +47,13 @@ jobs:
           N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
           N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
           N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
+          DONORS_BLOOD_TYPE_KEY: ${{ secrets.DONORS_BLOOD_TYPE_KEY }}
+          DONORS_KEYCLOAK_CLIENT_SECRET: ${{ secrets.DONORS_KEYCLOAK_CLIENT_SECRET }}
         run: |
           missing=()
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN \
-            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD; do
+            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD DONORS_BLOOD_TYPE_KEY \
+            DONORS_KEYCLOAK_CLIENT_SECRET; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
@@ -118,7 +121,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ~/.cache/yawar-buildx
-          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/wrapper/*') }}
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/**', '**/mvnw') }}
           restore-keys: buildx-stack-${{ runner.os }}-
 
       # qa, monorepo (YAW-224): a service whose files did not change keeps its image (no build, no restart); only the
@@ -179,11 +182,14 @@ jobs:
           N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
           N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
           N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
+          DONORS_BLOOD_TYPE_KEY: ${{ secrets.DONORS_BLOOD_TYPE_KEY }}
+          DONORS_KEYCLOAK_CLIENT_SECRET: ${{ secrets.DONORS_KEYCLOAK_CLIENT_SECRET }}
         run: |
           umask 077
           python3 -I -c 'import json, os, sys
           names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "N8N_ADMIN_EMAIL",
-                   "N8N_OWNER_EMAIL", "N8N_OWNER_PASSWORD")
+                   "N8N_OWNER_EMAIL", "N8N_OWNER_PASSWORD", "DONORS_BLOOD_TYPE_KEY",
+                   "DONORS_KEYCLOAK_CLIENT_SECRET")
           value = json.dumps({n: os.environ.get(n, "") for n in names})
           print(json.dumps({"Name": os.environ["INPUT_PARAMETER"], "Type": "SecureString", "Overwrite": True, "Value": value}))' \
             > "$RUNNER_TEMP/input.json"

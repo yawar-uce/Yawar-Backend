@@ -2,6 +2,7 @@ package ec.yawar.gateway;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 
 import java.util.List;
@@ -39,6 +40,33 @@ class RbacIT extends GatewayRedisITSupport {
     @Test
     void tokenWithoutRoles_onDonorsRoute_returns403() {
         getMe(tokenWithRoles()).exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void bloodTypeConfirmation_isOnlyForRecruitment() {
+        String path = "/api/v1/donors/" + UUID.randomUUID() + "/blood-type";
+
+        client.put().uri(path).header("Authorization", "Bearer " + tokenWithRoles("donor"))
+                .exchange().expectStatus().isForbidden();
+        client.put().uri(path).header("Authorization", "Bearer " + tokenWithRoles("logistics"))
+                .exchange().expectStatus().isForbidden();
+        DONORS.verify(0, putRequestedFor(urlPathEqualTo(path)));
+
+        // Passes the gateway: whatever the stub answers, the request reaches ms-donors.
+        client.put().uri(path).header("Authorization", "Bearer " + tokenWithRoles("recruitment")).exchange();
+        DONORS.verify(1, putRequestedFor(urlPathEqualTo(path)));
+    }
+
+    @Test
+    void correctionRequests_areListedOnlyForRecruitment() {
+        String path = "/api/v1/donors/blood-type-corrections";
+
+        client.get().uri(path).header("Authorization", "Bearer " + tokenWithRoles("donor"))
+                .exchange().expectStatus().isForbidden();
+        DONORS.verify(0, getRequestedFor(urlPathEqualTo(path)));
+
+        client.get().uri(path).header("Authorization", "Bearer " + tokenWithRoles("recruitment")).exchange();
+        DONORS.verify(1, getRequestedFor(urlPathEqualTo(path)));
     }
 
     @Test

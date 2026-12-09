@@ -8,8 +8,7 @@ info:
     carries only identifiers and consent metadata. **No personal data** (name, email, phone, blood type, Keycloak
     user id) ever travels in an event (LOPDP).
 
-    Routing keys follow `<context>.<entity>.<fact>`. Messages marked `x-status: planned` belong to stories that are
-    not implemented yet (HU-03, HU-05) and may change until they ship; additive changes only afterwards, an
+    Routing keys follow `<context>.<entity>.<fact>`. Changes to a published message are additive only; an
     incompatible change creates `schemaVersion: 2` next to the old one.
 
     `ms-donors` also consumes `DonationRecorded` (ms-appointments) through the inbox; it is documented in the
@@ -40,7 +39,7 @@ channels:
         $ref: '#/components/messages/DonorRegistered'
   profileCompleted:
     address: donors.profile.completed
-    description: The donor completed the profile data (HU-03). Planned.
+    description: The donor completed the mandatory profile fields with `PUT /api/v1/donors/me` (HU-03).
     servers:
       - $ref: '#/servers/rabbitmq'
     bindings:
@@ -55,7 +54,11 @@ channels:
         $ref: '#/components/messages/ProfileCompleted'
   consentRevoked:
     address: donors.consent.revoked
-    description: The donor revoked a consent (HU-05); campaigns and notifications exclude the donor at once. Planned.
+    description: >-
+      The donor revoked a consent with `POST /api/v1/donors/me/consents` (HU-05); campaigns and notifications exclude
+      the donor at once. A grant publishes nothing. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
+      every active consent, one message each with its own version; `DATA_PROCESSING` is only revoked that way, carries
+      the highest version and covers every purpose.
     servers:
       - $ref: '#/servers/rabbitmq'
     bindings:
@@ -78,16 +81,14 @@ operations:
       - $ref: '#/channels/donorRegistered/messages/DonorRegistered'
   publishProfileCompleted:
     action: send
-    summary: Publish ProfileCompleted (consumers ms-campaigns, ms-traceability). Planned.
-    x-status: planned
+    summary: Publish ProfileCompleted (consumers ms-campaigns, ms-traceability)
     channel:
       $ref: '#/channels/profileCompleted'
     messages:
       - $ref: '#/channels/profileCompleted/messages/ProfileCompleted'
   publishConsentRevoked:
     action: send
-    summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications). Planned.
-    x-status: planned
+    summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications)
     channel:
       $ref: '#/channels/consentRevoked'
     messages:
@@ -113,7 +114,7 @@ components:
       name: ProfileCompleted
       title: Profile completed
       summary: The donor completed the profile data.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -128,7 +129,7 @@ components:
       name: ConsentRevoked
       title: Consent revoked
       summary: The donor revoked a consent.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -213,7 +214,7 @@ components:
             travel). Absent in older events; absent means false. The n8n demo workflow sends nothing for them.
     ProfileCompleted:
       type: object
-      description: Payload of donors.profile.completed (planned, HU-03). Field names only, never their values.
+      description: Payload of donors.profile.completed (HU-03). Published by the save that completes the profile. Field names only, never their values.
       additionalProperties: false
       required: [donorId, completedFields, completedAt]
       properties:
@@ -224,13 +225,13 @@ components:
           type: array
           items:
             type: string
-          description: Names of the profile fields that were completed, not their values.
+          description: Names of the mandatory fields that were missing before (birthDate, sex), not their values.
         completedAt:
           type: string
           format: date-time
     ConsentRevoked:
       type: object
-      description: Payload of donors.consent.revoked (planned, HU-05).
+      description: Payload of donors.consent.revoked (HU-05). Class ec.yawar.donors.domain.ConsentRevoked.
       additionalProperties: false
       required: [donorId, purpose, revokedAt]
       properties:
@@ -244,5 +245,5 @@ components:
           format: date-time
     ConsentPurpose:
       type: string
-      enum: [DATA_PROCESSING]
+      enum: [DATA_PROCESSING, COMMUNICATIONS]
       description: Purpose the donor consented to (LOPDP).
