@@ -30,10 +30,25 @@ fi
 if [ $# -gt 0 ]; then
   modules=("$@")
 else
-  mapfile -t modules < <(
+  # A service switched off in the Helm chart (a top-level key of values.yaml with "enabled: false", e.g.
+  # ms-appointments while it is under construction) has no image and no ECR repository yet: it is not listed, so
+  # it is neither built, scanned nor published until the flag is removed (YAW-237).
+  disabled=()
+  values=deploy/helm/yawar/values.yaml
+  if [ -f "$values" ]; then
+    mapfile -t disabled < <(awk '/^[A-Za-z0-9_-]+:/ { key = $1; sub(/:$/, "", key); next }
+      /^  enabled:[ ]*false([ ]|$)/ && key != "" { print key }' "$values")
+  fi
+  mapfile -t found < <(
     for f in */Dockerfile; do if [ -f "$f" ]; then dirname "$f"; fi; done
     for m in "${!elsewhere[@]}"; do if [ -f "${elsewhere[$m]}/Dockerfile" ]; then echo "$m"; fi; done
   )
+  modules=()
+  for m in "${found[@]}"; do
+    skip=false
+    for d in "${disabled[@]}"; do if [ "$m" = "$d" ]; then skip=true; fi; done
+    if ! $skip; then modules+=("$m"); fi
+  done
 fi
 if $list; then
   if [ ${#modules[@]} -gt 0 ]; then printf '%s\n' "${modules[@]}"; fi

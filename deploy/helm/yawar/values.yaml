@@ -92,6 +92,11 @@ ms-donors:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
 
+# Under construction (YAW-237): not deployed, no image and no ECR repository while this is false. The build scripts
+# read this flag (build-images.sh --list); the last PR of the service adds its chart and removes the line.
+ms-appointments:
+  enabled: false
+
 # ---- Infrastructure (single instance each, in the cluster) ----
 postgres:
   image: postgres:16-alpine
