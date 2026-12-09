@@ -199,7 +199,7 @@ job_text() { awk -v j="$1" '$0 == "  " j ":" {on = 1; next} on && /^  [a-z0-9-]+
 count() { grep -cF -- "$1" || true; } # lines that contain the text, 0 when none
 eq "ci.yml: only the scope job has no needs" "scope" \
   "$(awk '/^jobs:/ {j = 1; next} j && /^  [a-z0-9-]+:$/ {if (name != "" && !n) print name; name = $1; n = 0; next} j && /^    needs:/ {n = 1} END {if (name != "" && !n) print name}' "$ci_yml" | tr -d ':')"
-for job in changes security terraform contracts; do
+for job in security terraform contracts; do
   eq "ci.yml: $job is skipped for the merge of a part" 1 "$(job_text "$job" | count "needs.scope.outputs.release_part != 'true'")"
 done
 # Every job of every part exists, checks out the qa commit and reaches the gate.

@@ -24,7 +24,7 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { randomBytes } from 'k6/crypto';
-import { markdown, text } from './lib/summary.js';
+import { markdown, text, junit } from './lib/summary.js';
 
 const PROFILE = __ENV.PROFILE || 'smoke';
 const REALM = __ENV.REALM || 'yawar-dev';
@@ -359,6 +359,7 @@ export function handleSummary(data) {
   return {
     'results/summary.json': JSON.stringify(data, null, 2),
     'results/summary.md': markdown(data, PROFILE),
+    'results/junit.xml': junit(data, PROFILE),
     stdout: text(data, PROFILE),
   };
 }

@@ -41,4 +41,4 @@ The script uses admin rights, so it only accepts the realms `yawar-dev` and `yaw
 
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
-the table to the job summary and uploads the artifact `load-test-reports`. It is not part of the `ci` gate.
+the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate.
