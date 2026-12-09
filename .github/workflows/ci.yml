@@ -67,6 +67,9 @@ jobs:
       - name: Blood type key handling
         run: .github/scripts/test-blood-key.sh
 
+      - name: Production release parts (guard, deployment mode, no tag before part 8)
+        run: .github/scripts/test-release-parts.sh
+
       - name: Database backup and restore (real PostgreSQL, fake AWS)
         run: .github/scripts/test-db-backup.sh
 
