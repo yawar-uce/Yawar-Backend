@@ -68,14 +68,20 @@ Runs on every pull request and push to `dev`, `qa` and `production`:
 
 | Job | Steps | Gate |
 |---|---|---|
-| `security` | gitleaks (whole history), Trivy filesystem scan; `check-executable-scripts.sh` requires mode 100755 on every tracked `*.sh` | secrets, HIGH/CRITICAL dependency with a fix (V-03); a shell script without the executable bit |
+| `security` (check "lint and security") | gitleaks (whole history), Trivy filesystem scan; `check-executable-scripts.sh` requires mode 100755 on every tracked `*.sh` | secrets, HIGH/CRITICAL dependency with a fix (V-03); a shell script without the executable bit |
 | `terraform` | `make tf-check`: `terraform fmt`, `validate` and `test` with a mocked AWS provider, and the unit tests of the nightly-stop Lambda (nothing is applied) | unformatted, invalid or failing infrastructure code |
-| `unit` (UT) | `./mvnw verify -DskipITs -Djacoco.skip=true`: surefire `*Test` of every module; results table in the job page, JUnit XML artifact `unit-test-reports` | test failures |
-| `functional` (FT) | `./mvnw verify`: failsafe `*IT`, `*AcceptanceIT`, `*ContractIT` with Testcontainers (the cheap unit tests run again so JaCoCo merges both); results table, coverage table, artifacts `functional-test-reports` and `coverage-reports` | test failures, coverage < 70 % per module (V-01) |
+| `unit` (UT) | `./mvnw verify -DskipITs -Djacoco.skip=true`: surefire `*Test` of every module; results table in the job page, check "unit results" (totals, failed and skipped tests by name), JUnit XML artifact `unit-test-reports` | test failures |
+| `functional` (FT) | `./mvnw verify`: failsafe `*IT`, `*AcceptanceIT`, `*ContractIT` with Testcontainers (the cheap unit tests run again so JaCoCo merges both); results table, check "functional results", coverage table, artifacts `functional-test-reports` and `coverage-reports` | test failures, coverage < 70 % per module (V-01) |
 | `ci` | the required status check: passes only if `security`, `unit` and `functional` succeeded (it reports a failure, not "skipped", when one fails) | gate |
-| `e2e` | `docker compose` (profile `platform`, config from `deploy/local/e2e-config`, random secrets from `.github/scripts/e2e-env.sh`) → `make keycloak-import` → `make e2e`; logs with secrets redacted on failure; always `down -v`; artifact `e2e-test-reports` | end-to-end failures (reported on its own, not part of `ci` yet) |
-| `load` | same stack as `e2e` → `make load` (k6 smoke, 20 users × 1 min); table in the job summary; artifact `load-test-reports` | p95 ≥ 3 s or errors ≥ 1 % (reported on its own, not part of `ci`) |
+| `e2e` | `docker compose` (profile `platform`, config from `deploy/local/e2e-config`, random secrets from `.github/scripts/e2e-env.sh`) → `make keycloak-import` → `make e2e`; logs with secrets redacted on failure; always `down -v`; check "e2e results", artifact `e2e-test-reports` | end-to-end failures (reported on its own, not part of `ci` yet) |
+| `load` (check "load (k6)") | same stack as `e2e` → `make load` (k6 smoke, 20 users × 1 min); table in the job summary, check "load (k6) results" (one test case per threshold, from `results/junit.xml`); artifact `load-test-reports` | p95 ≥ 3 s or errors ≥ 1 % (reported on its own, not part of `ci`) |
 | `images` | `.github/scripts/build-images.sh`: builds the image of every module with a Dockerfile (repository root as context when it copies `yawar-platform`) and scans it with Trivy; runs after `ci` | HIGH/CRITICAL image vulnerability with a fix (V-03) |
+
+No job of `ci` ends as skipped in a pull request: a job with nothing to do (no Java module or stack touched, not a job
+of the part of the promotion to production) skips its steps and says so in its summary. A pull request to `qa` or
+`production` tests every module and runs `e2e` and `load` whatever changed. The test checks are published by
+`dorny/test-reporter` (pinned by commit SHA, `checks: write` only in those jobs); jobs that only run on a push to
+`qa` or `production` are in `deploy.yml` and `release.yml`.
 
 Images are tagged `yawar/<module>:<commit SHA>`; the `images` job does not push them.
 Both Trivy scans use Trivy 0.70.0; every action is pinned by commit SHA and the gitleaks download is checksum-verified.

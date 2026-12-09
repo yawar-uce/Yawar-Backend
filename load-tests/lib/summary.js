@@ -57,6 +57,27 @@ export function markdown(data, profile) {
   return out.join('\n');
 }
 
+const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// JUnit XML for the "load (k6)" check of the pull request: one test case per threshold (failed when it was crossed).
+export function junit(data, profile) {
+  const rows = thresholdRows(data);
+  const failed = rows.filter((r) => !r.ok).length;
+  const cases = rows.map((r) => {
+    const open = `    <testcase classname="load.${xml(profile)}" name="${xml(`${r.metric} ${r.expr}`)}" time="0">`;
+    return r.ok ? `${open}</testcase>` : `${open}\n      <failure message="threshold crossed">${xml(`${r.metric} ${r.expr}`)}</failure>\n    </testcase>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<testsuites>',
+    `  <testsuite name="load-${xml(profile)}" tests="${rows.length}" failures="${failed}" errors="0" skipped="0" time="0">`,
+    ...cases,
+    '  </testsuite>',
+    '</testsuites>',
+    '',
+  ].join('\n');
+}
+
 export function text(data, profile) {
   return markdown(data, profile).replace(/^### /gm, '').replace(/\*\*/g, '').replace(/`/g, '') + '\n';
 }
