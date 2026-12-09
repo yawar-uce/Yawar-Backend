@@ -20,7 +20,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Keycloak Admin API with the service account {@code ms-donors}, which may only view and manage users
+ * Keycloak Admin API with the service account {@code ms-donors}, which may only view users and manage donor accounts
  * (deploy/keycloak/import.sh). Keycloak is not a Yawar service (C-02): an external adapter with the platform's timeout
  * and circuit breaker, and no retry here (the pending deletion is retried by a schedule). Neither the account, a token
  * nor the secret leaves this class in a message or a log.
@@ -64,11 +64,22 @@ class KeycloakAccounts implements IdentityAccounts {
 
     @Override
     public boolean mayBeDeleted(UserId account) {
+        return check(account, true);
+    }
+
+    @Override
+    public boolean isDonorAccount(UserId account) {
+        return check(account, false);
+    }
+
+    private boolean check(UserId account, boolean manageableToo) {
         return call(() -> {
             String bearer = bearer();
             try {
                 Map<?, ?> user = get(usersUrl + account.value(), bearer, Map.class);
-                if (user.get("federationLink") != null) {
+                // `access` is what Keycloak lets this account do: nothing on staff or directory accounts (ADR-047).
+                if (user.get("federationLink") != null || manageableToo
+                        && user.get("access") instanceof Map<?, ?> access && Boolean.FALSE.equals(access.get("manage"))) {
                     return false;
                 }
                 // Effective roles: those given by a group or a composite role count too.

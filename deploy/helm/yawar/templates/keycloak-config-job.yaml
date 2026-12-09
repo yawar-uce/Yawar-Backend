@@ -52,6 +52,8 @@ spec:
             - { name: IMPORT_FILES_LOCATIONS, value: "/config/{{ $realm }}" }
             - { name: IMPORT_VARSUBSTITUTION_ENABLED, value: "true" }
             - { name: IMPORT_MANAGED_REQUIRED_ACTION, value: no-delete }
+            # Without this, the import that first declares groups deletes every group made by hand.
+            - { name: IMPORT_MANAGED_GROUP, value: no-delete }
             # Without this a new SMTP password is ignored while the realm file is unchanged.
             - { name: IMPORT_CACHE_ENABLED, value: "false" }
             - { name: KC_WEB_URL, value: {{ include "yawar.publicUrl" . | quote }} }

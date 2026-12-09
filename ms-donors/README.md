@@ -61,7 +61,7 @@ answer `409 concurrent-change` too: nothing was saved, repeat the request.
 
 The service then deletes the Keycloak account of the token's `sub` (ADR-047); the client ends the session after the
 `204`. Before changing anything it asks Keycloak: `403 account-not-deletable` for an account with a federation link, a
-staff role or no `donor`; `503 identity-unavailable` if Keycloak cannot answer (through the API Gateway, its generic 503 body). If the deletion fails afterwards it is
+staff role, no `donor` or one Keycloak does not let the service manage; `503 identity-unavailable` if Keycloak cannot answer (through the API Gateway, its generic 503 body). If the deletion fails afterwards it is
 audited and retried until Keycloak confirms, and meanwhile that account gets no new profile (410).
 A client that gets a `503` repeats the `DELETE`, which is safe: the gateway can time out (its own 503) after the
 deletion was already saved. Repeated 503s can open the gateway breaker of this service.

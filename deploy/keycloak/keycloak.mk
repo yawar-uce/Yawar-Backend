@@ -17,7 +17,7 @@ keycloak-check: $(ENV_FILE) ## Check the realm: settings, roles, PKCE login, sig
 # Needs `make up PROFILE=ad`, `make ad-seed`, `make ad-cert` (then restart keycloak) and the realm imported with KC_AD_ENABLED=true.
 .PHONY: ad-federation-check
 ad-federation-check: $(ENV_FILE) ## Check the AD federation: provider, sync of 10 users, role and site per user, disabled account, read-only, no account deletion
-	@set -a && . ./$(ENV_FILE) && set +a && KC_REALM=$(REALM) python3 -I deploy/keycloak/test_federation.py check
+	@set -a && . ./$(ENV_FILE) && set +a && KC_REALM=$(REALM) python3 -I deploy/keycloak/test_federation.py check --intrusive
 
 .PHONY: token
 token: export TOKEN_USER := $(USER)
