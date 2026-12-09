@@ -87,7 +87,32 @@ to_build=$(resolve "$third" "$second" "$tmp/docs.tsv" 2>/dev/null)
 eq "a docs-only commit builds nothing" "" "$to_build"
 eq "and keeps the tag of api-gateway" "$second" "$(tag_of "$tmp/docs.tsv" api-gateway)"
 
-# --- 3. status 0 in every mode, with or without changes ---
+# --- 3. a service switched off in the Helm chart has no image and no ECR repository (YAW-237) ---
+mkdir -p ms-appointments deploy/helm/yawar
+echo '<project/>' >ms-appointments/pom.xml
+echo 'FROM scratch' >ms-appointments/Dockerfile
+cat >deploy/helm/yawar/values.yaml <<'EOF'
+ms-donors:
+  image: { repository: yawar/ms-donors }
+ms-appointments:
+  image: { repository: yawar/ms-appointments }
+  enabled: false
+mailpit:
+  enabled: false
+EOF
+git add -A && git commit -qm "ms-appointments, switched off"
+fourth=$(git rev-parse HEAD)
+listed=$("$scripts/build-images.sh" --list)
+eq "a disabled service is not listed" "0" "$(grep -cx ms-appointments <<<"$listed" || true)"
+has "the enabled services still are" ms-donors "$listed"
+to_build=$(resolve "$fourth" "$third" "$tmp/off.tsv" 2>/dev/null)
+eq "a disabled service is not built or published" "0" "$(grep -cx ms-appointments <<<"$to_build" || true)"
+eq "and gets no tag, so no ECR lookup" "" "$(tag_of "$tmp/off.tsv" ms-appointments)"
+sed -i '/^ms-appointments:/,/^mailpit:/{/enabled: false/d}' deploy/helm/yawar/values.yaml
+has "removing the flag lists it again" ms-appointments "$("$scripts/build-images.sh" --list)"
+git checkout -q -- deploy/helm/yawar/values.yaml
+
+# --- 4. status 0 in every mode, with or without changes ---
 for mode in --maven --images --stack; do
   eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
   eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
