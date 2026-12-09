@@ -16,17 +16,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The first promotion to production comes in 8 parts (docs/BRANCHING.md) whose files are already tested in qa (branch-guard
-  # checks that they are identical to qa's): a PR from release/production-<1..7>, and the push that merges it into
-  # production, build and test nothing. The `ci` gate passes with every other job skipped.
+  # The first promotion to production comes in 8 parts (docs/BRANCHING.md) whose files are identical to qa's (branch-guard
+  # checks it). The PR of part 1..7 (release/production-<n>) runs the tests of the modules of that part on the qa commit
+  # it was cut from (the jobs below check out qa_sha) and the `ci` gate requires them; the push that merges it into
+  # production builds and tests nothing again. Part 8 (qa into production) is the normal flow.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read      # which pull request brought a commit pushed to production
+      actions: read            # the successful qa deployment of the qa commit
     outputs:
       release_part: ${{ steps.scope.outputs.release_part }}
+      test_part: ${{ steps.scope.outputs.test_part }}
+      qa_sha: ${{ steps.scope.outputs.qa_sha }}
+      part_jobs: ${{ steps.scope.outputs.part_jobs }}
+      part_modules: ${{ steps.scope.outputs.part_modules }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -38,15 +44,28 @@ jobs:
           HEAD: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          part=$(.github/scripts/release-parts.sh ci-scope "$GITHUB_EVENT_NAME" "$BASE" "$HEAD" "$HEAD_REPO" "$GITHUB_REF_NAME" "$GITHUB_SHA")
+          parts=.github/scripts/release-parts.sh
+          part=$($parts ci-scope "$GITHUB_EVENT_NAME" "$BASE" "$HEAD" "$HEAD_REPO" "$GITHUB_REF_NAME" "$GITHUB_SHA")
+          test_part=$($parts ci-part "$GITHUB_EVENT_NAME" "$BASE" "$HEAD" "$HEAD_REPO")
           echo "release_part=$part" >> "$GITHUB_OUTPUT"
-          echo "Part of the promotion to production (nothing is built or tested here): $part" >> "$GITHUB_STEP_SUMMARY"
+          echo "test_part=$test_part" >> "$GITHUB_OUTPUT"
+          if [ -n "$test_part" ]; then
+            qa_sha=$($parts qa-sha)
+            {
+              echo "qa_sha=$qa_sha"
+              echo "part_jobs=$($parts test-jobs "$test_part")"
+              echo "part_modules=$($parts test-modules "$test_part")"
+            } >> "$GITHUB_OUTPUT"
+            echo "Part $test_part of the promotion to production: its tests run on qa $qa_sha" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Part of the promotion to production (nothing is built or tested here): $part" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # Monorepo (YAW-224): the modules touched since the base of the PR (or the previous push). The Maven jobs, the image
   # build and the e2e/load stack work only on them; a change in the root pom, .mvn or yawar-platform touches them all.
   changes:
     needs: scope
-    if: ${{ needs.scope.outputs.release_part != 'true' }}
+    if: ${{ needs.scope.outputs.release_part != 'true' || needs.scope.outputs.part_modules != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -56,13 +75,21 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
           fetch-depth: 0
 
       - name: Modules touched by this change
         id: modules
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PART_MODULES: ${{ needs.scope.outputs.part_modules }}
         run: |
+          # A part of the promotion to production tests the modules of the part (-pl, -am): no image, no stack.
+          if [ -n "$PART_MODULES" ]; then
+            { echo "maven=$PART_MODULES"; echo "images="; echo "stack=false"; } >> "$GITHUB_OUTPUT"
+            echo "Maven modules of the part (-pl, with -am): $PART_MODULES" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           maven=$(.github/scripts/changed-modules.sh --maven "$BASE")
           images=$(.github/scripts/changed-modules.sh --images "$BASE" | paste -sd' ' -)
           stack=$(.github/scripts/changed-modules.sh --stack "$BASE")
@@ -78,14 +105,16 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Secrets and dependencies: gitleaks over the whole history and Trivy over the file system (V-03).
+  # Also part 1 of the promotion to production, on the qa commit (all the test-*.sh scripts, gitleaks and Trivy).
   security:
     needs: scope
-    if: ${{ needs.scope.outputs.release_part != 'true' }}
+    if: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',security,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
           fetch-depth: 0
 
       - name: Shell scripts are executable
@@ -134,13 +163,16 @@ jobs:
           skip-dirs: '**/target'
 
   # Infrastructure code (YAW-219): format, validation and tests with a mocked AWS provider. Nothing is applied here.
+  # Also part 2 of the promotion to production, on the qa commit.
   terraform:
     needs: scope
-    if: ${{ needs.scope.outputs.release_part != 'true' }}
+    if: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',terraform,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
 
       - name: Install Terraform
         run: .github/scripts/install-terraform.sh
@@ -150,15 +182,18 @@ jobs:
 
   # Lint of the committed API contracts (RNF-10, V-02). That the running services match them is checked by the
   # *ContractIT tests of the `functional` job.
+  # Also part 1 of the promotion to production, on the qa commit.
   contracts:
     needs: scope
-    if: ${{ needs.scope.outputs.release_part != 'true' }}
+    if: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',contracts,') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       ASYNCAPI_METRICS: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
@@ -177,13 +212,16 @@ jobs:
   # 70 % gate measures unit + integration tests together (yawar-platform alone reaches 61 % with unit tests only), so it
   # is enforced in `functional`.
   unit:
-    needs: changes
+    needs: [scope, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       MODULES: ${{ needs.changes.outputs.maven }}
+      PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
         with:
@@ -203,7 +241,8 @@ jobs:
       - name: Unit tests
         if: ${{ env.MODULES != '' }}
         run: |
-          if [ "$MODULES" = ALL ]; then select=(); else select=(-pl "$MODULES" -am -amd); fi
+          # A part of the promotion to production tests only its modules and what they need (no -amd).
+          if [ "$MODULES" = ALL ]; then select=(); elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am); else select=(-pl "$MODULES" -am -amd); fi
           ./mvnw -B -ntp verify "${select[@]}" -DskipITs -Djacoco.skip=true
 
       - name: Test summary
@@ -223,13 +262,16 @@ jobs:
   # available on ubuntu-latest). It runs the whole `verify`, so the unit tests (seconds) run again in the same build and
   # JaCoCo merges both into the line coverage gate of each module (V-01, RNF-11).
   functional:
-    needs: changes
+    needs: [scope, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       MODULES: ${{ needs.changes.outputs.maven }}
+      PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
         with:
@@ -247,7 +289,7 @@ jobs:
       - name: Integration, acceptance and contract tests (coverage ≥ 70 %, V-01)
         if: ${{ env.MODULES != '' }}
         run: |
-          if [ "$MODULES" = ALL ]; then select=(); else select=(-pl "$MODULES" -am -amd); fi
+          if [ "$MODULES" = ALL ]; then select=(); elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am); else select=(-pl "$MODULES" -am -amd); fi
           ./mvnw -B -ntp verify "${select[@]}"
 
       - name: Test summary
@@ -290,25 +332,99 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Part 6 of the promotion to production, on the qa commit: the chart renders with the packed sub-chart and the values of
+  # production, and part 6 deploys only the platform services.
+  helm:
+    needs: scope
+    if: ${{ contains(needs.scope.outputs.part_jobs, ',helm,') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
+
+      - name: Production part 6 deploys only the platform services (helm template)
+        run: .github/scripts/test-platform-release.sh
+
+  # Parts 4 and 6 of the promotion to production, on the qa commit: the Keycloak realm checks (test_realm.py) against
+  # Keycloak, PostgreSQL and Mailpit from the compose stack, with random secrets. The Active Directory checks
+  # (test_federation.py) need Samba AD and the lab CA: here the file only has to compile.
+  keycloak:
+    needs: scope
+    if: ${{ contains(needs.scope.outputs.part_jobs, ',keycloak,') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ needs.scope.outputs.qa_sha }}
+
+      - name: Create deploy/local/.env with random secrets
+        run: .github/scripts/e2e-env.sh
+
+      - name: Start PostgreSQL, Keycloak and Mailpit
+        run: |
+          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+            up -d --wait --wait-timeout 300 postgres keycloak mailpit
+
+      - name: Import the Keycloak realm
+        run: make keycloak-import
+
+      - name: Realm checks (test_realm.py)
+        run: make keycloak-check
+
+      - name: The AD federation checks compile
+        run: python3 -I -m py_compile deploy/keycloak/test_federation.py
+
+      - name: Stop the stack and delete its volumes
+        if: ${{ always() }}
+        run: |
+          if [ -f deploy/local/.env ]; then
+            docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
+          fi
+
   # Gate: the required status check `ci` (rulesets). It passes only when security, unit and functional all passed;
   # `if: always()` makes it report a failure instead of being skipped when one of them fails (a skipped required check
   # would count as passed). `e2e` is reported on its own and is not part of the gate yet.
+  # Part 1..7 of the promotion to production: it requires the jobs that test that part (release-parts.sh test-jobs).
   ci:
-    needs: [scope, security, unit, functional]
+    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: ${{ needs.scope.outputs.test_part != '' }}
+        with:
+          sparse-checkout: .github/scripts
+
       - name: Require every job to have passed
         env:
           SCOPE: ${{ needs.scope.result }}
           RELEASE_PART: ${{ needs.scope.outputs.release_part }}
+          TEST_PART: ${{ needs.scope.outputs.test_part }}
+          PART_JOBS: ${{ needs.scope.outputs.part_jobs }}
+          QA_SHA: ${{ needs.scope.outputs.qa_sha }}
           SECURITY: ${{ needs.security.result }}
           UNIT: ${{ needs.unit.result }}
           FUNCTIONAL: ${{ needs.functional.result }}
+          TERRAFORM: ${{ needs.terraform.result }}
+          CONTRACTS: ${{ needs.contracts.result }}
+          HELM: ${{ needs.helm.result }}
+          KEYCLOAK: ${{ needs.keycloak.result }}
         run: |
           [ "$SCOPE" = success ] || { echo "The scope job did not succeed ($SCOPE)"; exit 1; }
+          if [ -n "$TEST_PART" ]; then
+            # Parts 1 to 7 of the promotion to production: the jobs that test the part, on the qa commit.
+            .github/scripts/release-parts.sh part-gate "$PART_JOBS" security="$SECURITY" contracts="$CONTRACTS" \
+              terraform="$TERRAFORM" unit="$UNIT" functional="$FUNCTIONAL" helm="$HELM" keycloak="$KEYCLOAK" ||
+              { echo "### ci gate: the tests of part $TEST_PART on qa $QA_SHA failed (jobs: ${PART_JOBS//,/ })" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+            echo "pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$RELEASE_PART" = true ]; then
             echo "### ci gate: part of the promotion to production, nothing built or tested here (branch-guard checks the files against qa)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -476,7 +592,8 @@ jobs:
 
   # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: deploy.yml publishes.
   images:
-    needs: [changes, ci]
+    needs: [scope, changes, ci]
+    if: ${{ needs.scope.outputs.release_part != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

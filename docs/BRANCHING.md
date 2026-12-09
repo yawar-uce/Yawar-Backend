@@ -39,9 +39,13 @@ The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows
 - `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
   `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and there is no
   label, input or variable to skip it.
-- `ci` builds and tests nothing for these PRs (and for the push that merges them into `production`): qa already tested
-  those files. Only the `scope` job runs, and the required `ci` gate passes with the other jobs skipped; the check that
-  matters is `branch-guard`. Part 8 (from `qa`) runs the whole `ci`.
+- `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
+  successful qa deployment), runs the tests of the modules of that part, and the required `ci` gate needs them to pass
+  (`release-parts.sh test-jobs <n>`): 1 = the `test-*.sh` scripts, contracts, gitleaks and Trivy; 2 = Terraform;
+  3 = api-gateway; 4 = config-server, discovery-service and the Keycloak realm checks; 5 = yawar-platform;
+  6 = `helm template` and the Keycloak realm checks; 7 = ms-donors (`-pl ms-donors -am`). The summary of the gate says
+  `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
+  nothing again. Part 8 (from `qa`) runs the whole `ci`.
 - `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa
   run verified those files, with no environment approval and no secrets; part 2 applies Terraform and stops; part 6
   deploys the platform services with the images of that qa run; part 8 is the normal flow (the images of the qa run
