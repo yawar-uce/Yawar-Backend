@@ -119,3 +119,12 @@ yawar:
       # deploy/local/.env): changing it makes the stored values unreadable.
       key: ${DONORS_BLOOD_TYPE_KEY}
       key-id: v1
+    keycloak:
+      # Service account that deletes the Keycloak user of a donor who deletes the account (ADR-047). Only from the
+      # environment (Kubernetes Secret ms-donors-secrets, deploy/local/.env); the service does not start without it.
+      client-secret: ${DONORS_KEYCLOAK_CLIENT_SECRET}
+      retry-interval: PT30S
+  platform:
+    resilience:
+      # The only external call of this service is Keycloak, and the API Gateway gives a request 2 s.
+      timeout: 1500ms

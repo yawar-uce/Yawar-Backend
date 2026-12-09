@@ -11,6 +11,8 @@
 #                          Required in production while those Secrets do not exist.
 #        DONORS_BLOOD_TYPE_KEY   key of the blood types (GitHub secret of the environment); without it (kind) the
 #                          cluster generates one once. A value different from the cluster's stops the script.
+#        DONORS_KEYCLOAK_CLIENT_SECRET   secret of the Keycloak client ms-donors (GitHub secret of the environment),
+#                          letters and digits; without it (kind) the cluster's is kept or one is generated.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -88,6 +90,12 @@ if [ -n "${DONORS_BLOOD_TYPE_KEY:-}" ]; then
   fi
 fi
 blood_key=${DONORS_BLOOD_TYPE_KEY:-${cluster_key:-$(random)$(random)}}
+# The ms-donors service account of Keycloak (YAW-41). It can be rotated: a given value replaces the cluster's.
+if [ -n "${DONORS_KEYCLOAK_CLIENT_SECRET:-}" ] && ! [[ $DONORS_KEYCLOAK_CLIENT_SECRET =~ ^[A-Za-z0-9]{32,}$ ]]; then
+  echo "DONORS_KEYCLOAK_CLIENT_SECRET must be 32 or more letters and digits." >&2
+  exit 1
+fi
+donors_client=${DONORS_KEYCLOAK_CLIENT_SECRET:-$(keep ms-donors-secrets DONORS_KEYCLOAK_CLIENT_SECRET "$(random)$(random)")}
 n8n_email=${N8N_OWNER_EMAIL:-$(keep n8n-secrets N8N_OWNER_EMAIL admin@yawar.lab)}
 n8n_password=${N8N_OWNER_PASSWORD:-$(keep n8n-secrets N8N_OWNER_PASSWORD "$(ad_password)")}
 login_given=${N8N_OWNER_EMAIL:-}${N8N_OWNER_PASSWORD:-}
@@ -127,7 +135,7 @@ create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_
 upsert ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \
   DONORS_DB_PASSWORD "$donors_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
-  DONORS_BLOOD_TYPE_KEY "$blood_key"
+  DONORS_BLOOD_TYPE_KEY "$blood_key" DONORS_KEYCLOAK_CLIENT_SECRET "$donors_client"
 n8n_secrets=(n8n-secrets N8N_ENCRYPTION_KEY "$n8n_key" N8N_OWNER_EMAIL "$n8n_email"
   N8N_OWNER_PASSWORD "$n8n_password" N8N_RABBITMQ_PASSWORD "$n8n_rabbit")
 if [ -n "$login_given" ]; then upsert "${n8n_secrets[@]}"; else create "${n8n_secrets[@]}"; fi

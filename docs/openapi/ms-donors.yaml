@@ -431,9 +431,10 @@ paths:
       description: "Immediate and irreversible (HU-05, LOPDP right of deletion): personal\
         \ and health data and the link to the account are removed, every consent is\
         \ revoked (one `donors.consent.revoked` each) and the donation history stays\
-        \ without identity. The body repeats the email of the account. Only for accounts\
-        \ without a staff role. Repeating it changes nothing. The Keycloak account\
-        \ is deleted by the donor in Keycloak."
+        \ without identity. The body repeats the email of the account. Only for donor\
+        \ accounts without a staff role or directory link. Repeating it changes nothing.\
+        \ The service then deletes the Keycloak account of the token's `sub`, retrying\
+        \ until Keycloak confirms; the client ends the session after the 204."
       operationId: deleteMyAccount
       requestBody:
         content:
@@ -453,7 +454,13 @@ paths:
         "401":
           description: "Missing or invalid token; empty body, WWW-Authenticate header"
         "403":
-          description: The token has no donor role or has a staff role; empty body
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "The token has no donor role or has a staff role (empty body),\
+            \ or Keycloak says the account is federated, staff or no donor (`account-not-deletable`);\
+            \ nothing changes"
         "409":
           content:
             application/problem+json:
@@ -468,6 +475,13 @@ paths:
                 $ref: "#/components/schemas/ProblemDetail"
           description: "The email is missing or is not the account's, or the token\
             \ has no email; nothing changes"
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "`identity-unavailable`: Keycloak could not be asked about\
+            \ the account; nothing changes, repeat the request"
       summary: Delete the caller's account by anonymization
       tags:
       - Donors

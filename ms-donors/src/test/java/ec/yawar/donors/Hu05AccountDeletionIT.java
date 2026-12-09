@@ -11,19 +11,33 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import ec.yawar.donors.application.KeycloakAccountRemoval;
+import ec.yawar.platform.resilience.ExternalCallExecutor;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,20 +48,31 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
  * HU-05 scenario 1: the donor deletes the account. Personal data is anonymized and the donation history stays without
- * identity (ADR-047).
+ * identity (ADR-047), and the service deletes the Keycloak account, here a stub of its token and Admin APIs.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class Hu05AccountDeletionIT extends AbstractDonorsIT {
 
     private static final String ME = "/api/v1/donors/me";
+    private static final KeycloakStub KEYCLOAK = new KeycloakStub();
+
+    @DynamicPropertySource
+    static void keycloak(DynamicPropertyRegistry registry) {
+        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                () -> KEYCLOAK.url() + "/realms/yawar-it/protocol/openid-connect/certs");
+    }
 
     @Autowired DataSource dataSource;
+    @Autowired KeycloakAccountRemoval removal;
+    @Autowired ExternalCallExecutor calls;
 
     private final UUID sub = UUID.randomUUID();
     private final UUID staff = UUID.randomUUID();
@@ -56,7 +81,147 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
 
     @BeforeEach
     void register() throws Exception {
+        jdbc.sql("DELETE FROM pending_keycloak_deletion").update();
+        KEYCLOAK.reset();
+        calls.circuitBreaker("keycloak").reset();
         donor = registerDonor(sub);
+    }
+
+    @Test
+    void hu05_userADeletesTheAccountAndOnlyAIsDeletedInKeycloak(CapturedOutput output) throws Exception {
+        UUID other = UUID.randomUUID();
+        String otherDonor = registerDonor(other);
+
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+
+        keycloakDone(sub);
+        assertThat(KEYCLOAK.deleted).containsExactly(sub);
+        assertThat(KEYCLOAK.asked).containsOnly(sub);
+        assertThat(count("donor", "user_id = ? AND anonymized_at IS NULL", other)).isEqualTo(1);
+        assertThat(count("consent", "donor_id = ? AND revoked_at IS NULL", UUID.fromString(otherDonor))).isEqualTo(1);
+        // Nothing failed, so the audit says nothing about Keycloak.
+        assertThat(count("profile_audit", "donor_id = ? AND field LIKE 'keycloak%'", id())).isZero();
+        assertThat(output.getAll()).doesNotContain(sub.toString(), email, "it-secret", KeycloakStub.TOKEN);
+    }
+
+    @Test
+    void anAccountThatKeycloakSaysIsFederatedStaffOrNoDonorIsRefusedAndNothingChanges() throws Exception {
+        List<Runnable> accounts = new ArrayList<>();
+        accounts.add(() -> KEYCLOAK.federated.add(sub));
+        for (String role : List.of("recruitment", "logistics", "hospital", "administrator", "auditor", "agent")) {
+            accounts.add(() -> KEYCLOAK.roles.put(sub, List.of("donor", role)));
+        }
+        accounts.add(() -> KEYCLOAK.roles.put(sub, List.of("uma_authorization")));
+
+        for (Runnable account : accounts) {
+            KEYCLOAK.reset();
+            account.run();
+            // The token says donor and nothing else: what counts is what Keycloak says now.
+            deleteAccount(token(sub, email), email)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/account-not-deletable"));
+        }
+
+        assertUntouched();
+        assertThat(pending(sub)).isZero();
+        assertThat(KEYCLOAK.deleted).isEmpty();
+    }
+
+    @Test
+    void whenKeycloakCannotBeAskedItAnswers503AndChangesNothing() throws Exception {
+        for (String broken : List.of("token", "user", "roles")) {
+            KEYCLOAK.reset();
+            KEYCLOAK.failing.add(broken);
+            deleteAccount(token(sub, email), email)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/identity-unavailable"));
+        }
+        KEYCLOAK.reset();
+        KEYCLOAK.delay = Duration.ofSeconds(3);
+        deleteAccount(token(sub, email), email).andExpect(status().isServiceUnavailable());
+
+        assertUntouched();
+        assertThat(pending(sub)).isZero();
+    }
+
+    @Test
+    void aFailureAfterTheAnonymizationIsAuditedAndRetriedUntilKeycloakConfirms(CapturedOutput output)
+            throws Exception {
+        KEYCLOAK.failing.add("delete");
+
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+
+        Awaitility.await().until(() -> keycloakAudit().contains("keycloakDeletionFailed"));
+        assertThat(count("donor", "id = ? AND anonymized_at IS NOT NULL", id())).isEqualTo(1);
+        assertThat(pending(sub)).isEqualTo(1);
+        // No new profile while the account is still there, not even from a later sign-in.
+        mvc.perform(get(ME).with(signedIn(sub, Instant.now().plusSeconds(5), Instant.now().plusSeconds(5))))
+                .andExpect(status().isGone());
+        // Not due yet.
+        removal.retryDue();
+        assertThat(attempts()).isEqualTo(1);
+
+        makeDue();
+        removal.retryDue();
+        assertThat(attempts()).isEqualTo(2);
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed");
+
+        KEYCLOAK.failing.clear();
+        makeDue();
+        removal.retryDue();
+
+        assertThat(KEYCLOAK.deleted).containsExactly(sub);
+        assertThat(pending(sub)).isZero();
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed", "keycloakDeletionCompleted");
+        assertThat(count("profile_audit", "donor_id = ? AND field LIKE 'keycloak%' AND previous_value IS NULL "
+                + "AND actor_user_id = '00000000-0000-0000-0000-000000000000'", id())).isEqualTo(2);
+        assertThat(output.getAll()).contains("still pending after attempt 2 (HTTP 500)")
+                .doesNotContain(sub.toString(), email, "it-secret", KeycloakStub.TOKEN);
+    }
+
+    @Test
+    void anAccountThatStoppedBeingDeletableWhilePendingIsNotDeleted() throws Exception {
+        KEYCLOAK.failing.add("delete");
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+        Awaitility.await().until(() -> keycloakAudit().contains("keycloakDeletionFailed"));
+
+        KEYCLOAK.reset();
+        KEYCLOAK.federated.add(sub);
+        makeDue();
+        removal.retryDue();
+
+        assertThat(KEYCLOAK.deleted).isEmpty();
+        assertThat(pending(sub)).isZero();
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed", "keycloakDeletionRefused");
+    }
+
+    @Test
+    void replicasRetryingAtOnceDeleteTheAccountOnce() throws Exception {
+        KEYCLOAK.failing.add("delete");
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+        Awaitility.await().until(() -> keycloakAudit().contains("keycloakDeletionFailed"));
+        KEYCLOAK.reset();
+        makeDue();
+
+        Callable<Integer> replica = () -> {
+            removal.retryDue();
+            return 0;
+        };
+        atOnce(List.of(replica, replica, replica, replica, replica, replica));
+
+        assertThat(KEYCLOAK.deleteCalls).containsExactly(sub);
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed", "keycloakDeletionCompleted");
+    }
+
+    @Test
+    void anAccountThatKeycloakNoLongerHasCountsAsDeleted() throws Exception {
+        KEYCLOAK.deleted.add(sub);
+
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+
+        keycloakDone(sub);
+        assertThat(KEYCLOAK.deleteCalls).containsExactly(sub);
+        assertThat(keycloakAudit()).isEmpty();
     }
 
     @Test
@@ -120,11 +285,12 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
         confirm(donor, "AB-");
 
         deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+        keycloakDone(sub);
 
         List<String> tables = jdbc.sql("SELECT table_name FROM information_schema.tables "
                 + "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'").query(String.class).list();
         assertThat(tables).contains("donor", "consent", "profile_audit", "blood_type_correction", "last_donation",
-                "outbox", "inbox", "deleted_account");
+                "outbox", "inbox", "deleted_account", "pending_keycloak_deletion");
         for (String table : tables) {
             String rows = jdbc.sql("SELECT coalesce(string_agg(t::text, ' '), '') FROM " + table + " t")
                     .query(String.class).single();
@@ -156,6 +322,7 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
     void aSignInBeforeTheDeletionCreatesNoNewProfileButALaterOneDoes() throws Exception {
         Instant before = Instant.now().minusSeconds(60);
         deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+        keycloakDone(sub);
         Instant after = Instant.now().plusSeconds(2);
 
         for (JwtRequestPostProcessor old : List.of(
@@ -335,6 +502,29 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
         assertUntouched();
     }
 
+    /** The attempt after the deletion runs off the request thread. */
+    private void keycloakDone(UUID subject) {
+        Awaitility.await().until(() -> pending(subject) == 0);
+    }
+
+    private long pending(UUID subject) {
+        return count("pending_keycloak_deletion", "user_id = ?", subject);
+    }
+
+    private int attempts() {
+        return jdbc.sql("SELECT attempts FROM pending_keycloak_deletion WHERE user_id = ?").param(sub)
+                .query(Integer.class).single();
+    }
+
+    private void makeDue() {
+        jdbc.sql("UPDATE pending_keycloak_deletion SET next_attempt_at = now() - INTERVAL '1 second'").update();
+    }
+
+    private List<String> keycloakAudit() {
+        return jdbc.sql("SELECT field FROM profile_audit WHERE donor_id = ? AND field LIKE 'keycloak%' "
+                + "ORDER BY changed_at").param(id()).query(String.class).list();
+    }
+
     private void assertUntouched() {
         assertThat(count("donor", "user_id = ? AND anonymized_at IS NULL AND version = 0", sub)).isEqualTo(1);
         assertThat(count("consent", "donor_id = ? AND revoked_at IS NULL", id())).isEqualTo(1);
@@ -449,5 +639,99 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
 
     private void confirm(String donorId, String bloodType) throws Exception {
         staffConfirms(donorId, bloodType).andExpect(status().isNoContent());
+    }
+
+    /** The token and Admin APIs of Keycloak as ms-donors uses them. An account is a plain donor unless said otherwise. */
+    private static final class KeycloakStub {
+
+        static final String TOKEN = "stub-service-token";
+
+        final Set<UUID> deleted = ConcurrentHashMap.newKeySet();
+        final Set<UUID> federated = ConcurrentHashMap.newKeySet();
+        final Map<UUID, List<String>> roles = new ConcurrentHashMap<>();
+        /** Which calls answer 500: token, user, roles, delete. */
+        final Set<String> failing = ConcurrentHashMap.newKeySet();
+        final List<UUID> asked = new CopyOnWriteArrayList<>();
+        final List<UUID> deleteCalls = new CopyOnWriteArrayList<>();
+        volatile Duration delay = Duration.ZERO;
+        private final HttpServer server;
+
+        KeycloakStub() {
+            try {
+                server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            server.createContext("/", this::answer);
+            server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+            server.start();
+        }
+
+        String url() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        void reset() {
+            deleted.clear();
+            federated.clear();
+            roles.clear();
+            failing.clear();
+            asked.clear();
+            deleteCalls.clear();
+            delay = Duration.ZERO;
+        }
+
+        private void answer(HttpExchange exchange) throws IOException {
+            String path = exchange.getRequestURI().getPath();
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (path.equals("/realms/yawar-it/protocol/openid-connect/token")) {
+                boolean known = body.contains("client_id=ms-donors") && body.contains("client_secret=it-secret")
+                        && body.contains("grant_type=client_credentials");
+                respond(exchange, failing.contains("token") ? 500 : known ? 200 : 401,
+                        "{\"access_token\":\"" + TOKEN + "\"}");
+                return;
+            }
+            String users = "/admin/realms/yawar-it/users/";
+            if (!path.startsWith(users)
+                    || !("Bearer " + TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                respond(exchange, 401, "{}");
+                return;
+            }
+            UUID account = UUID.fromString(path.substring(users.length(), users.length() + 36));
+            asked.add(account);
+            boolean delete = exchange.getRequestMethod().equals("DELETE");
+            boolean mappings = path.endsWith("/role-mappings/realm/composite");
+            if (delete) {
+                deleteCalls.add(account);
+            }
+            if (failing.contains(delete ? "delete" : mappings ? "roles" : "user")) {
+                respond(exchange, 500, "{}");
+            } else if (deleted.contains(account)) {
+                respond(exchange, 404, "{}");
+            } else if (delete) {
+                deleted.add(account);
+                respond(exchange, 204, "");
+            } else if (mappings) {
+                respond(exchange, 200, roles.getOrDefault(account, List.of("donor", "uma_authorization")).stream()
+                        .map(role -> "{\"name\":\"" + role + "\"}").collect(Collectors.joining(",", "[", "]")));
+            } else {
+                respond(exchange, 200, federated.contains(account) ? "{\"federationLink\":\"ad\"}" : "{}");
+            }
+        }
+
+        private static void respond(HttpExchange exchange, int status, String json) throws IOException {
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, status == 204 ? -1 : body.length);
+            if (status != 204) {
+                exchange.getResponseBody().write(body);
+            }
+            exchange.close();
+        }
     }
 }

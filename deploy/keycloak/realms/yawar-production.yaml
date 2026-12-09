@@ -118,20 +118,40 @@ roles:
       composites:
         realm: [donor, uma_authorization]   # no offline_access: no long-lived tokens in the browser
         client:
-          # delete-account: donors delete their own account (YAW-41). AD accounts get no default role (staff roles mapper).
-          account: [view-profile, manage-account, delete-account]
+          # No delete-account: ms-donors deletes the account of the donor who asks for it (YAW-41, ADR-047).
+          account: [view-profile, manage-account]
 
-# --- Self-service account deletion (YAW-41, HU-05): kc_action=delete_account; Keycloak asks to sign in again first. ---
+# --- Account deletion (YAW-41, HU-05): not self-service, Keycloak's action stays off (declared to switch it off). ---
 requiredActions:
   - alias: delete_account
     name: Delete Account
     providerId: delete_account
-    enabled: true
+    enabled: false
     defaultAction: false
     priority: 60
 
+# Fine-grained admin permissions: what the ms-donors service account may do is granted by import.sh, because
+# keycloak-config-cli cannot write the client `admin-permissions`.
+adminPermissionsEnabled: true
+
 # --- Public app clients: Authorization Code + PKCE S256 only (no implicit, no password grant) ---
 clients:
+  # Service account of ms-donors (YAW-41): looks a user up and deletes it with the Admin API. It holds no
+  # realm-management role; its only permission is view + manage on users (import.sh), which cannot map roles.
+  - clientId: ms-donors
+    name: ms-donors account deletion
+    enabled: true
+    publicClient: false
+    protocol: openid-connect
+    clientAuthenticatorType: client-secret
+    secret: "$(env:DONORS_KEYCLOAK_CLIENT_SECRET)"
+    standardFlowEnabled: false
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: true
+    fullScopeAllowed: false
+    defaultClientScopes: [basic, kc-admin-api]    # kc-admin-api: without it the Admin API answers 401
+    optionalClientScopes: []
   - clientId: yawar-web
     name: Yawar web
     enabled: true

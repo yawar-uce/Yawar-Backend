@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Lazy creation of the donor profile on the first {@code GET /donors/me} (HU-01). Ownership is implicit: the
  * profile is looked up by the token's subject only. The database arbitrates concurrent first requests through
  * {@code UNIQUE(user_id)}: exactly one of them inserts the donor, its consent and the DonorRegistered outbox row.
- * A deleted account (ADR-047) gets no profile from a sign-in made before its deletion.
+ * A deleted account (ADR-047) gets no profile from a sign-in made before its deletion, nor from any sign-in while
+ * its Keycloak account is still to be deleted.
  */
 @Service
 public class GetOrCreateDonorUseCase {
@@ -62,6 +63,9 @@ public class GetOrCreateDonorUseCase {
                 throw new AccountDeletedException();
             }
         });
+        if (deletion.keycloakDeletionPending(userId)) {
+            throw new AccountDeletedException();
+        }
         if (!consentAccepted) {
             throw new ConsentRequiredException();
         }

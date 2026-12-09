@@ -228,8 +228,9 @@ class DonorController {
             description = "Immediate and irreversible (HU-05, LOPDP right of deletion): personal and health data and the "
                     + "link to the account are removed, every consent is revoked (one `donors.consent.revoked` each) and "
                     + "the donation history stays without identity. The body repeats the email of the account. Only for "
-                    + "accounts without a staff role. Repeating it changes nothing. The Keycloak account is deleted by "
-                    + "the donor in Keycloak.",
+                    + "donor accounts without a staff role or directory link. Repeating it changes nothing. The service "
+                    + "then deletes the Keycloak account of the token's `sub`, retrying until Keycloak confirms; the "
+                    + "client ends the session after the 204.",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = DeleteAccountRequest.class))))
@@ -238,12 +239,16 @@ class DonorController {
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
             content = @Content)
-    @ApiResponse(responseCode = "403", description = "The token has no donor role or has a staff role; empty body",
-            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has no donor role or has a staff role (empty body), or "
+            + "Keycloak says the account is federated, staff or no donor (`account-not-deletable`); nothing changes",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "409", description = "The profile changed at the same time: nothing deleted, repeat the request",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "422", description = "The email is missing or is not the account's, or the token has no "
             + "email; nothing changes",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "503", description = "`identity-unavailable`: Keycloak could not be asked about the "
+            + "account; nothing changes, repeat the request",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     void delete(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                 @RequestBody(required = false) DeleteAccountRequest request) {

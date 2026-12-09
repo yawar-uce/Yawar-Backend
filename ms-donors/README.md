@@ -56,10 +56,18 @@ The body repeats the email of the account (compared with the token's `email`, ig
 `422 email-not-confirmed` if it is missing or different, or the token has none. `204` also when repeated; `409
 concurrent-change` if the profile was being changed, and then nothing is deleted. The donor id and the donation history
 stay; personal and health data, the link to the account and the audited values are removed, and each active consent is
-revoked with its own `donors.consent.revoked`. The Keycloak account is not touched: the donor deletes it in Keycloak,
-and the client ends the session right after the `204`; after a cancelled Keycloak `delete_account` it logs out without
-calling the API (ADR-047). `GET` and `PUT /donors/me`, consents and the correction request can answer `409
-concurrent-change` too: nothing was saved, repeat the request.
+revoked with its own `donors.consent.revoked`. `GET` and `PUT /donors/me`, consents and the correction request can
+answer `409 concurrent-change` too: nothing was saved, repeat the request.
+
+The service then deletes the Keycloak account of the token's `sub` (ADR-047); the client ends the session after the
+`204`. Before changing anything it asks Keycloak: `403 account-not-deletable` for an account with a federation link, a
+staff role or no `donor`; `503 identity-unavailable` if Keycloak cannot answer (through the API Gateway, its generic 503 body). If the deletion fails afterwards it is
+audited and retried until Keycloak confirms, and meanwhile that account gets no new profile (410).
+A client that gets a `503` repeats the `DELETE`, which is safe: the gateway can time out (its own 503) after the
+deletion was already saved. Repeated 503s can open the gateway breaker of this service.
+
+It needs the secret of the Keycloak client `ms-donors` in `DONORS_KEYCLOAK_CLIENT_SECRET` (the service does not start
+without it) and reaches Keycloak at the realm of `KEYCLOAK_JWK_SET_URI`.
 ```bash
 curl -i -X DELETE http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' -d '{"email":"ana@example.test"}'
