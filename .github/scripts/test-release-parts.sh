@@ -216,6 +216,9 @@ eq "ci.yml: the gate depends on scope and on the jobs of the parts" 1 \
 eq "ci.yml: the summary says where the tests of a part ran" 1 \
   "$(count 'pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART' <"$ci_yml")"
 eq "ci.yml: a part does not use -amd" 2 "$(count 'elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am);' <"$ci_yml")"
+# Skipped ancestors (helm, keycloak, terraform, contracts) must not skip the images job through the implicit success().
+eq "ci.yml: images runs with always() and checks ci and changes" 1 \
+  "$(job_text images | count "if: \${{ always() && needs.ci.result == 'success' && needs.changes.result == 'success'")"
 
 # --- notes of the first release ---
 notes=$("$scripts/release-notes.sh" "$sha" v1.0.0)
