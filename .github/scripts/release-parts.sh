@@ -11,6 +11,9 @@
 #                                                and qa has a successful deployment
 #        release-parts.sh mode <sha>             "<full|verify|terraform|platform> <part|->" of a commit pushed to production
 #        release-parts.sh release-version <sha>  the version to tag: empty for parts 1 to 7, next-version.sh for the rest
+#        release-parts.sh ci-scope <event> <base> <head> <head repo> <ref name> <sha>
+#                                                "true" when ci builds and tests nothing (a part, or its merge into production)
+#        release-parts.sh platform-helm-args     Helm arguments of part 6 (ms-donors and the web at 0 replicas)
 # Env: GH_TOKEN, GITHUB_REPOSITORY (verify, mode). Tests: GH (command of gh), QA_REF, PRODUCTION_REF, NO_FETCH.
 set -euo pipefail
 
@@ -45,6 +48,7 @@ part_paths() {
     5) printf '%s\n' yawar-platform ;;
     6) printf '%s\n' deploy/helm deploy/keycloak ;;
     7) printf '%s\n' ms-donors/src/main/java/ec/yawar/donors/domain \
+         ms-donors/src/main/java/ec/yawar/donors/application/port \
          ms-donors/src/main/java/ec/yawar/donors/infrastructure/persistence \
          ms-donors/src/main/resources/db/migration \
          ms-donors/src/test/java/ec/yawar/donors/domain \
@@ -133,6 +137,33 @@ mode() {
   esac
 }
 
+# Part 6 deploys only the platform services: ms-donors and the web come with later parts and stay at 0 replicas.
+# deploy.yml passes these arguments to Helm and test-platform-release.sh renders the chart with them.
+platform_helm_args() { echo "--set ms-donors.replicaCount=0 --set web.replicaCount=0"; }
+
+# "true" when ci has nothing to build or test: a PR from release/production-<1..7> into production (from this repository)
+# or the push that merged one into production. Their files are checked against qa by branch-guard (verify) and qa tested them.
+ci_scope() { # <event> <base> <head> <head repository> <ref name> <sha>
+  local event=${1:-} base=${2:-} head=${3:-} head_repo=${4:-} ref=${5:-} sha=${6:-} out kind
+  case $event in
+    pull_request)
+      if [[ $base == production && $head =~ ^release/production-[1-7]$ && $head_repo == "${GITHUB_REPOSITORY:?}" ]]; then
+        echo true
+      else
+        echo false
+      fi ;;
+    push)
+      if [ "$ref" = production ]; then
+        out=$(mode "$sha")
+        read -r kind _ <<<"$out"
+        if [ "$kind" != full ]; then echo true; else echo false; fi
+      else
+        echo false
+      fi ;;
+    *) echo false ;;
+  esac
+}
+
 release_version() {
   local out kind part
   out=$(mode "${1:?usage: $0 release-version <sha>}")
@@ -153,5 +184,7 @@ case ${1:-} in
   verify) verify "${2:-HEAD}" ;;
   mode) mode "${2:-}" ;;
   release-version) release_version "${2:-}" ;;
+  ci-scope) shift; ci_scope "$@" ;;
+  platform-helm-args) platform_helm_args ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
