@@ -35,7 +35,7 @@ parts() {
     4 none 'config-server, discovery-service, e2e-tests, deploy/n8n, deploy/ad' \
     5 none 'yawar-platform' \
     6 platform 'deploy/helm, deploy/keycloak' \
-    7 none 'ms-donors, first half: domain, persistence, migrations' \
+    7 none 'ms-donors, first half: domain, application ports, persistence, migrations' \
     8 full 'qa to production: everything else, including the second half of ms-donors'
 }
 

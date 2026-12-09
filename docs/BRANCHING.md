@@ -28,7 +28,7 @@ tag, `v1.0.0`, at the end. Parts 1 to 7 come from `release/production-<n>`, part
 | 4 | `config-server`, `discovery-service`, `e2e-tests`, `deploy/n8n`, `deploy/ad` | nothing, it only verifies |
 | 5 | `yawar-platform` | nothing, it only verifies |
 | 6 | `deploy/helm`, `deploy/keycloak` | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
-| 7 | `ms-donors`, first half: `domain`, `infrastructure/persistence` and the Flyway migrations (with their tests) | nothing, it only verifies |
+| 7 | `ms-donors`, first half: `domain`, `application/port`, `infrastructure/persistence` and the Flyway migrations (with their tests; the persistence implements the ports, so the half compiles on its own) | nothing, it only verifies |
 | 8 | everything else: `qa → production` (second half of `ms-donors` and any file not listed above) | the normal flow, then the tag and the Release |
 
 The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows how many files each part still has).
@@ -39,6 +39,9 @@ The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows
 - `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
   `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and there is no
   label, input or variable to skip it.
+- `ci` builds and tests nothing for these PRs (and for the push that merges them into `production`): qa already tested
+  those files. Only the `scope` job runs, and the required `ci` gate passes with the other jobs skipped; the check that
+  matters is `branch-guard`. Part 8 (from `qa`) runs the whole `ci`.
 - `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa
   run verified those files, with no environment approval and no secrets; part 2 applies Terraform and stops; part 6
   deploys the platform services with the images of that qa run; part 8 is the normal flow (the images of the qa run
