@@ -216,6 +216,8 @@ eq "ci.yml: the gate depends on scope and on the jobs of the parts" 1 \
 eq "ci.yml: the summary says where the tests of a part ran" 1 \
   "$(count 'pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART' <"$ci_yml")"
 eq "ci.yml: a part does not use -amd" 2 "$(count 'elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am);' <"$ci_yml")"
+eq "ci.yml: a PR into qa or production skips no test (everything changed)" 1 \
+  "$(count 'if [ "$BASE_REF" = qa ] || [ "$BASE_REF" = production ]; then BASE=""; fi' <"$ci_yml")"
 
 # --- notes of the first release ---
 notes=$("$scripts/release-notes.sh" "$sha" v1.0.0)

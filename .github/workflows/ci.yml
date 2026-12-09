@@ -82,6 +82,7 @@ jobs:
         id: modules
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
           PART_MODULES: ${{ needs.scope.outputs.part_modules }}
         run: |
           # A part of the promotion to production tests the modules of the part (-pl, -am): no image, no stack.
@@ -90,6 +91,8 @@ jobs:
             echo "Maven modules of the part (-pl, with -am): $PART_MODULES" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # A PR into qa or production skips no test: an empty base means "everything changed" (all modules, images, stack).
+          if [ "$BASE_REF" = qa ] || [ "$BASE_REF" = production ]; then BASE=""; fi
           maven=$(.github/scripts/changed-modules.sh --maven "$BASE")
           images=$(.github/scripts/changed-modules.sh --images "$BASE" | paste -sd' ' -)
           stack=$(.github/scripts/changed-modules.sh --stack "$BASE")
