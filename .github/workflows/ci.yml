@@ -94,6 +94,9 @@ jobs:
       - name: Image build cache covers what it caches
         run: .github/scripts/test-build-cache.sh
 
+      - name: Images are reused only when their module did not change (95feef6..4e1f818, fake AWS)
+        run: .github/scripts/test-image-tags.sh
+
       - name: Blood type key handling
         run: .github/scripts/test-blood-key.sh
 
