@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# First promotion to production in 8 parts (YAW-29, docs/BRANCHING.md): parts 1 to 7 are PRs from release/production-<n>,
+# part 8 is the normal merge from qa. Every part brings files that are identical to origin/qa.
+#
+# Usage: release-parts.sh list                   <part> <what production runs> <contents>, one line per part
+#        release-parts.sh paths <n>              pathspecs of part n (1..7)
+#        release-parts.sh verify-paths <n>       pathspecs that a qa run must have unchanged to verify part n
+#        release-parts.sh count                  files left in each part (origin/qa against origin/production)
+#        release-parts.sh create <n>             local branch release/production-<n> (1..7), no commit, no push
+#        release-parts.sh verify [head]          branch-guard: every file that differs from production is the one of qa,
+#                                                and qa has a successful deployment
+#        release-parts.sh mode <sha>             "<full|verify|terraform|platform> <part|->" of a commit pushed to production
+#        release-parts.sh release-version <sha>  the version to tag: empty for parts 1 to 7, next-version.sh for the rest
+# Env: GH_TOKEN, GITHUB_REPOSITORY (verify, mode). Tests: GH (command of gh), QA_REF, PRODUCTION_REF, NO_FETCH.
+set -euo pipefail
+
+QA=${QA_REF:-origin/qa}
+PRODUCTION=${PRODUCTION_REF:-origin/production}
+MAX_FILES=65
+read -ra gh <<<"${GH:-gh}"
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+die() { echo "::error::$*" >&2; exit 1; }
+part_number() { [[ ${1:-} =~ ^[1-7]$ ]] || die "the part must be a number from 1 to 7 (part 8 is the merge from qa)"; }
+
+# part, what the deployment of production does with it, contents
+parts() {
+  printf '%s\t%s\t%s\n' \
+    1 none 'base: .github, root files and Maven, docs, load-tests' \
+    2 terraform 'infra: infra/, deploy/aws, deploy/local, deploy/kind' \
+    3 none 'api-gateway' \
+    4 none 'config-server, discovery-service, e2e-tests, deploy/n8n, deploy/ad' \
+    5 none 'yawar-platform' \
+    6 platform 'deploy/helm, deploy/keycloak' \
+    7 none 'ms-donors, first half: domain, persistence, migrations' \
+    8 full 'qa to production: everything else, including the second half of ms-donors'
+}
+
+part_paths() {
+  case $1 in
+    1) printf '%s\n' .github .mvn docs load-tests ':(glob)*' ;;   # (glob)* = the files of the repository root
+    2) printf '%s\n' infra deploy/aws deploy/local deploy/kind ;;
+    3) printf '%s\n' api-gateway ;;
+    4) printf '%s\n' config-server discovery-service e2e-tests deploy/n8n deploy/ad ;;
+    5) printf '%s\n' yawar-platform ;;
+    6) printf '%s\n' deploy/helm deploy/keycloak ;;
+    7) printf '%s\n' ms-donors/src/main/java/ec/yawar/donors/domain \
+         ms-donors/src/main/java/ec/yawar/donors/infrastructure/persistence \
+         ms-donors/src/main/resources/db/migration \
+         ms-donors/src/test/java/ec/yawar/donors/domain \
+         ms-donors/src/test/java/ec/yawar/donors/infrastructure/persistence ;;
+  esac
+}
+
+# Part 6 deploys the platform services: their images come from a qa run whose code is the one now in production.
+verify_paths() {
+  if [ "$1" = 6 ]; then
+    printf '%s\n' api-gateway config-server discovery-service yawar-platform deploy/helm deploy/keycloak
+  else
+    part_paths "$1"
+  fi
+}
+
+changed() { git diff --name-only --no-renames "$PRODUCTION" "$QA" "$@"; }
+
+count() {
+  local n kind title files covered="" all list
+  all=$(changed | sort -u)
+  printf '%-5s %6s  %-10s %s\n' part files deploy contents
+  while IFS=$'\t' read -r n kind title; do
+    if [ "$n" = 8 ]; then
+      files=$(comm -23 <(printf '%s\n' "$all") <(printf '%s' "$covered" | sort -u) | grep -c . || true)
+    else
+      mapfile -t paths < <(part_paths "$n")
+      list=$(changed -- "${paths[@]}")
+      covered+="$list"$'\n'
+      files=$(grep -c . <<<"$list" || true)
+    fi
+    printf '%-5s %6s  %-10s %s%s\n' "$n" "$files" "$kind" "$title" "$([ "$files" -le "$MAX_FILES" ] || echo "  <-- over $MAX_FILES")"
+  done < <(parts)
+  echo "total: $(grep -c . <<<"$all" || true) files differ between $PRODUCTION and $QA"
+}
+
+create() {
+  part_number "${1:-}"
+  local branch=release/production-$1
+  git diff --quiet && git diff --cached --quiet || die "the working tree has changes: commit or stash them first"
+  [ -n "${NO_FETCH:-}" ] || git fetch -q origin qa production
+  git show-ref --verify --quiet "refs/heads/$branch" && die "$branch already exists"
+  git switch -q --no-track -c "$branch" "$PRODUCTION"
+  mapfile -t paths < <(part_paths "$1")
+  # git checkout origin/qa -- <the files of the part that differ>: a folder that qa no longer has would make a plain
+  # `git checkout origin/qa -- <folder>` fail.
+  git diff --name-only -z --diff-filter=ACMRT "$PRODUCTION" "$QA" -- "${paths[@]}" | xargs -0 -r git checkout "$QA" --
+  # checkout does not delete: what qa removed must go too, or the part would not be identical to qa.
+  git diff --name-only -z --diff-filter=D "$PRODUCTION" "$QA" -- "${paths[@]}" | xargs -0 -r git rm -q --
+  local files
+  files=$(git diff --cached --name-only | grep -c . || true)
+  echo "$branch: $files files of part $1 from $QA, staged on top of $PRODUCTION."
+  [ "$files" -le "$MAX_FILES" ] || echo "WARNING: more than $MAX_FILES files; the PR will be hard to review." >&2
+  echo "Next: review, git commit -S, git push -u origin $branch, open the PR to production."
+}
+
+verify() {
+  local head=${1:-HEAD} files different run
+  mapfile -d '' -t files < <(GIT_LITERAL_PATHSPECS=1 git diff --name-only --no-renames -z "$PRODUCTION" "$head")
+  if [ ${#files[@]} -gt 0 ]; then
+    mapfile -d '' -t different < <(GIT_LITERAL_PATHSPECS=1 git diff --name-only --no-renames -z "$QA" "$head" -- "${files[@]}")
+    if [ ${#different[@]} -gt 0 ]; then
+      echo "::error::${#different[@]} of ${#files[@]} files differ from $QA: a release part only carries what qa already has." >&2
+      printf '  %s\n' "${different[@]:0:30}" >&2
+      exit 1
+    fi
+  fi
+  echo "${#files[@]} files differ from $PRODUCTION and all are identical to $QA."
+  run=$("${gh[@]}" run list --workflow deploy.yml --branch qa --commit "$(git rev-parse "$QA^{commit}")" --status success \
+    --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+  [ -n "$run" ] || die "$QA ($(git rev-parse --short "$QA")) has no successful qa deployment yet: wait for it or fix qa first."
+  echo "qa deployment $run succeeded for $(git rev-parse --short "$QA")."
+}
+
+# The pull request that brought the commit decides: release/production-<n> is a part, anything else (qa) the normal flow,
+# which production only deploys when its files are those of a qa run (find-verified-run.sh).
+mode() {
+  local sha=${1:?usage: $0 mode <sha>} refs part
+  refs=$("${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/commits/$sha/pulls" --jq '.[].head.ref')
+  part=$({ grep -xE 'release/production-[1-7]' <<<"$refs" || true; } | head -1 | sed 's#.*-##')
+  case $part in
+    '') echo "full -" ;;
+    2) echo "terraform 2" ;;
+    6) echo "platform 6" ;;
+    *) echo "verify $part" ;;
+  esac
+}
+
+release_version() {
+  local out kind part
+  out=$(mode "${1:?usage: $0 release-version <sha>}")
+  read -r kind part <<<"$out"
+  if [ "$kind" != full ]; then
+    echo "Part $part of 8: no tag and no release, they come with the merge from qa (part 8)." >&2
+    return 0
+  fi
+  "$script_dir/next-version.sh" "$1"
+}
+
+case ${1:-} in
+  list) parts ;;
+  paths) part_number "${2:-}"; part_paths "$2" ;;
+  verify-paths) part_number "${2:-}"; verify_paths "$2" ;;
+  count) count ;;
+  create) create "${2:-}" ;;
+  verify) verify "${2:-HEAD}" ;;
+  mode) mode "${2:-}" ;;
+  release-version) release_version "${2:-}" ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+esac
