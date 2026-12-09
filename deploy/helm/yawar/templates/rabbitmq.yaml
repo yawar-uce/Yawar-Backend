@@ -1,0 +1,92 @@
+{{- $definitions := "" }}
+{{- if .Values.n8n.enabled }}
+{{- /* The queue of the n8n workflow and its binding (as deploy/n8n/setup.mjs declares them), loaded by the broker
+       itself: they exist whether or not n8n has started. */}}
+{{- $vhost := printf "yawar-%s" (include "yawar.env" .) }}
+{{- $exchange := dict "name" "yawar.events" "vhost" $vhost "type" "topic" "durable" true "auto_delete" false "internal" false "arguments" (dict) }}
+{{- $queue := dict "name" "n8n.donor-registered" "vhost" $vhost "durable" true "auto_delete" false "arguments" (dict "x-queue-type" "quorum") }}
+{{- $binding := dict "source" "yawar.events" "vhost" $vhost "destination" "n8n.donor-registered" "destination_type" "queue" "routing_key" "donors.donor.registered" "arguments" (dict) }}
+{{- $definitions = dict "exchanges" (list $exchange) "queues" (list $queue) "bindings" (list $binding) | toJson }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-entrypoint
+  labels: {{- include "yawar.labels" "rabbitmq" | nindent 4 }}
+data:
+  rabbitmq-entrypoint.sh: |
+    {{- .Files.Get "files/rabbitmq/rabbitmq-entrypoint.sh" | required "files/rabbitmq is empty" | nindent 4 }}
+  {{- with $definitions }}
+  definitions.json: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels: {{- include "yawar.labels" "rabbitmq" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: rabbitmq }
+  ports:
+    - { name: amqp, port: 5672 }
+    - { name: management, port: 15672 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels: {{- include "yawar.labels" "rabbitmq" | nindent 4 }}
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rabbitmq }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "rabbitmq" | nindent 8 }}
+      annotations:
+        checksum/entrypoint: {{ .Files.Get "files/rabbitmq/rabbitmq-entrypoint.sh" | sha256sum }}
+        {{- with $definitions }}
+        checksum/definitions: {{ . | sha256sum }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, fsGroup: 101 }
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image }}
+          command: ["/bin/sh", "/opt/yawar/rabbitmq-entrypoint.sh"]
+          ports: [{ containerPort: 5672 }, { containerPort: 15672 }]
+          envFrom: [{ secretRef: { name: rabbitmq-secrets } }]
+          env:
+            - { name: YAWAR_VHOSTS, value: "yawar-{{ include "yawar.env" . }}" }
+            {{- if $definitions }}
+            - { name: YAWAR_DEFINITIONS, value: /opt/yawar/definitions.json }
+            {{- end }}
+          # Ready only once the default user has access to the vhost.
+          startupProbe: &ready
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  rabbitmq-diagnostics -q check_port_connectivity &&
+                  rabbitmqctl -q list_permissions -p "$YAWAR_VHOSTS" | grep -q "^$RABBITMQ_DEFAULT_USER"
+            periodSeconds: 15
+            timeoutSeconds: 15
+            failureThreshold: 20
+          readinessProbe: *ready
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.rabbitmq.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: entrypoint, mountPath: /opt/yawar, readOnly: true }
+      volumes:
+        - name: entrypoint
+          configMap: { name: rabbitmq-entrypoint }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.rabbitmq.storage }} } }
