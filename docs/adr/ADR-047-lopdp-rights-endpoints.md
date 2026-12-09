@@ -24,8 +24,8 @@ profile is found by the token's `sub`).
 2. **Deletion, `DELETE /api/v1/donors/me`** (implemented), answers 204 and is idempotent:
    - Only donor accounts can be deleted, never Active Directory accounts: ms-donors refuses a token that carries a
      staff role (403), and before changing anything asks Keycloak, refusing (`403 account-not-deletable`) an account
-     with a federation link, a staff role or without `donor` there. If Keycloak cannot be asked, the answer is
-     `503 identity-unavailable` and nothing changes.
+     with a federation link, a staff role, without `donor` or that Keycloak does not let it manage. If Keycloak cannot
+     be asked, the answer is `503 identity-unavailable` and nothing changes.
    - The request carries the email the donor types, so a single click does not delete an account. It is compared with
      the token's `email` ignoring case and surrounding spaces. A mismatch, or a token without email, gets a 422 that
      never contains the account's email, and nothing changes.
@@ -83,26 +83,73 @@ call to Keycloak is an external adapter (timeout and circuit breaker), not REST 
 - **After the commit.** The anonymization writes `pending_keycloak_deletion` in its transaction. The deletion is
   attempted right away off the request thread (the caller gets 204 without waiting), then retried by a schedule (30 s
   doubling, one hour at most, without limit). Replicas claim rows with `SKIP LOCKED`. A 404 counts as done. The row,
-  the only place that keeps the `sub`, is removed then. A retry first checks again that the account may be deleted.
+  the only place that keeps the `sub`, is removed then. A retry first checks again that the account is a donor's: not federated, not staff.
 - **Meanwhile** no sign-in of that `sub` gets a new profile (410).
 - **Audit.** A failed first attempt and its later completion or refusal are rows of `profile_audit` with the nil UUID
   as actor and no values. An account that never had a profile has no donor to audit; only the log says it is pending.
 - **Deleted:** the whole user with its Google link. The Google account is not touched, and signing in with Google again
   creates a new, empty account.
-- **Service account.** The confidential client `ms-donors` holds no `realm-management` role. With fine-grained admin
-  permissions it may only `view` and `manage` users (`deploy/keycloak/import.sh`: keycloak-config-cli cannot declare
-  it). It cannot map roles, change group membership, impersonate or configure the realm. Its secret is
-  `DONORS_KEYCLOAK_CLIENT_SECRET`.
+- **Service account.** The confidential client `ms-donors` holds no `realm-management` role; its secret is
+  `DONORS_KEYCLOAK_CLIENT_SECRET`. What it may do is set with fine-grained admin permissions, see below.
 - **Realms:** `delete_account` is disabled and `delete-account` left the default roles. The AD `staff roles` mapper
   stays `LDAP_ONLY` and the AD bind account read-only.
 
+### What the service account reaches
+The first permission (`view` and `manage` on all users) let a leaked secret link an external identity to an Active
+Directory administrator and sign in with that role. `manage` on all users also covers realm-wide operations: create
+accounts, end every session, and unlink every imported AD account (verified), so it is never granted.
+
+| Permission (`import.sh`; keycloak-config-cli cannot declare it) | Effect |
+|---|---|
+| `view` on all users | the checks before a deletion |
+| `manage-members` on the group `yawar-donors` | change and delete donor accounts |
+| `manage-members` on the group `yawar-protected`, **negative** | nothing on its members; it wins over the one above |
+
+- **`yawar-donors`** is joined by every account created in Keycloak (sign-up, Google, administrator) through the workflow
+  `yawar-join-donors`. Every import also adds whoever is missing (accounts that predate the workflow or that it failed
+  on) and takes service accounts out. An AD account is only imported, so it is **never** a member.
+- **`yawar-protected`** holds every AD account (a `hardcoded-ldap-group-mapper`, nothing written to AD) and every account
+  given a **privileged role**: a staff role, a `GG-YAW-*` role or any `realm-management` role (workflow
+  `yawar-protect-staff`; every import adds the holders it missed).
+- AD accounts have both barriers on purpose. The mapper's membership is not stored: while AD cannot be reached, Keycloak
+  serves the account without it (verified: an identity could be linked and the copy deleted). Not being in
+  `yawar-donors`, which does not depend on AD, is what still refuses then.
+- A workflow here has **no condition**: Keycloak evaluates one while it imports an AD account and stores it disabled.
+- Not a default group for donors: AD imports would join it.
+
 ### Risk accepted: a leaked client secret
-Keycloak permissions cannot target "users with the role donor and no federation link"; the guards live in ms-donors and
-do not protect the secret itself. Whoever holds it, and can reach the token and Admin APIs, can read, create, change
-and delete users of the realm: set the password or email of local accounts and **link an external identity to any
-account, Active Directory staff included, then sign in as them with their roles** (verified with an `administrator`).
-It can also disable accounts and remove their credentials. Keycloak serves both APIs on the public host. On any
-suspicion rotate the secret, **and** check identity links, credentials, emails and open sessions: rotating undoes
-nothing. The realms record no admin events, so what was done with the secret leaves no trace there. Possible
-follow-ups, none tested here: deny `manage` on a group that holds the AD accounts; refuse Google sign-in to accounts
-without `donor`; record admin events.
+Whoever holds it, and can reach the token and Admin APIs (Keycloak serves both on the public host), can still:
+- **read** every user of the realm, staff included: names, emails, attributes, roles, identity links, sessions;
+- on any account of `yawar-donors` outside `yawar-protected`, that is **every donor**: link an external identity or set a
+  password and **sign in as that donor, reading their data, health data included**; change the email, disable, remove
+  credentials, end sessions, send Keycloak emails and delete the account (which leaves its data in ms-donors).
+
+It cannot create accounts, touch AD or staff accounts, map roles, change groups, impersonate, end other sessions or
+configure the realm. On any suspicion rotate the secret **and** check the donors' identity links, credentials, emails
+and sessions: rotating undoes nothing, and the realms record no admin events.
+
+**Imports.** `import.sh` first reduces the permission on all users to `view`, so a run that fails never leaves a broader
+one. On the first import after the upgrade, deletions answer `403 account-not-deletable` until it has added the donors,
+and stay so if it fails: run it again. A deletion already pending is kept and retried; it is given up only if the account
+is federated, staff or not a donor. The import lists accounts, and Keycloak asks AD about each AD one it lists: if AD
+accepts connections but does not answer, the import fails after minutes; run it again once AD answers.
+
+**Unprotected.** Such an account is a donor to this scheme: a leaked secret can take it over.
+- A privilege obtained through a **composite role** other than `GG-YAW-*`, or through the roles of a client other than
+  `realm-management`. Neither the workflow nor the import sees it: add the account to `yawar-protected` by hand.
+- A privileged role inherited from a **group**: the workflow does not see it. An import fails while a group holds one,
+  but the members stay unprotected until the role is given to them or they are added by hand.
+
+**Check the existing accounts** once after the upgrade, since protecting an account undoes nothing done to it before:
+in `yawar-protected`, and in whatever the list above leaves out, look for identity links, passwords and emails nobody
+expects (an AD account should have no link or Keycloak password). If the secret may have leaked while it had `manage` on
+all users, also look for accounts nobody created.
+
+**By hand:**
+- Give a privileged role **to the user directly**.
+- Do not make an existing donor account staff: identity links or a password set earlier stay. Use a new account, or
+  remove its links and credentials first.
+- Do not add an AD account to `yawar-donors`, rename or delete the two groups or the workflows.
+- An account that stops being privileged stays protected, and cannot delete itself, until removed from
+  `yawar-protected`; a pending deletion of it waits too.
+- Accounts created by a partial import cannot delete themselves until the next import adds them to `yawar-donors`.

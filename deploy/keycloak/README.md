@@ -121,7 +121,7 @@ ignored while the realm file is unchanged.
 ```bash
 make up                          # starts Keycloak and applies realms/yawar-dev.yaml (container keycloak-config)
 make keycloak-import             # re-apply after editing the file (REALM=yawar-qa to try the qa file locally)
-make keycloak-check              # 93 checks: settings, roles, PKCE login, token claims, sign-up with/without
+make keycloak-check              # 121 checks: settings, roles, PKCE login, token claims, sign-up with/without
                                  # consent, verification email, password reset, Google flow, deletion service account
 make up PROFILE=idp-mock         # OIDC stub for the Google checks (they are skipped when it is not running)
 ```
@@ -136,22 +136,32 @@ Keycloak user of the token's `sub` with the Admin API (ADR-047). Keycloak offers
 **Service account** (client `ms-donors`, confidential, client credentials only):
 - Secret: `DONORS_KEYCLOAK_CLIENT_SECRET`, the same value for the realm import and for ms-donors.
 - No `realm-management` role. Default client scope `kc-admin-api` (without it the Admin API answers 401).
-- `import.sh` creates or restores, after every import, the policy `ms-donors-client` and the permission
-  `ms-donors-users` (`view` and `manage` on all users) of the client `admin-permissions`. keycloak-config-cli cannot
-  write that client (HTTP 403), hence the Admin API calls.
-- It cannot map roles, change groups, impersonate or configure the realm. **It can still take over accounts** (ADR-047,
-  "Risk accepted"): treat the secret like an administrator password. Do not give anyone `realm-management` roles inside
-  `yawar-<env>`: this secret could set that user's password.
-- **If it may have leaked,** rotating is not enough: also check identity links, credentials, emails and sessions
-  (ADR-047).
+- It reads any user and manages only donors: members of `yawar-donors` outside `yawar-protected`. AD accounts and
+  accounts given a staff, `GG-YAW-*` or `realm-management` role are out of its reach, and so are realm-wide operations
+  (ADR-047, "What the service account reaches"). **Not covered:** privileges from other composite roles, from other
+  clients' roles or inherited from a group.
+- `import.sh` creates or restores, after every import, the permissions `ms-donors-users` (view), `ms-donors-donors` and
+  the negative `ms-donors-protected` of the client `admin-permissions`, and the workflows `yawar-join-donors` and
+  `yawar-protect-staff`. keycloak-config-cli cannot write them, hence the Admin API calls. Any failure fails the import.
+  It reduces the permission on all users to `view` before anything else and adds the missing accounts to both groups on
+  every run. On the first run after the upgrade, **deletions answer 403 until it finishes**. It fails if AD accepts
+  connections but does not answer (verified; with AD stopped it succeeds): run it again once AD answers.
+- **A leaked secret can still take over donor accounts** (ADR-047, "Risk accepted"): rotating is not enough, also check
+  their identity links, credentials, emails and sessions.
+- **Creating a staff account in Keycloak:** a new account, with the role given to the user itself (not through a group or
+  composite role); check that it joined `yawar-protected`. Add by hand any account privileged in a way not covered above.
+  After the upgrade, check the existing accounts for identity links, passwords and emails nobody expects. Both are
+  detailed in ADR-047.
 - **Rotating it:** change the value, run the import and restart ms-donors. Locally the import skips an unchanged realm
   file: `docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml run --rm -e
   IMPORT_CACHE_ENABLED=false keycloak-config`, then `make up PROFILE=platform`. In qa and production see
   [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md).
 
-**Active Directory accounts** cannot be deleted: their tokens carry a staff role and no `donor`, and ms-donors also
-refuses any account with a federation link. `make keycloak-check` verifies what the service account may and may not do;
-`make ad-federation-check` that it sees the link and role of the 10 AD accounts.
+**Active Directory accounts** cannot be deleted: their tokens carry a staff role and no `donor`, ms-donors refuses any
+account with a federation link, and Keycloak refuses its service account. `make keycloak-check` and
+`make ad-federation-check` attack with that account every change and the deletion of staff and AD accounts, and check
+that donors can still be deleted. The attacks on AD accounts run only with `--intrusive`, which the make target passes
+and the check on qa does not: there only what Keycloak answers about those accounts is read.
 
 ## Staff accounts from Active Directory (YAW-32)
 The realm federates the Samba AD `yawar.lab` (`deploy/ad/`) as the LDAP provider `yawar-ad`: vendor `ad`, **READ_ONLY**
@@ -183,7 +193,7 @@ make up PROFILE=ad && make ad-seed && make ad-cert   # AD, users + svc.keycloak,
 # set KC_AD_ENABLED=true and KC_AD_BIND_PASSWORD (value of SVC_KEYCLOAK) in deploy/local/.env
 make up PROFILE=ad                                   # recreates Keycloak so it trusts the CA
 make keycloak-import                                 # applies the realm with the provider enabled
-make ad-federation-check                             # 21 checks (below)
+make ad-federation-check                             # 29 checks (below)
 make token USER=yw.recruit01                         # decoded claims (roles, site, aud); never the token or password
 ```
 **Truststore:** `deploy/ad/ca/` is mounted read-only into Keycloak (`KC_TRUSTSTORE_PATHS=/opt/keycloak/ad-ca`, every PEM
@@ -193,7 +203,8 @@ git-ignored. In qa the CA of the real directory goes into a ConfigMap mounted at
 
 `make ad-federation-check` verifies: provider and mappers present, READ_ONLY, LDAPS with the truststore, full sync
 (10 users), each of the 10 users gets exactly its role (no `donor`) and site, none of them can delete
-its account and ms-donors sees their federation link, `hu32_sc1_logistics_user_has_logistics_role_and_site`
+its account, ms-donors sees their federation link and may manage none of them (locally also tried: every change, new AD
+accounts, the provider switched off), `hu32_sc1_logistics_user_has_logistics_role_and_site`
 (role `logistics`, `site`, no `administrator`), no `GG-YAW-*` in the token, a disabled AD account cannot sign in
 (`yw.hospital02` is disabled with `samba-tool` and always re-enabled), the password and profile cannot be changed from
 Keycloak. `make token` uses the same PKCE browser flow as the web app; no client enables direct access grants.

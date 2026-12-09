@@ -108,6 +108,7 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
     void anAccountThatKeycloakSaysIsFederatedStaffOrNoDonorIsRefusedAndNothingChanges() throws Exception {
         List<Runnable> accounts = new ArrayList<>();
         accounts.add(() -> KEYCLOAK.federated.add(sub));
+        accounts.add(() -> KEYCLOAK.unmanageable.add(sub));
         for (String role : List.of("recruitment", "logistics", "hospital", "administrator", "auditor", "agent")) {
             accounts.add(() -> KEYCLOAK.roles.put(sub, List.of("donor", role)));
         }
@@ -193,6 +194,31 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
         assertThat(KEYCLOAK.deleted).isEmpty();
         assertThat(pending(sub)).isZero();
         assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed", "keycloakDeletionRefused");
+    }
+
+    @Test
+    void aPendingDeletionThatKeycloakDoesNotAllowForNowIsKeptAndCompletedLater() throws Exception {
+        KEYCLOAK.failing.add("delete");
+        deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
+        Awaitility.await().until(() -> keycloakAudit().contains("keycloakDeletionFailed"));
+
+        // As during a realm import: the account is still a donor's, the permission to delete it is not there yet.
+        KEYCLOAK.reset();
+        KEYCLOAK.unmanageable.add(sub);
+        makeDue();
+        removal.retryDue();
+
+        assertThat(KEYCLOAK.deleted).isEmpty();
+        assertThat(pending(sub)).isEqualTo(1);
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed");
+
+        KEYCLOAK.unmanageable.clear();
+        makeDue();
+        removal.retryDue();
+
+        assertThat(KEYCLOAK.deleted).containsExactly(sub);
+        assertThat(pending(sub)).isZero();
+        assertThat(keycloakAudit()).containsExactly("keycloakDeletionFailed", "keycloakDeletionCompleted");
     }
 
     @Test
@@ -648,6 +674,8 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
 
         final Set<UUID> deleted = ConcurrentHashMap.newKeySet();
         final Set<UUID> federated = ConcurrentHashMap.newKeySet();
+        /** Accounts of the group Keycloak does not let this service account manage. */
+        final Set<UUID> unmanageable = ConcurrentHashMap.newKeySet();
         final Map<UUID, List<String>> roles = new ConcurrentHashMap<>();
         /** Which calls answer 500: token, user, roles, delete. */
         final Set<String> failing = ConcurrentHashMap.newKeySet();
@@ -674,6 +702,7 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
         void reset() {
             deleted.clear();
             federated.clear();
+            unmanageable.clear();
             roles.clear();
             failing.clear();
             asked.clear();
@@ -713,6 +742,8 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
                 respond(exchange, 500, "{}");
             } else if (deleted.contains(account)) {
                 respond(exchange, 404, "{}");
+            } else if (delete && unmanageable.contains(account)) {
+                respond(exchange, 403, "{}");
             } else if (delete) {
                 deleted.add(account);
                 respond(exchange, 204, "");
@@ -720,7 +751,8 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
                 respond(exchange, 200, roles.getOrDefault(account, List.of("donor", "uma_authorization")).stream()
                         .map(role -> "{\"name\":\"" + role + "\"}").collect(Collectors.joining(",", "[", "]")));
             } else {
-                respond(exchange, 200, federated.contains(account) ? "{\"federationLink\":\"ad\"}" : "{}");
+                respond(exchange, 200, federated.contains(account) ? "{\"federationLink\":\"ad\"}"
+                        : "{\"access\":{\"manage\":" + !unmanageable.contains(account) + "}}");
             }
         }
 

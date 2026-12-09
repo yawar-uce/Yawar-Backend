@@ -64,7 +64,7 @@ public class KeycloakAccountRemoval {
     /** @param checkAgain on a retry, in case the account stopped being one that may be deleted */
     private void remove(AccountDeletion.PendingKeycloakDeletion pending, boolean checkAgain) {
         try {
-            if (checkAgain && !identity.mayBeDeleted(pending.account())) {
+            if (checkAgain && !identity.isDonorAccount(pending.account())) {
                 finish(pending, REFUSED);
                 log.error("A pending Keycloak deletion was dropped: the account is now federated, staff or not a donor");
                 return;

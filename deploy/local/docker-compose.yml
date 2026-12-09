@@ -123,6 +123,8 @@ services:
       IMPORT_FILES_LOCATIONS: /config/${KC_IMPORT_REALM:-yawar-dev}.yaml
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
       IMPORT_MANAGED_REQUIRED_ACTION: no-delete
+      # Without this, the import that first declares groups deletes every group made by hand.
+      IMPORT_MANAGED_GROUP: no-delete
       KC_WEB_URL: ${KC_WEB_URL:-http://localhost:5173}
       DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env (see .env.example)}
       KC_SMTP_HOST: mailpit
