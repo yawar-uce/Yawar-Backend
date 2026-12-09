@@ -174,12 +174,15 @@ eq "ci tests no part again on the push that merged it" "" "$(part push '' '' '')
 
 eq "part 1: scripts, contracts, gitleaks and Trivy" ",security,contracts,:" "$("$parts" test-jobs 1):$("$parts" test-modules 1)"
 eq "part 2: terraform" ",terraform,:" "$("$parts" test-jobs 2):$("$parts" test-modules 2)"
-eq "part 3: api-gateway unit and integration" ",unit,functional,:api-gateway" "$("$parts" test-jobs 3):$("$parts" test-modules 3)"
-eq "part 4: config-server, discovery-service and Keycloak" ",unit,functional,keycloak,:config-server,discovery-service" \
+eq "part 3: api-gateway, e2e and load" ",unit,functional,e2e,load,:api-gateway" "$("$parts" test-jobs 3):$("$parts" test-modules 3)"
+eq "part 4: config-server, discovery-service, e2e, load and Keycloak/AD" ",unit,functional,e2e,load,keycloak,:config-server,discovery-service" \
   "$("$parts" test-jobs 4):$("$parts" test-modules 4)"
-eq "part 5: yawar-platform" ",unit,functional,:yawar-platform" "$("$parts" test-jobs 5):$("$parts" test-modules 5)"
-eq "part 6: helm template and Keycloak" ",helm,keycloak,:" "$("$parts" test-jobs 6):$("$parts" test-modules 6)"
-eq "part 7: ms-donors" ",unit,functional,:ms-donors" "$("$parts" test-jobs 7):$("$parts" test-modules 7)"
+eq "part 5: yawar-platform, e2e and load" ",unit,functional,e2e,load,:yawar-platform" "$("$parts" test-jobs 5):$("$parts" test-modules 5)"
+eq "part 6: helm template, Keycloak/AD, e2e and load" ",helm,keycloak,e2e,load,:" "$("$parts" test-jobs 6):$("$parts" test-modules 6)"
+eq "part 7: ms-donors, e2e and load" ",unit,functional,e2e,load,:ms-donors" "$("$parts" test-jobs 7):$("$parts" test-modules 7)"
+for n in 1 2; do
+  case "$("$parts" test-jobs $n)" in *,e2e,* | *,load,*) echo "FAIL part $n has no e2e or load"; failures=$((failures + 1)) ;; *) echo "PASS part $n: e2e and load end green with no aplica" ;; esac
+done
 no "part 8 has no tests of its own" "$parts" test-jobs 8
 
 # The qa commit: the one of qa, with a successful qa deployment.
@@ -212,7 +215,11 @@ for n in 1 2 3 4 5 6 7; do
   done
 done
 eq "ci.yml: the gate depends on scope and on the jobs of the parts" 1 \
-  "$(count '    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak]' <"$ci_yml")"
+  "$(count '    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak, e2e, load]' <"$ci_yml")"
+eq "ci.yml: the stack of a part comes from its job list" 1 "$(job_text changes | count 'if [[ $PART_JOBS == *,e2e,* ]]; then stack=true; fi')"
+eq "ci.yml: e2e and load say no aplica in the parts 1 and 2" 2 "$(count 'no aplica en la parte $TEST_PART' <"$ci_yml")"
+eq "ci.yml: keycloak runs test_realm.py with idp-mock and the AD federation" "1 1" \
+  "$(job_text keycloak | count 'make ad-federation-check') $(job_text keycloak | count 'profile ad --profile idp-mock')"
 eq "ci.yml: the summary says where the tests of a part ran" 1 \
   "$(count 'pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART' <"$ci_yml")"
 eq "ci.yml: a part does not use -amd" 2 "$(count 'elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am);' <"$ci_yml")"
