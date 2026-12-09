@@ -103,6 +103,9 @@ jobs:
       - name: Production release parts (guard, deployment mode, no ci and no tag before part 8)
         run: .github/scripts/test-release-parts.sh
 
+      - name: Test report (sample XML, jobs and sticky comment with a fake gh)
+        run: .github/scripts/test-test-report.sh
+
       - name: Production part 6 deploys only the platform services (helm template)
         run: .github/scripts/test-platform-release.sh
 
@@ -509,3 +512,52 @@ jobs:
         run: |
           read -ra images <<<"$CHANGED_IMAGES"
           BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/build-images.sh "${images[@]}"
+
+  # Report of the run (YAW-224): the jobs that ran, were skipped (why) or failed (which step), the tests of every module
+  # and each skipped test one by one, read from the XML that unit, functional and e2e upload. It goes to the job summary
+  # and, on a pull request, to ONE comment that is updated on every run (marker in the first line). Never part of the gate.
+  test-report:
+    needs: [scope, changes, security, terraform, contracts, unit, functional, ci, e2e, load, images]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read            # jobs of the run and its artifacts
+      pull-requests: write     # the sticky comment (this job only)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_PART: ${{ needs.scope.outputs.release_part }}
+      STACK: ${{ needs.changes.outputs.stack }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Test report
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports"
+          # No artifact at all (nothing was tested) is not an error.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern '*-test-reports' --dir "$RUNNER_TEMP/reports" || true
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]' > "$RUNNER_TEMP/jobs.jsonl"
+          report="$RUNNER_TEMP/report.md"
+          {
+            echo "## CI test report"
+            echo
+            .github/scripts/test-report.sh jobs "$RUNNER_TEMP/jobs.jsonl" --release-part "${RELEASE_PART:-false}" --stack "${STACK:-false}"
+            .github/scripts/test-report.sh tests "$RUNNER_TEMP/reports"
+          } > "$report"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          # The comment has a size limit: the same report with at most 100 tests listed, and a pointer to the run.
+          {
+            echo "## CI test report"
+            echo
+            .github/scripts/test-report.sh jobs "$RUNNER_TEMP/jobs.jsonl" --release-part "${RELEASE_PART:-false}" --stack "${STACK:-false}"
+            .github/scripts/test-report.sh tests "$RUNNER_TEMP/reports" --max-skipped 100
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (commit ${GITHUB_SHA::7})"
+          } > "$RUNNER_TEMP/comment.md"
+
+      # Pull requests from forks get a read-only token: they only have the job summary.
+      - name: Sticky comment on the pull request
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: .github/scripts/test-report.sh comment "$GITHUB_REPOSITORY" "$PR" "$RUNNER_TEMP/comment.md"
