@@ -328,6 +328,7 @@ jobs:
           list-tests: all
           fail-on-error: 'true'
           fail-on-empty: 'false'
+          use-actions-summary: 'false'   # a check run, not a section of the job summary
 
       - name: Upload JUnit reports
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
@@ -401,6 +402,7 @@ jobs:
           list-tests: all
           fail-on-error: 'true'
           fail-on-empty: 'false'
+          use-actions-summary: 'false'   # a check run, not a section of the job summary
 
       - name: Coverage summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
@@ -662,6 +664,7 @@ jobs:
           list-tests: all
           fail-on-error: 'true'
           fail-on-empty: 'false'
+          use-actions-summary: 'false'   # a check run, not a section of the job summary
 
       - name: Upload JUnit reports
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
@@ -767,6 +770,7 @@ jobs:
           list-tests: all
           fail-on-error: 'true'
           fail-on-empty: 'false'
+          use-actions-summary: 'false'   # a check run, not a section of the job summary
 
       - name: Upload k6 reports
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
