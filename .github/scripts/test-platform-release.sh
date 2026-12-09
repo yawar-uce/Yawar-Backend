@@ -10,18 +10,25 @@ chart=deploy/helm/yawar
 read -ra part6 <<<"$(.github/scripts/release-parts.sh platform-helm-args)"
 failures=0
 
+# charts/ is not committed (.gitignore): the sub-chart is packed here, as node-deploy.sh does before installing.
+helm dependency build "$chart" >/dev/null 2>&1 || { echo "FAIL helm dependency build $chart"; helm dependency build "$chart" 2>&1 | grep -v 'walk.go' | tail -5; exit 1; }
+
 # "<deployment> <replicas>" of every Deployment of the chart.
 replicas() { # <extra helm arguments...>
+  local rendered
+  rendered=$(mktemp)
   helm template yawar "$chart" -n yawar-production -f "$chart/values-prod.yaml" \
     --set global.publicUrl=https://yawar.example --set global.image.registry=registry.example \
-    --set-string global.image.tag=aaaa --set-string web.image.tag=bbbb "$@" 2>/dev/null |
-    awk '
+    --set-string global.image.tag=aaaa --set-string web.image.tag=bbbb "$@" >"$rendered" 2>"$rendered.err" ||
+    { grep -v 'walk.go' "$rendered.err" >&2; rm -f "$rendered" "$rendered.err"; return 1; }
+  awk '
       function flush() { if (kind == "Deployment") print name, (replicas == "" ? 1 : replicas); kind = name = replicas = "" }
       /^---/ { flush(); next }
       /^kind: / { kind = $2 }
       kind == "Deployment" && name == "" && /^  name: / { name = $2 }
       kind == "Deployment" && /^  replicas: / { replicas = $2 }
-      END { flush() }'
+      END { flush() }' "$rendered"
+  rm -f "$rendered" "$rendered.err"
 }
 check() { # <name> <deployments> <service> <running|stopped>
   local count
