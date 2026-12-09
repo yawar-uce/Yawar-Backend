@@ -33,15 +33,19 @@ case $mode in
   --maven)
     if [ "$all" = true ] || grep -qE '^(pom\.xml|mvnw|mvnw\.cmd|\.mvn/)' <<<"$files"; then echo ALL; exit 0; fi
     changed=()
-    for m in "${java_modules[@]}"; do touched "^$m/" && changed+=("$m"); done
+    for m in "${java_modules[@]}"; do
+      if touched "^$m/"; then changed+=("$m"); fi
+    done
     (IFS=,; echo "${changed[*]}")
     ;;
   --images)
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     while read -r m; do
       [ -n "$m" ] || continue
+      # if/then, never "touched && echo": when the last module did not change, "&&" would leave the loop (and the
+      # script) with status 1 and callers such as resolve-image-tags.sh would read it as "nothing changed".
       if [ "$m" = samba-ad ]; then
-        touched '^deploy/ad/' && echo "$m"
+        if touched '^deploy/ad/'; then echo "$m"; fi
       elif touched "$shared" || touched "^$m/"; then
         echo "$m"
       fi
@@ -53,3 +57,4 @@ case $mode in
     ;;
   *) echo "usage: $0 --maven|--images|--stack <base> [head]" >&2; exit 2 ;;
 esac
+exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"
