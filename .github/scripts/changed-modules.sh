@@ -52,7 +52,7 @@ case $mode in
     done < <("$script_dir/build-images.sh" --list)
     ;;
   --stack)
-    if touched "$shared|^(deploy/local/|deploy/keycloak/|e2e-tests/|load-tests/|Makefile|build\.mk)" ||
+    if touched "$shared|^(deploy/local/|deploy/keycloak/|e2e-tests/|load-tests/|Makefile|build\.mk|\.github/workflows/ci\.yml|\.github/scripts/(e2e-|build-stack))" ||
       touched "^($(IFS='|'; echo "${java_modules[*]}"))/"; then echo true; else echo false; fi
     ;;
   *) echo "usage: $0 --maven|--images|--stack <base> [head]" >&2; exit 2 ;;

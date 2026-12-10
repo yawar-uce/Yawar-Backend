@@ -39,9 +39,15 @@ The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows
 - `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
   `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and there is no
   label, input or variable to skip it.
-- `ci` builds and tests nothing for these PRs (and for the push that merges them into `production`): qa already tested
-  those files. Only the `scope` job runs, and the required `ci` gate passes with the other jobs skipped; the check that
-  matters is `branch-guard`. Part 8 (from `qa`) runs the whole `ci`.
+- `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
+  successful qa deployment), runs the tests of the modules of that part, and the required `ci` gate needs them to pass
+  (`release-parts.sh test-jobs <n>`): 1 = the `test-*.sh` scripts, contracts, gitleaks and Trivy; 2 = Terraform;
+  3 = api-gateway; 4 = config-server, discovery-service, `test_realm.py` (idp-mock) and `test_federation.py` (Samba AD);
+  5 = yawar-platform; 6 = `helm template`, `test_realm.py` and `test_federation.py`; 7 = ms-donors (`-pl ms-donors -am`).
+  Parts 3 to 7 also run `e2e` and `load (k6)` on the qa commit; in parts 1 and 2 they end green with "no aplica" (no job
+  is skipped). The summary of the gate says
+  `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
+  nothing again. Part 8 (from `qa`) runs the whole `ci`.
 - `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa
   run verified those files, with no environment approval and no secrets; part 2 applies Terraform and stops; part 6
   deploys the platform services with the images of that qa run; part 8 is the normal flow (the images of the qa run
@@ -61,7 +67,7 @@ PRs are merged with **Rebase and merge**, so every commit lands in `dev` as writ
 [optional footer: Refs: YAW-<n> | BREAKING CHANGE: <description>]
 ```
 
-- English, imperative mood, lowercase subject, no final period, header ≤ 72 characters.
+- English, imperative mood, lowercase subject, no final period, header ≤ 72 characters (`branch-guard` fails a longer one on PRs to `dev`).
 - One logical change per commit; subtasks may be separate commits, each with its own key.
 - No `Co-Authored-By`, "Generated with…" lines or tool attribution.
 

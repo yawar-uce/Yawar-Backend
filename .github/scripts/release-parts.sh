@@ -14,6 +14,20 @@
 #        release-parts.sh ci-scope <event> <base> <head> <head repo> <ref name> <sha>
 #                                                "true" when ci builds and tests nothing (a part, or its merge into production)
 #        release-parts.sh platform-helm-args     Helm arguments of part 6 (ms-donors and the web at 0 replicas)
+#        release-parts.sh ci-part <event> <base> <head> <head repo>
+#                                                n (1..7) when ci tests the modules of part n on qa, otherwise nothing
+#        release-parts.sh test-jobs <n>          ci jobs that test part n, as ",job,job," (see part_tests)
+#        release-parts.sh test-modules <n>       Maven modules (-pl) that part n tests, empty when it has no Java
+#        release-parts.sh qa-sha                 the commit of origin/qa the parts are cut from (needs a successful deployment)
+#        release-parts.sh part-gate <jobs> <job>=<result>...
+#                                                fails unless every job of the list succeeded (the `ci` gate of a part)
+#        release-parts.sh ci-part <event> <base> <head> <head repo>
+#                                                n (1..7) when ci must test the modules of part n on qa, otherwise nothing
+#        release-parts.sh test-jobs <n>          ci jobs that test part n, as ,job,job, (security contracts terraform unit functional keycloak helm)
+#        release-parts.sh test-modules <n>       Maven modules (-pl) that part n tests, empty for the parts without Java
+#        release-parts.sh qa-sha                 the commit of origin/qa the parts are cut from, if it has a successful deployment
+#        release-parts.sh part-gate <jobs> <job>=<result>...
+#                                                fails unless every job of the list succeeded (the  gate of a part)
 # Env: GH_TOKEN, GITHUB_REPOSITORY (verify, mode). Tests: GH (command of gh), QA_REF, PRODUCTION_REF, NO_FETCH.
 set -euo pipefail
 
@@ -63,6 +77,26 @@ verify_paths() {
   else
     part_paths "$1"
   fi
+}
+
+# What ci runs on qa for parts 1 to 7 (YAW-29): part, ci jobs (ids of ci.yml), Maven modules. `unit` and `functional` run
+# `mvnw -pl <modules> -am verify`; `e2e` and `load` (k6) run the stack built from the qa commit; helm = test-platform-release.sh;
+# keycloak = test_realm.py (idp-mock) and the Samba AD federation checks. A job that is not in the list of a part still
+# ends green, with "no aplica" in its summary (no job is skipped).
+part_tests() {
+  printf '%s\t%s\t%s\n' \
+    1 ,security,contracts, - \
+    2 ,terraform, - \
+    3 ,unit,functional,e2e,load, api-gateway \
+    4 ,unit,functional,e2e,load,keycloak, config-server,discovery-service \
+    5 ,unit,functional,e2e,load, yawar-platform \
+    6 ,helm,keycloak,e2e,load, - \
+    7 ,unit,functional,e2e,load, ms-donors
+}
+
+part_test_field() { # <n> <field 2|3>
+  part_number "$1"
+  part_tests | awk -F'\t' -v n="$1" -v f="$2" '$1 == n { print ($f == "-" ? "" : $f) }'
 }
 
 changed() { git diff --name-only --no-renames "$PRODUCTION" "$QA" "$@"; }
@@ -117,10 +151,48 @@ verify() {
     fi
   fi
   echo "${#files[@]} files differ from $PRODUCTION and all are identical to $QA."
+  run=$(qa_deployment)
+  echo "qa deployment $run succeeded for $(git rev-parse --short "$QA")."
+}
+
+# The id of the successful qa deployment of the commit of qa; stops when there is none.
+qa_deployment() {
+  local run
   run=$("${gh[@]}" run list --workflow deploy.yml --branch qa --commit "$(git rev-parse "$QA^{commit}")" --status success \
     --limit 1 --json databaseId --jq '.[0].databaseId // empty')
   [ -n "$run" ] || die "$QA ($(git rev-parse --short "$QA")) has no successful qa deployment yet: wait for it or fix qa first."
-  echo "qa deployment $run succeeded for $(git rev-parse --short "$QA")."
+  echo "$run"
+}
+
+# The qa commit that the parts are cut from and that ci tests in a part (the one branch-guard verifies).
+qa_sha() {
+  [ -n "${NO_FETCH:-}" ] || git fetch -q --no-tags origin qa
+  qa_deployment >/dev/null
+  git rev-parse "$QA^{commit}"
+}
+
+# n (1..7) when ci tests the modules of part n: a PR from release/production-<n> of this repository into production.
+ci_part() { # <event> <base> <head> <head repository>
+  local event=${1:-} base=${2:-} head=${3:-} head_repo=${4:-}
+  if [[ $event == pull_request && $base == production && $head =~ ^release/production-([1-7])$ && $head_repo == "${GITHUB_REPOSITORY:?}" ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# The `ci` gate of a part: every job that tests it must have succeeded (a skipped one counts as failed).
+part_gate() { # <,job,job,> <job>=<result>...
+  local jobs=${1:-} pair job result failed=0
+  shift
+  for job in ${jobs//,/ }; do
+    result=missing
+    for pair in "$@"; do [ "${pair%%=*}" = "$job" ] && result=${pair#*=}; done
+    if [ "$result" != success ]; then
+      echo "The job $job of this part did not succeed ($result)" >&2
+      failed=1
+    fi
+  done
+  [ -n "${jobs//,/}" ] || die "no job is required for this part"
+  return $failed
 }
 
 # The pull request that brought the commit decides: release/production-<n> is a part, anything else (qa) the normal flow,
@@ -141,8 +213,9 @@ mode() {
 # deploy.yml passes these arguments to Helm and test-platform-release.sh renders the chart with them.
 platform_helm_args() { echo "--set ms-donors.replicaCount=0 --set web.replicaCount=0"; }
 
-# "true" when ci has nothing to build or test: a PR from release/production-<1..7> into production (from this repository)
-# or the push that merged one into production. Their files are checked against qa by branch-guard (verify) and qa tested them.
+# "true" when ci builds and tests nothing on the commit itself: a PR from release/production-<1..7> into production (from
+# this repository) or the push that merged one into production. Their files are checked against qa by branch-guard
+# (verify); the PR tests the modules of the part on the commit of qa (ci-part), the push tests nothing again.
 ci_scope() { # <event> <base> <head> <head repository> <ref name> <sha>
   local event=${1:-} base=${2:-} head=${3:-} head_repo=${4:-} ref=${5:-} sha=${6:-} out kind
   case $event in
@@ -186,5 +259,10 @@ case ${1:-} in
   release-version) release_version "${2:-}" ;;
   ci-scope) shift; ci_scope "$@" ;;
   platform-helm-args) platform_helm_args ;;
+  ci-part) shift; ci_part "$@" ;;
+  test-jobs) part_test_field "${2:-}" 2 ;;
+  test-modules) part_test_field "${2:-}" 3 ;;
+  qa-sha) qa_sha ;;
+  part-gate) shift; part_gate "$@" ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
