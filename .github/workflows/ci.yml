@@ -19,10 +19,10 @@ jobs:
   # No job of this workflow ends as "skipped" in a pull request: when a job has nothing to do (no Java module or stack
   # touched, or not a job of the part of the promotion to production) its steps are skipped and its summary says so.
   # The jobs that exist only for a push to qa or production live in other workflows (deploy.yml, release.yml).
-  # The first promotion to production comes in 8 parts (docs/BRANCHING.md) whose files are identical to qa's (branch-guard
-  # checks it). The PR of part 1..7 (release/production-<n>) runs the tests of the modules of that part on the qa commit
-  # it was cut from (the jobs below check out qa_sha) and the `ci` gate requires them; the push that merges it into
-  # production builds and tests nothing again. Part 8 (qa into production) is the normal flow.
+  # The first promotion to production comes in parts of 40 to 50 files (docs/BRANCHING.md) whose files are identical to
+  # qa's (branch-guard checks it). The PR of a part (release/production-<n>) runs the tests of the modules it touches on
+  # the qa commit it was cut from (the jobs below check out qa_sha) and the `ci` gate requires them; the push that merges
+  # it into production builds and tests nothing again. The last part (qa into production) is the normal flow.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -46,6 +46,7 @@ jobs:
           BASE: ${{ github.base_ref }}
           HEAD: ${{ github.head_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           parts=.github/scripts/release-parts.sh
           part=$($parts ci-scope "$GITHUB_EVENT_NAME" "$BASE" "$HEAD" "$HEAD_REPO" "$GITHUB_REF_NAME" "$GITHUB_SHA")
@@ -53,13 +54,24 @@ jobs:
           echo "release_part=$part" >> "$GITHUB_OUTPUT"
           echo "test_part=$test_part" >> "$GITHUB_OUTPUT"
           if [ -n "$test_part" ]; then
+            # What the part tests is chosen by the files it touches (not by its number), on the verified qa commit.
             qa_sha=$($parts qa-sha)
+            files=$($parts pr-files "$PR")
+            jobs=$($parts test-jobs <<<"$files")
+            modules=$($parts test-modules <<<"$files")
             {
               echo "qa_sha=$qa_sha"
-              echo "part_jobs=$($parts test-jobs "$test_part")"
-              echo "part_modules=$($parts test-modules "$test_part")"
+              echo "part_jobs=$jobs"
+              echo "part_modules=$modules"
             } >> "$GITHUB_OUTPUT"
-            echo "Part $test_part of the promotion to production: its tests run on qa $qa_sha" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "Part $test_part of the promotion to production: $(grep -c . <<<"$files") files, its tests run on qa $qa_sha"
+              echo
+              echo "| | |"
+              echo "|---|---|"
+              echo "| Jobs that test it | ${jobs//,/ } |"
+              echo "| Maven modules | ${modules:-none} |"
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Part of the promotion to production (nothing is built or tested here): $part" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -90,8 +102,9 @@ jobs:
           RELEASE_PART: ${{ needs.scope.outputs.release_part }}
           PART_JOBS: ${{ needs.scope.outputs.part_jobs }}
         run: |
-          # A part of the promotion to production without Java modules (1, 2, 6): no Maven module to select. The e2e and
-          # load jobs run on the qa commit when the part lists them (6), otherwise they end green with "no aplica".
+          # A part of the promotion to production without Java modules (CI, Terraform, Helm...): no Maven module to select.
+          # The e2e and load jobs run on the qa commit when the part lists them (Helm, Keycloak), otherwise they end
+          # green with "no aplica".
           if [ "$RELEASE_PART" = true ] && [ -z "$PART_MODULES" ]; then
             stack=false
             if [[ $PART_JOBS == *,e2e,* ]]; then stack=true; fi
@@ -128,7 +141,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Secrets and dependencies: gitleaks over the whole history and Trivy over the file system (V-03).
-  # Also part 1 of the promotion to production, on the qa commit (all the test-*.sh scripts, gitleaks and Trivy).
+  # Also a part of the promotion to production that touches CI, root files or docs, on the qa commit (all the
+  # test-*.sh scripts, gitleaks and Trivy).
   security:
     name: lint and security
     needs: scope
@@ -164,11 +178,11 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-blood-key.sh
 
-      - name: Production release parts (guard, deployment mode, no ci and no tag before part 8)
+      - name: Production release parts (plan, guard, deployment mode, no ci and no tag before the last part)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-release-parts.sh
 
-      - name: Production part 6 deploys only the platform services (helm template)
+      - name: The platform deployment only deploys the platform services (helm template)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-platform-release.sh
 
@@ -200,7 +214,7 @@ jobs:
           skip-dirs: '**/target'
 
   # Infrastructure code (YAW-219): format, validation and tests with a mocked AWS provider. Nothing is applied here.
-  # Also part 2 of the promotion to production, on the qa commit.
+  # Also a part of the promotion to production that touches Terraform, local or kind, on the qa commit.
   terraform:
     name: terraform
     needs: scope
@@ -229,7 +243,7 @@ jobs:
 
   # Lint of the committed API contracts (RNF-10, V-02). That the running services match them is checked by the
   # *ContractIT tests of the `functional` job.
-  # Also part 1 of the promotion to production, on the qa commit.
+  # Also a part of the promotion to production that touches CI, root files or docs, on the qa commit.
   contracts:
     name: contracts
     needs: scope
@@ -445,8 +459,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Part 6 of the promotion to production, on the qa commit: the chart renders with the packed sub-chart and the values of
-  # production, and part 6 deploys only the platform services.
+  # A part of the promotion to production that touches the Helm chart, on the qa commit: the chart renders with the
+  # packed sub-chart and the values of production, and the platform deployment only deploys the platform services.
   helm:
     name: helm
     needs: scope
@@ -465,11 +479,11 @@ jobs:
         with:
           ref: ${{ needs.scope.outputs.qa_sha }}
 
-      - name: Production part 6 deploys only the platform services (helm template)
+      - name: The platform deployment only deploys the platform services (helm template)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-platform-release.sh
 
-  # Parts 4 and 6 of the promotion to production, on the qa commit: the Keycloak realm checks (test_realm.py, with the
+  # A part of the promotion to production that touches Keycloak or AD, on the qa commit: the Keycloak realm checks (test_realm.py, with the
   # idp-mock profile) and the Active Directory federation checks (test_federation.py against Samba AD and its lab CA),
   # from the compose stack with random secrets.
   keycloak:
@@ -541,8 +555,8 @@ jobs:
   # Gate: the required status check `ci` (rulesets). It passes only when security, unit and functional all passed;
   # `if: always()` makes it report a failure instead of being skipped when one of them fails (a skipped required check
   # would count as passed). `e2e` and `load` are not part of the gate of a normal run (it only waits for them).
-  # Part 1..7 of the promotion to production: it requires the jobs that test that part (release-parts.sh test-jobs),
-  # e2e and load (k6) among them.
+  # A part of the promotion to production: it requires the jobs that test what the part touches (release-parts.sh
+  # test-jobs), e2e and load (k6) among them.
   ci:
     needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak, e2e, load]
     if: ${{ always() }}
@@ -575,7 +589,7 @@ jobs:
         run: |
           [ "$SCOPE" = success ] || { echo "The scope job did not succeed ($SCOPE)"; exit 1; }
           if [ -n "$TEST_PART" ]; then
-            # Parts 1 to 7 of the promotion to production: the jobs that test the part, on the qa commit.
+            # A part of the promotion to production: the jobs that test it, on the qa commit.
             .github/scripts/release-parts.sh part-gate "$PART_JOBS" security="$SECURITY" contracts="$CONTRACTS" \
               terraform="$TERRAFORM" unit="$UNIT" functional="$FUNCTIONAL" helm="$HELM" keycloak="$KEYCLOAK" e2e="$E2E" load="$LOAD" ||
               { echo "### ci gate: the tests of part $TEST_PART on qa $QA_SHA failed (jobs: ${PART_JOBS//,/ })" >> "$GITHUB_STEP_SUMMARY"; exit 1; }

@@ -3,8 +3,9 @@ name: branch-guard
 # Enforces the promotion order: feature/* → dev → qa → production
 # and, on PRs to dev, the commit/PR title format (gitmoji + Conventional Commits + Jira key).
 # Promotion PRs to qa/production skip the format check.
-# production also takes release/production-<1..7> (the first promotion in 8 parts, docs/BRANCHING.md), only when every
-# file that differs from production is identical to the one of origin/qa and origin/qa has a successful qa deployment.
+# production also takes release/production-<n> (the first promotion in parts of 40 to 50 files, docs/BRANCHING.md), only
+# when at most 50 files differ from production, every one is identical to the one of origin/qa and origin/qa has a
+# successful qa deployment. The last part (qa) may not have more than 50 files either until the first release exists.
 # There is no label, input or variable that skips that check.
 on:
   pull_request:
@@ -30,11 +31,11 @@ jobs:
             production)
               if [ "$HEAD" = qa ]; then
                 :
-              elif [[ $HEAD =~ ^release/production-[1-7]$ ]]; then
+              elif [[ $HEAD =~ ^release/production-[1-9][0-9]*$ ]]; then
                 [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || { echo "::error::$HEAD must come from this repository"; exit 1; }
                 echo "Part ${HEAD##*-} of the promotion to production: its files are checked against qa below"
               else
-                echo "::error::Only 'qa' or 'release/production-<1..7>' can be merged into 'production'"; exit 1
+                echo "::error::Only 'qa' or 'release/production-<n>' can be merged into 'production'"; exit 1
               fi ;;
             qa)
               [ "$HEAD" = "dev" ] || { echo "::error::Only 'dev' can be merged into 'qa'"; exit 1; } ;;
@@ -46,11 +47,12 @@ jobs:
           echo "Branch flow OK"
 
       - name: Checkout PR commits
-        if: github.base_ref == 'dev' || (github.base_ref == 'production' && github.head_ref != 'qa')
+        if: github.base_ref == 'dev' || github.base_ref == 'production'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          fetch-tags: true
 
       # The script is the one of origin/qa, not the one of the PR: the PR cannot change how it is checked.
       - name: Release part, every file must be the one of qa
@@ -60,6 +62,14 @@ jobs:
         run: |
           git show origin/qa:.github/scripts/release-parts.sh > "$RUNNER_TEMP/release-parts.sh"
           bash "$RUNNER_TEMP/release-parts.sh" verify HEAD
+
+      # Before the first release, qa -> production is the last part: it must fit in a part too.
+      - name: Last part, at most 50 files
+        if: github.base_ref == 'production' && github.head_ref == 'qa'
+        run: |
+          git fetch -q origin production qa
+          git show origin/qa:.github/scripts/release-parts.sh > "$RUNNER_TEMP/release-parts.sh"
+          bash "$RUNNER_TEMP/release-parts.sh" check-size HEAD
 
       - name: Check commit and PR title format
         if: github.base_ref == 'dev'
