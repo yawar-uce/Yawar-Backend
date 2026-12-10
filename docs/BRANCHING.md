@@ -67,7 +67,7 @@ PRs are merged with **Rebase and merge**, so every commit lands in `dev` as writ
 [optional footer: Refs: YAW-<n> | BREAKING CHANGE: <description>]
 ```
 
-- English, imperative mood, lowercase subject, no final period, header ≤ 72 characters.
+- English, imperative mood, lowercase subject, no final period, header ≤ 72 characters (`branch-guard` fails a longer one on PRs to `dev`).
 - One logical change per commit; subtasks may be separate commits, each with its own key.
 - No `Co-Authored-By`, "Generated with…" lines or tool attribution.
 
