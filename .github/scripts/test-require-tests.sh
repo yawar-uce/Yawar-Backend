@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Tests of the guard of the test jobs of a part (YAW-29): a job of a part is never green without having run tests.
 #   - require-tests.sh fails with no report, with an empty report and with only skipped tests, and passes with tests;
-#   - ci.yml: in a part every job that tests fails when it has nothing to run, the four test jobs check their reports,
-#     and `load` runs the gate profile in a part.
+#   - junit-cases.sh turns the checks that are not Maven or k6 (shell, Terraform, Helm, Keycloak...) into test cases;
+#   - release-ci.yml: a part without tests fails, every job checks its reports, and `load` runs the gate profile.
 set -euo pipefail
 
 scripts=$(cd "$(dirname "$0")" && pwd)
-ci_yml=$scripts/../workflows/ci.yml
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
@@ -31,6 +30,7 @@ report() { # <file> <tests> <failures> <errors> <skipped>
 }
 
 cd "$tmp"
+mkdir -p reports
 req=$scripts/require-tests.sh
 no "no report at all: the job fails" "$req" unit 'm/target/surefire-reports/TEST-*.xml'
 report m/target/surefire-reports/TEST-empty.xml 0 0 0 0
@@ -46,19 +46,30 @@ eq "the totals add up the reports of every module" "unit: 10 tests, 1 failures, 
 report load-tests/results/junit.xml 2 0 0 0
 ok "the k6 report counts too" "$req" 'load (k6)' load-tests/results/junit.xml
 
-# --- ci.yml: in a part no test job is green without tests ---
-job_text() { awk -v j="$1" '$0 == "  " j ":" {on = 1; next} on && /^  [a-z0-9-]+:$/ {exit} on' "$ci_yml"; }
+# --- junit-cases.sh: the checks that are not Maven or k6 become test cases ---
+cases=$scripts/junit-cases.sh
+ok "all the checks pass" "$cases" shell reports/ok.xml "first::true" "second::echo fine"
+eq "the report counts its checks" "2 0" "$(grep -o '<testsuite [^>]*>' reports/ok.xml | grep -oE '(tests|failures)="[0-9]+"' | tr -dc '0-9 \n' | paste -sd' ' -)"
+ok "the totals of the report are those of require-tests.sh" "$req" shell reports/ok.xml
+no "a failing check fails the run" "$cases" shell reports/bad.xml "good::true" "bad::echo boom; false"
+eq "every check runs even when one fails, and the failure is in the report" "2 1" \
+  "$(grep -o '<testsuite [^>]*>' reports/bad.xml | grep -oE '(tests|failures)="[0-9]+"' | tr -dc '0-9 \n' | paste -sd' ' -)"
+eq "the output of the failed check is in its test case" 1 "$(grep -c 'boom' reports/bad.xml || true)"
+no "no check at all: fails" "$cases" shell reports/none.xml
+
+# --- release-ci.yml: in a part no test job is green without tests ---
+rel=$scripts/../workflows/release-ci.yml
 count() { grep -cF -- "$1" || true; }
-for job in security contracts terraform unit functional helm keycloak e2e load; do
-  eq "ci.yml: $job fails in a part when it has nothing to run" 1 \
-    "$(job_text "$job" | awk '/- name: Nothing to run/ {on = 1} on && /^$/ {exit} on' | count 'exit 1')"
-  eq "ci.yml: $job knows whether it is in a part" 1 "$(job_text "$job" | count 'needs.scope.outputs.test_part }}')"
-done
-eq "ci.yml: unit checks its reports in a part" 1 "$(job_text unit | count "require-tests.sh unit '*/target/surefire-reports/TEST-*.xml'")"
-eq "ci.yml: functional checks its reports in a part" 1 "$(job_text functional | count "require-tests.sh functional '*/target/failsafe-reports/TEST-*.xml'")"
-eq "ci.yml: e2e checks its reports in a part" 1 "$(job_text e2e | count "require-tests.sh e2e 'e2e-tests/target/failsafe-reports/TEST-*.xml'")"
-eq "ci.yml: load checks its report in a part" 1 "$(job_text load | count "require-tests.sh 'load (k6)' load-tests/results/junit.xml")"
-eq "ci.yml: load runs the gate profile in a part" 1 "$(job_text load | count "make load PROFILE=\${{ env.TEST_PART != '' && 'gate' || 'smoke' }}")"
+eq "release-ci.yml: a part without tests fails" "1 1" \
+  "$(count "if: \${{ matrix.kind == 'none' }}" <"$rel") $(count 'a part is never green without tests' <"$rel")"
+eq "release-ci.yml: every job checks that its reports have tests that ran" 1 \
+  "$(count "require-tests.sh \"\${{ matrix.name }}\" 'reports/*.xml'" <"$rel")"
+eq "release-ci.yml: the check of the tests runs even when a test failed (not when cancelled)" 1 \
+  "$(grep -B1 'require-tests.sh' "$rel" | count "!cancelled()")"
+eq "release-ci.yml: the Maven reports are copied for unit, functional and e2e" "1 1 1" \
+  "$(count 'reports/unit-' <"$rel") $(count 'reports/functional-' <"$rel") $(count 'reports/e2e-' <"$rel")"
+eq "release-ci.yml: the load report is the k6 one, with a case per threshold" 1 "$(count 'cp load-tests/results/junit.xml reports/load-junit.xml' <"$rel")"
+eq "release-ci.yml: load runs the gate profile" 1 "$(count 'make load PROFILE=gate' <"$rel")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "A test job of a part is never green without tests."

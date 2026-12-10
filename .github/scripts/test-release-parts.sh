@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Tests of release-parts.sh (YAW-29) in a throw-away repository with a fake gh:
 #   - the plan: the files that qa has and production lacks, in the order of the groups (CI, Maven and docs, Terraform, ...),
-#     cut in parts of 40 to 50 files that never mix up or lose a file; what each part deploys; the last part is the merge
+#     cut in parts of 40 to 50 files that never mix up or lose a file, a module of up to 50 files in one part; what each part deploys; the last part is the merge
 #     from qa; the numbers go on from the parts already in production;
 #   - make release-part brings the files (and the deletions) of its part;
 #   - the guard passes with a part identical to qa and fails when one file differs from qa, when a file is not in qa,
 #     when qa deleted a file the part keeps, when there are more than 50 files and when qa has no successful deployment;
 #   - the deployment mode and the version: the parts are never tagged, the merge from qa gets v1.0.0;
-#   - every part runs the whole suite (all the jobs, every module), and ci.yml honours it;
+#   - what a part tests depends only on its files (test-plan), a job that does not apply is not created, and a part
+#     without tests fails; release-ci.yml honours it;
 #   - the notes of the first release list the parts.
 set -euo pipefail
 
@@ -107,10 +108,10 @@ eq "no part is planned over 48" 0 "$(awk -F'\t' '$2 > 48' <<<"$list_out" | wc -l
 eq "the table says how many files each part has" 10 "$(grep -cE '^[0-9]+ of 10 +4[0-9] ' <<<"$count_out")"
 eq "only Terraform and the platform deploy, the last part is the merge from qa" "3:terraform,8:platform,10:full" \
   "$(awk -F'\t' '$3 != "verify" {printf "%s%s:%s", s, $1, $3; s = ","}' <<<"$list_out")"
-eq "the first part is CI" "CI + root Maven, docs and load-tests" "$(awk -F'\t' '$1 == 1 {print $4}' <<<"$list_out")"
-eq "part 3 completes Terraform and starts api-gateway" "Terraform, local and kind + api-gateway" "$(awk -F'\t' '$1 == 3 {print $4}' <<<"$list_out")"
-eq "part 8 completes Helm and Keycloak" "Helm and Keycloak + ms-donors" "$(awk -F'\t' '$1 == 8 {print $4}' <<<"$list_out")"
-eq "the title of a part" "🚀 release(production): part 3 of 10 — Terraform, local and kind + api-gateway" "$("$parts" title 3)"
+eq "the first part is only CI" "CI" "$(awk -F'\t' '$1 == 1 {print $4}' <<<"$list_out")"
+eq "the Terraform part is the one that carries the last Terraform file" "Terraform" "$(awk -F'\t' '$3 == "terraform" {print "Terraform"}' <<<"$list_out")"
+eq "the platform part is the one that carries the last Helm or Keycloak file" "platform" "$(awk -F'\t' '$3 == "platform" {print $3}' <<<"$list_out")"
+eq "the title of a part" "🚀 release(production): part 1 of 10 — CI" "$("$parts" title 1)"
 no "there is no title for a part that does not exist" "$parts" title 11
 
 # Every part is a branch: its files are staged (and nothing else), the parts never share a file and together they are qa.
@@ -128,21 +129,70 @@ git diff --name-only qa production | sort >"$tmp/diff"
 sort "$tmp/all" >"$tmp/all-sorted"
 eq "the parts have no file in common" 0 "$(uniq -d "$tmp/all-sorted" | wc -l)"
 eq "the parts carry only files that qa and production differ in" 0 "$(comm -13 "$tmp/diff" "$tmp/all-sorted" | wc -l)"
-eq "the last part is what is left" 44 "$(comm -23 "$tmp/diff" "$tmp/all-sorted" | wc -l)"
-eq "all the CI is in part 1" "41 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat "$tmp"/part-[2-9] | grep -c '^\.github/' || true)"
-eq "Terraform, local and kind are complete in part 3" 57 "$(cat "$tmp/part-1" "$tmp/part-2" "$tmp/part-3" | grep -cE '^(infra|deploy/(aws|local|kind))/')"
-eq "ms-donors does not start before part 8" 0 "$(cat "$tmp"/part-[1-7] | grep -c '^ms-donors/' || true)"
+last_files=$(comm -23 "$tmp/diff" "$tmp/all-sorted" | wc -l)
+eq "the last part is what is left" "$(awk -F'\t' '$1 == 10 {print $2}' <<<"$list_out")" "$last_files"
+eq "all the CI is in part 1" "$(grep -c '^\.github/' "$tmp/diff") 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat "$tmp"/part-[2-9] | grep -c '^\.github/' || true)"
+eq "Terraform, local and kind are complete in the part that deploys Terraform" 57 \
+  "$(cat "$tmp"/part-[1-3] | grep -cE '^(infra|deploy/(aws|local|kind))/')"
+eq "ms-donors does not start before the platform part" 0 "$(cat "$tmp"/part-[1-7] | grep -c '^ms-donors/' || true)"
 
-# --- every part runs the whole suite, whatever files it carries ---
-all_jobs=,security,contracts,terraform,unit,functional,helm,keycloak,e2e,load,
-jobs() { printf '%s\n' "$@" | "$parts" test-jobs; }
-modules() { printf '%s\n' "$@" | "$parts" test-modules; }
-eq "CI files: every job" "$all_jobs:ALL" "$(jobs .github/ci.yml):$(modules .github/ci.yml)"
-eq "Terraform files: every job" "$all_jobs:ALL" "$(jobs infra/terraform/main.tf):$(modules infra/terraform/main.tf)"
-eq "one Java module: every job, every module" "$all_jobs:ALL" "$(jobs api-gateway/pom.xml):$(modules api-gateway/pom.xml)"
-eq "no file at all: every job, every module" "$all_jobs:ALL" "$("$parts" test-jobs </dev/null):$("$parts" test-modules </dev/null)"
+# A module of up to 50 files is in one part; one that is bigger is split and every part that carries a piece is a part of it.
+in_parts() { # <folder> -> the parts that have a file of it
+  local n out=""
+  for n in 1 2 3 4 5 6 7 8 9; do grep -q "^$1/" "$tmp/part-$n" && out+="$n "; done
+  grep -q "^$1/" <(git diff --name-only qa production | comm -23 - "$tmp/all-sorted") && out+="10"
+  echo "${out% }" | wc -w
+}
+# (infra/terraform and deploy/helm do not fit in a part together with what comes before them, so they are split too.)
+for module in config-server discovery-service e2e-tests deploy/keycloak deploy/n8n deploy/ad; do
+  eq "$module is not split between parts" 1 "$(in_parts "$module")"
+done
+for module in api-gateway yawar-platform ms-donors; do
+  eq "$module has more than 50 files and is split" "ok" "$([ "$(in_parts "$module")" -gt 1 ] && echo ok || echo single)"
+done
+
+# --- what a part tests depends only on its files ---
+plan() { printf '%s\n' "$@" | "$parts" test-plan; }
+kinds() { plan "$@" | jq -r '[.[].kind] | join(",")'; }
+eq "CI files: unit and functional shell tests" "unit,functional" "$(kinds .github/scripts/test-blood-key.sh .github/workflows/ci.yml)"
+eq "CI files: the shell tests, no modules" "true:" "$(plan .github/ci.yml | jq -r '.[0] | "\(.scripts):\(.modules)"')"
+eq "OpenAPI and AsyncAPI files: contracts" "contracts" "$(kinds docs/openapi/donors.yaml docs/asyncapi/events.yaml)"
+eq "Documentation without contracts has no test" "none" "$(kinds docs/BRANCHING.md)"
+eq "load-tests: load (k6) only" "load" "$(kinds load-tests/donors-me.js)"
+eq "Terraform: terraform only, no e2e and no load" "terraform" "$(kinds infra/terraform/main.tf)"
+eq "deploy/local and deploy/kind: their smoke tests" "local,kind" "$(kinds deploy/local/docker-compose.yml deploy/kind/kind-up.sh)"
+eq "api-gateway: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds api-gateway/pom.xml)"
+eq "api-gateway: only its own module" "api-gateway" "$(plan api-gateway/pom.xml | jq -r '.[0].modules')"
+eq "config-server and discovery-service: unit, functional and e2e, no load" "unit,functional,e2e" "$(kinds config-server/pom.xml discovery-service/pom.xml)"
+eq "config-server and discovery-service: their modules" "config-server,discovery-service" "$(plan config-server/pom.xml discovery-service/pom.xml | jq -r '.[0].modules')"
+eq "e2e-tests: the e2e suite only" "e2e" "$(kinds e2e-tests/pom.xml)"
+eq "yawar-platform is a library: unit and functional, no e2e and no load" "unit,functional" "$(kinds yawar-platform/pom.xml)"
+eq "ms-donors: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds ms-donors/pom.xml)"
+eq "deploy/n8n: n8n" "n8n" "$(kinds deploy/n8n/check.mjs)"
+eq "deploy/ad: ad" "ad" "$(kinds deploy/ad/test-binds.sh)"
+eq "deploy/helm: helm" "helm" "$(kinds deploy/helm/yawar/Chart.yaml)"
+eq "deploy/keycloak: keycloak" "keycloak" "$(kinds deploy/keycloak/test_realm.py)"
+eq "a module and the CI: its jobs with the modules and the shell tests" "unit,functional,e2e,load:ms-donors:true" \
+  "$(kinds ms-donors/pom.xml .github/ci.yml):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].modules'):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].scripts')"
+eq "a part with nothing that has tests gets the job that fails" "none" "$(kinds README.md)"
+eq "the plan of no file at all is the job that fails" "none" "$("$parts" test-plan </dev/null | jq -r '.[0].kind')"
+eq "every job of the plan has a name, modules and scripts" "ok" \
+  "$(plan ms-donors/pom.xml .github/ci.yml docs/openapi/a.yaml | jq -r 'if all(.[]; has("kind") and has("name") and has("modules") and has("scripts")) then "ok" else "no" end')"
+eq "the unit shell tests are the ones without real services" "check-executable-scripts test-blood-key test-image-tags test-platform-release test-require-tests" \
+  "$("$parts" scripts-tests unit | sed 's/::.*//' | paste -sd' ' -)"
+eq "the functional shell tests use real services" "test-db-backup test-build-cache test-release-parts" \
+  "$("$parts" scripts-tests functional | sed 's/::.*//' | paste -sd' ' -)"
+for script in $("$parts" scripts-tests unit | sed 's/.*:://'); do
+  eq "unit test script $script exists" "ok" "$([ -f "$scripts/../../$script" ] && echo ok || echo missing)"
+done
+eq "why the load tests do not apply to a library" "library, it serves no traffic" "$(printf '%s\n' yawar-platform/pom.xml | "$parts" not-applicable)"
+eq "why they do not apply to infrastructure code" "infrastructure code, covered by terraform test" "$(printf '%s\n' infra/terraform/main.tf | "$parts" not-applicable)"
 for n in 1 2 3 4 5 6 7 8 9; do
-  eq "part $n runs every job on every module" "$all_jobs:ALL" "$("$parts" test-jobs <"$tmp/part-$n"):$("$parts" test-modules <"$tmp/part-$n")"
+  eq "part $n has at least one job with tests" "ok" "$("$parts" test-plan <"$tmp/part-$n" | jq -r 'if (.[0].kind != "none") then "ok" else "none" end')"
+  eq "part $n runs the tests of every module it carries" "ok" \
+    "$(m=$(grep -oE '^(api-gateway|config-server|discovery-service|yawar-platform|ms-donors)/' "$tmp/part-$n" | tr -d / | sort -u | paste -sd, -); \
+       w=$("$parts" test-plan <"$tmp/part-$n" | jq -r '[.[] | select(.kind == "unit") | .modules] | first // ""' | tr , '\n' | sort | paste -sd, -); \
+       [ "$m" = "$w" ] && echo ok || echo "$m != $w")"
 done
 
 # --- make release-part ---
@@ -299,43 +349,27 @@ eq "the qa commit is the one of qa" "$(git rev-parse qa)" "$("$parts" qa-sha)"
 FAKE_QA_RUN= no "no qa commit without a successful qa deployment" "$parts" qa-sha
 eq "the files of a pull request come from the API" $'a\nb' "$(FAKE_PR_FILES=$'a\nb' "$parts" pr-files 3)"
 
-# The gate of a part: every job of the part succeeded (a skipped or missing one does not count).
-ok "gate passes with every job of the part" "$parts" part-gate ,unit,functional, unit=success functional=success security=skipped
-no "gate fails when a job fails" "$parts" part-gate ,unit,functional, unit=success functional=failure
-no "gate fails when a job of the part was skipped" "$parts" part-gate ,unit,functional, unit=success functional=skipped
-no "gate fails when a job of the part is missing" "$parts" part-gate ,terraform, unit=success
-no "gate fails when the part has no job" "$parts" part-gate '' unit=success
-
-# The workflows honour it: only the scope job runs without a condition.
-ci_yml=$scripts/../workflows/ci.yml
-job_text() { awk -v j="$1" '$0 == "  " j ":" {on = 1; next} on && /^  [a-z0-9-]+:$/ {exit} on' "$ci_yml"; }
-count() { grep -cF -- "$1" || true; } # lines that contain the text, 0 when none
-eq "ci.yml: only the scope job has no needs" "scope" \
-  "$(awk '/^jobs:/ {j = 1; next} j && /^  [a-z0-9-]+:$/ {if (name != "" && !n) print name; name = $1; n = 0; next} j && /^    needs:/ {n = 1} END {if (name != "" && !n) print name}' "$ci_yml" | tr -d ':')"
-for job in security terraform contracts; do
-  eq "ci.yml: $job is skipped for the merge of a part" 1 "$(job_text "$job" | count "needs.scope.outputs.release_part != 'true'")"
-done
-# Every job that a part can need exists, checks out the qa commit and reaches the gate.
-for job in security contracts terraform unit functional helm keycloak e2e load; do
-  eq "ci.yml: job $job tests the qa commit" 1 "$(job_text "$job" | count 'ref: ${{ needs.scope.outputs.qa_sha }}')"
-  upper=$(printf '%s' "$job" | tr a-z A-Z)
-  eq "ci.yml: job $job reaches the gate" "1 1" \
-    "$(job_text ci | count "$upper: \${{ needs.$job.result }}") $(job_text ci | count "$job=\"\$$upper\"")"
-done
-eq "ci.yml: the gate depends on scope and on the jobs of the parts" 1 \
-  "$(count '    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak, e2e, load]' <"$ci_yml")"
-eq "ci.yml: the jobs of a part come from the files of its pull request" "1 1 1" \
-  "$(job_text scope | count 'files=$($parts pr-files "$PR")') $(job_text scope | count 'jobs=$($parts test-jobs <<<"$files")') $(job_text scope | count 'modules=$($parts test-modules <<<"$files")')"
-eq "ci.yml: the stack of a part comes from its job list" 1 "$(job_text changes | count 'if [[ $PART_JOBS == *,e2e,* ]]; then stack=true; fi')"
-eq "ci.yml: e2e and load never say no aplica in a part" 0 "$(count 'no aplica en la parte' <"$ci_yml")"
-eq "ci.yml: keycloak runs test_realm.py with idp-mock and the AD federation" "1 1" \
-  "$(job_text keycloak | count 'make ad-federation-check') $(job_text keycloak | count 'profile ad --profile idp-mock')"
-eq "ci.yml: the summary says where the tests of a part ran" 1 \
-  "$(count 'pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART' <"$ci_yml")"
-eq "ci.yml: a part does not use -amd" 2 "$(count 'elif [ -n "$PART" ]; then select=(-pl "$MODULES" -am);' <"$ci_yml")"
-eq "ci.yml: the results of every kind of test are published" "1 1 1 1" \
-  "$(count 'name: unit results' <"$ci_yml") $(count 'name: functional results' <"$ci_yml") $(count 'name: e2e results' <"$ci_yml") $(count 'name: load (k6) results' <"$ci_yml")"
+# The workflows honour it.
 workflows=$scripts/../workflows
+count() { grep -cF -- "$1" || true; } # lines that contain the text, 0 when none
+ci_yml=$workflows/ci.yml
+rel=$workflows/release-ci.yml
+eq "ci.yml does not test the pull requests to production" "1" "$(count 'branches: [dev, qa]' <"$ci_yml")"
+eq "ci.yml has no leftover of the tests of a part" 0 "$(grep -cE 'test_part|part_jobs|part_modules|qa_sha|test-jobs|part-gate' "$ci_yml" || true)"
+eq "release-ci.yml tests the pull requests to production" "1" "$(count 'branches: [production]' <"$rel")"
+eq "release-ci.yml: the jobs come from the plan of the files of the pull request" "1 1" \
+  "$(count 'files=$($parts pr-files "$PR")' <"$rel") $(count 'plan=$($parts test-plan <<<"$files")' <"$rel")"
+eq "release-ci.yml: the matrix is the plan, so a job that does not apply is not created" 1 \
+  "$(count 'include: ${{ fromJSON(needs.scope.outputs.plan) }}' <"$rel")"
+eq "release-ci.yml: the job is named as its kind" 1 "$(grep -cxF '    name: ${{ matrix.name }}' "$rel" || true)"
+eq "release-ci.yml: the tests run on the qa commit" 1 "$(count 'ref: ${{ needs.scope.outputs.qa_sha }}' <"$rel")"
+eq "release-ci.yml: a part without tests fails" 1 "$(count "if: \${{ matrix.kind == 'none' }}" <"$rel")"
+eq "release-ci.yml: a job that ran no test fails" 1 "$(count "require-tests.sh \"\${{ matrix.name }}\" 'reports/*.xml'" <"$rel")"
+eq "release-ci.yml: every job publishes its results" 1 "$(count 'name: ${{ matrix.name }} results' <"$rel")"
+eq "release-ci.yml: only the tests of the modules of the part (-pl), without the tests of what they need" "2 1" \
+  "$(count 'verify -pl "$MODULES"' <"$rel") $(count 'install -pl "$MODULES" -am -DskipTests' <"$rel")"
+eq "release-ci.yml: the load test is the gate profile" 1 "$(count 'make load PROFILE=gate' <"$rel")"
+eq "release-ci.yml: the gate is the required check ci" "1 1" "$(count '  ci:' <"$rel") $(count 'needs: [scope, tests]' <"$rel")"
 eq "deploy.yml: the files of the part and the mode choose what qa run verifies them" "1 1" \
   "$(count 'release-parts.sh verify-paths verify "$PR"' <"$workflows/deploy.yml") $(count 'release-parts.sh verify-paths "$MODE" "$PR"' <"$workflows/deploy.yml")"
 eq "branch-guard.yml: any part number, at most 50 files" "1 1" \
@@ -345,7 +379,7 @@ eq "branch-guard.yml: any part number, at most 50 files" "1 1" \
 notes=$("$scripts/release-notes.sh" production v1.0.0)
 eq "the notes name the parts of the promotion" "### Promotion to production in 10 parts" "$(grep '^### Promotion' <<<"$notes")"
 eq "the notes list the merged parts and the last one" "3" "$(grep -c '^- Part [0-9]* of 10' <<<"$notes")"
-eq "the notes link the PR of a merged part" "- Part 1 of 10: CI + root Maven, docs and load-tests, [#11](https://github.com/$GITHUB_REPOSITORY/pull/11)" "$(grep '^- Part 1 of' <<<"$notes")"
+eq "the notes link the PR of a merged part" "- Part 1 of 10: CI, [#11](https://github.com/$GITHUB_REPOSITORY/pull/11)" "$(grep '^- Part 1 of' <<<"$notes")"
 eq "the notes end with the part of the tag" "- Part 10 of 10: qa → production, with the tag and the Release" "$(grep '^- Part 10 of' <<<"$notes")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }

@@ -59,13 +59,23 @@ export function markdown(data, profile) {
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// The value k6 measured for a threshold such as `p(95)<2000` or `rate<0.01`: the statistic that the expression names.
+function measured(data, row) {
+  const m = metric(data, row.metric);
+  const stat = /^\s*([a-z]+(?:\([0-9.]+\))?)\s*[<>=!]/i.exec(row.expr);
+  if (!m || !stat || typeof m[stat[1]] !== 'number') return null;
+  return `${stat[1]} = ${Number(m[stat[1]].toFixed(4))}`;
+}
+
 // JUnit XML for the "load (k6)" check of the pull request: one test case per threshold (failed when it was crossed).
 export function junit(data, profile) {
   const rows = thresholdRows(data);
   const failed = rows.filter((r) => !r.ok).length;
   const cases = rows.map((r) => {
-    const open = `    <testcase classname="load.${xml(profile)}" name="${xml(`${r.metric} ${r.expr}`)}" time="0">`;
-    return r.ok ? `${open}</testcase>` : `${open}\n      <failure message="threshold crossed">${xml(`${r.metric} ${r.expr}`)}</failure>\n    </testcase>`;
+    const got = measured(data, r);
+    const label = `${r.metric} ${r.expr}${got === null ? '' : ` (measured ${got})`}`;
+    const open = `    <testcase classname="load.${xml(profile)}" name="${xml(label)}" time="0">`;
+    return r.ok ? `${open}</testcase>` : `${open}\n      <failure message="threshold crossed">${xml(label)}</failure>\n    </testcase>`;
   });
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

@@ -76,21 +76,39 @@ the merged commit (identical to `qa`). A part that completes both applies Terraf
   the one in `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and
   there is no label, input or variable to skip it. The PR `qa → production` must also have at most 50 files while
   there is no version tag.
-- `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
-  successful qa deployment) and **every part runs the whole suite on it**, whatever files it carries: `unit` and
-  `functional` build every Maven module, `e2e` starts the full stack (config-server, Eureka, API Gateway, ms-donors,
-  Keycloak, brokers and databases), `load (k6)` runs the `gate` profile (up to 50 users, p95 <= 2 s) against it, and
-  `security` (the `test-*.sh` scripts, gitleaks, Trivy), `contracts`, `terraform`, `helm` and `keycloak`
-  (`test_realm.py`, `test_federation.py`) run too. Each publishes its results as a check with its totals (`unit results`,
-  `functional results`, `e2e results`, `load (k6) results`). **A test job of a part is never green without tests**: with
-  nothing to run it fails, and `require-tests.sh` fails `unit`, `functional`, `e2e` and `load` when their reports are
-  missing, empty or all skipped (`test-require-tests.sh` tests it). The required `ci` gate needs every job to pass and says
-  `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
-  nothing again. The last part (from `qa`) runs the whole `ci`.
+- The PR of a part is tested by `release-ci.yml` (`ci.yml` handles dev, qa and pushes). It checks out the `origin/qa` commit
+  the parts were cut from (the one with a successful qa deployment) and runs **only the tests of the code the part
+  carries**, chosen by its files and not by its number (`release-parts.sh test-plan`), never the suite of other modules:
+
+  | Files of the part | Jobs it gets |
+  |---|---|
+  | `.github/` | `unit` (`check-executable-scripts`, `test-blood-key`, `test-image-tags`, `test-platform-release`, `test-require-tests`) and `functional` (`test-db-backup` with a real PostgreSQL, `test-build-cache`, `test-release-parts`) |
+  | a Java module (`yawar-platform`, `config-server`, `discovery-service`, `api-gateway`, `ms-donors`) | `unit` and `functional` of **that module** (`-pl`; what it depends on is built without running its tests) |
+  | `docs/openapi`, `docs/asyncapi` | `contracts` (lint of every file) |
+  | `infra/terraform` | `terraform` (fmt, validate and `terraform test` of every folder, the Lambda test); no e2e, no load |
+  | `deploy/local`, `deploy/kind` | `local stack` (compose file, PostgreSQL, RabbitMQ and Redis healthy), `kind` (cluster, namespaces, registry) |
+  | `api-gateway`, `config-server`, `discovery-service`, `ms-donors`, `e2e-tests` | `e2e` (the suite through the gateway, on the stack built from qa) |
+  | `api-gateway`, `ms-donors`, `load-tests` | `load (k6)` (profile `gate`, up to 50 users, p95 <= 2 s) |
+  | `deploy/n8n` | `n8n` (owner login rules, a real n8n healthy with its workflow, `check.mjs`) |
+  | `deploy/ad` | `ad` (seed, simple bind of the 10 users over LDAPS, federation with Samba AD) |
+  | `deploy/helm` | `helm` (lint, templates with the qa, production and kind values, platform deployment arguments) |
+  | `deploy/keycloak` | `keycloak` (`test_realm.py` with idp-mock, `test_federation.py` with Samba AD) |
+
+  The matrix of the workflow lists only the jobs that apply, so a job that does not apply to a part **is not created**.
+  `yawar-platform` is a library, so it never gets `e2e` or `load`. A module bigger than a part (`api-gateway`,
+  `yawar-platform`, `ms-donors`) is split, and then every part that carries a piece of it runs the tests of the whole
+  module; the cuts fall between modules whenever one is close to the even cut (`infra/terraform` and `deploy/helm` do not fit
+  next to what comes before them and are split too). Every job publishes its check `<job> results` with its totals (k6
+  turns each threshold into a test case with the value it measured; the others are one test case per check).
+  **A test job is never green without tests**: a part whose files have no tests gets the job `no tests apply`, which
+  fails, and `require-tests.sh` fails any job whose reports are missing, empty or all skipped. The required `ci` gate
+  needs every job of the part to pass. The PR description of each part has a `Test evidence` table
+  (`release-parts.sh evidence <pr> <sha>`): ran N tests, or `not applicable: <reason>`. The push that merges a part into
+  `production` tests nothing again. The last part (from `qa`) is tested the same way, by its files.
 - When `qa` changes after a part was cut (a fix), `make release-update PART=<n>` on `release/production-<n>` stages what
   makes it the part <n> of the new plan; commit and push it (one more commit, no force-push) and the same PR follows `qa`.
 - `release` creates no tag or Release for the parts. The last part gets `v1.0.0`; its notes list the parts.
-- Tests: `.github/scripts/test-release-parts.sh` (plan, guard, deployment mode, tests of every part, notes).
+- Tests: `.github/scripts/test-release-parts.sh` (plan, cuts, tests chosen by content, guard, deployment mode, notes) and `test-require-tests.sh` (a job without tests fails).
 
 ## Commit and PR format
 
