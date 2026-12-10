@@ -1,0 +1,458 @@
+name: deploy
+
+# Deploys an environment when its branch changes: qa (AWS Academy account A) and production (account B, after the
+# approval of the environment). See docs/DEPLOYMENT.md. Terraform runs only here.
+on:
+  push:
+    branches: [qa, production]
+  workflow_dispatch:       # run it from the qa or production branch (new lab session, retry)
+
+permissions:
+  contents: read
+  actions: read            # wait for ci, find the verified qa run, download its images
+  pull-requests: read      # which pull request brought the commit to production (the promotion in parts)
+
+# Maven Central answers 429 to busy runner addresses, mostly on a run without a warm ~/.m2 (a PR to qa or production
+# builds every module): 6 retries per download instead of 3, 5 s longer each time (the Dockerfiles do the same).
+env:
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # The first promotion to production comes in parts of 40 to 50 files (docs/BRANCHING.md); the pull request that brought
+  # the commit decides what runs: a part only verifies, except the one that completes Terraform (it applies Terraform
+  # only) and the one that completes the Helm chart and Keycloak (it deploys the platform services); the last part (the
+  # merge from qa) and qa are the normal flow.
+  plan:
+    if: ${{ github.ref_name == 'qa' || github.ref_name == 'production' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      part: ${{ steps.plan.outputs.part }}
+      pr: ${{ steps.plan.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0     # the files of the part are compared with origin/qa
+
+      - name: What this commit deploys
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out="full - -"
+          if [ "$GITHUB_REF_NAME" = production ]; then
+            out=$(.github/scripts/release-parts.sh mode "$GITHUB_SHA")
+          fi
+          read -r mode part pr <<<"$out"
+          { echo "mode=$mode"; echo "part=$part"; echo "pr=$pr"; } >> "$GITHUB_OUTPUT"
+          echo "Deployment mode of $GITHUB_REF_NAME: $mode (part $part)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Parts without deployment: nothing is built or deployed, no environment approval and no secrets. It only checks that
+  # ci passed and that a qa run verified these files.
+  verify:
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PART: ${{ needs.plan.outputs.part }}
+      PR: ${{ needs.plan.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+
+      - name: Wait for ci of this commit
+        run: .github/scripts/wait-for-ci.sh "$GITHUB_SHA"
+
+      - name: Find the qa run that verified these files
+        run: |
+          mapfile -t paths < <(.github/scripts/release-parts.sh verify-paths verify "$PR")
+          id=$(.github/scripts/find-verified-run.sh -- "${paths[@]}")
+          echo "Part $PART: its files were verified by qa run $id. Nothing is built or deployed." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: plan
+    if: ${{ (github.ref_name == 'qa' || github.ref_name == 'production') && needs.plan.outputs.mode != 'verify' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: ${{ github.ref_name }}
+      url: ${{ steps.infra.outputs.public_url }}
+    env:
+      MODE: ${{ needs.plan.outputs.mode }}        # full | terraform | platform
+      PART: ${{ needs.plan.outputs.part }}
+      PR: ${{ needs.plan.outputs.pr }}
+      ENVIRONMENT: ${{ github.ref_name }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      INPUT_PARAMETER: /yawar/${{ github.ref_name }}/deploy-input
+      OUTPUT_PARAMETER: /yawar/${{ github.ref_name }}/verify-credentials
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0     # production compares its files with the verified qa commits
+
+      # The part that completes Terraform only applies it: it needs the AWS lab and the admin address, not the secrets of the services.
+      - name: Check the AWS credentials
+        if: ${{ env.MODE == 'terraform' }}
+        env:
+          ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
+        run: |
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR; do
+            [ -n "${!name}" ] || { echo "::error::Missing in the GitHub environment $ENVIRONMENT: $name (docs/DEPLOYMENT.md)."; exit 1; }
+          done
+          aws sts get-caller-identity >/dev/null ||
+            { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=$ENVIRONMENT' and re-run."; exit 1; }
+
+      - name: Check the environment settings
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
+          CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
+          N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
+          N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
+          DONORS_BLOOD_TYPE_KEY: ${{ secrets.DONORS_BLOOD_TYPE_KEY }}
+          DONORS_KEYCLOAK_CLIENT_SECRET: ${{ secrets.DONORS_KEYCLOAK_CLIENT_SECRET }}
+        run: |
+          missing=()
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ADMIN_CIDR CONFIG_GIT_TOKEN \
+            SMTP_USER SMTP_PASSWORD N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD DONORS_BLOOD_TYPE_KEY \
+            DONORS_KEYCLOAK_CLIENT_SECRET; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing in the GitHub environment $ENVIRONMENT: ${missing[*]} (docs/DEPLOYMENT.md)."
+            exit 1
+          fi
+          deploy/n8n/check-owner.sh
+          aws sts get-caller-identity >/dev/null ||
+            { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=$ENVIRONMENT' and re-run."; exit 1; }
+
+      - name: Wait for ci of this commit
+        run: .github/scripts/wait-for-ci.sh "$GITHUB_SHA"
+
+      - name: Find the qa run that verified these files
+        id: verified
+        if: ${{ github.ref_name == 'production' }}
+        run: |
+          if [ "$MODE" = full ]; then
+            id=$(.github/scripts/find-verified-run.sh)
+          else
+            # Terraform or platform: the whole group (and the code of the platform services) is the one of a qa run.
+            mapfile -t paths < <(.github/scripts/release-parts.sh verify-paths "$MODE" "$PR")
+            id=$(.github/scripts/find-verified-run.sh -- "${paths[@]}")
+          fi
+          echo "run_id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Download the images verified in qa
+        if: ${{ github.ref_name == 'production' && (env.MODE == 'full' || env.MODE == 'platform') }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images
+          run-id: ${{ steps.verified.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Install Terraform
+        run: .github/scripts/install-terraform.sh
+
+      # Creates what is missing and starts instances that the lab (or the nightly stop) stopped.
+      - name: Apply the infrastructure
+        id: infra
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
+          TF_VAR_region: ${{ env.AWS_REGION }}
+          # Optional domain of the environment (YAW-230): variable PUBLIC_HOST of its GitHub environment; empty: sslip.io.
+          TF_VAR_public_host: ${{ vars.PUBLIC_HOST }}
+          TF_IN_AUTOMATION: "true"
+        run: |
+          bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
+          TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh "$ENVIRONMENT")
+          export TF_VAR_downloads_bucket
+          tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
+          tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
+          tf apply -input=false -auto-approve
+          for name in public_url public_ip public_ips control_plane_instance_id ecr_registry; do
+            echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
+          done
+
+      # YAW-230: a custom domain must already point to every public IP, or Let's Encrypt cannot issue its certificate
+      # and the site would stay without HTTPS. Stops before Helm with the exact DNS records to create.
+      - name: Check the domain
+        if: ${{ vars.PUBLIC_HOST != '' && env.MODE != 'terraform' }}
+        env:
+          HOST: ${{ vars.PUBLIC_HOST }}
+          IPS: ${{ steps.infra.outputs.public_ips }}
+        run: .github/scripts/check-domain.sh "$HOST" "$IPS"
+
+      # Layers saved by ci: the images that have them are built without asking Maven Central.
+      - name: Restore the image build layers
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-stack-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/**', '**/mvnw') }}
+          restore-keys: buildx-stack-${{ runner.os }}-
+
+      # qa, monorepo (YAW-224): a service whose files did not change keeps its image (no build, no restart); only the
+      # changed ones are built, scanned and pushed with this commit's SHA.
+      - name: Choose the image of every service
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          TAG: ${{ github.sha }}
+        run: .github/scripts/resolve-image-tags.sh "$RUNNER_TEMP/image-tags.tsv" > "$RUNNER_TEMP/to-build.txt"
+
+      - name: Publish the changed images
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          TAG: ${{ github.sha }}
+        run: |
+          mapfile -t modules < "$RUNNER_TEMP/to-build.txt"
+          if [ ${#modules[@]} -eq 0 ]; then
+            echo "No service changed: nothing to build."
+            exit 0
+          fi
+          BUILD_CACHE_DIR="$HOME/.cache/yawar-buildx" .github/scripts/push-images.sh "${modules[@]}"
+
+      - name: Choose the images
+        id: images
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          REGISTRY: ${{ steps.infra.outputs.ecr_registry }}
+        run: |
+          helm_extra=
+          if [ "$ENVIRONMENT" = qa ]; then
+            web=$(.github/scripts/wait-for-web-image.sh)
+            tags_file=$RUNNER_TEMP/image-tags.tsv
+          else
+            # No rebuild on promotion: the same digests, copied into this account.
+            bundle=$RUNNER_TEMP/verified-images
+            web=$(awk -F'\t' '$1 == "web" {print $2}' "$bundle/images.tsv")
+            if [ "$MODE" = platform ]; then
+              # Platform part: only the platform services. ms-donors and the web come with later parts: their images are not
+              # copied and their Deployments stay at 0 replicas.
+              awk -F'\t' '$1 == "config-server" || $1 == "discovery-service" || $1 == "api-gateway"' "$bundle/images.tsv" > "$bundle/platform.tsv"
+              [ "$(wc -l < "$bundle/platform.tsv")" -eq 3 ] || { echo "::error::The qa images do not have the 3 platform services."; exit 1; }
+              mv "$bundle/platform.tsv" "$bundle/images.tsv"
+              helm_extra=$(.github/scripts/release-parts.sh platform-helm-args)   # tested by test-platform-release.sh
+            fi
+            .github/scripts/image-bundle.sh import "$bundle"
+            tags_file=$bundle/images.tsv
+          fi
+          # One tag per service (YAW-224): "config-server=<sha>,ms-donors=<sha>,...".
+          tags=$(awk -F'\t' '$1 != "web" {printf "%s%s=%s", sep, $1, $2; sep=","}' "$tags_file")
+          tag=$(awk -F'\t' '$1 == "api-gateway" {print $2}' "$tags_file")
+          { echo "tag=${tag:-$GITHUB_SHA}"; echo "tags=$tags"; echo "web=$web"; echo "helm_extra=$helm_extra"; } >> "$GITHUB_OUTPUT"
+
+      # YAW-223: the images and digests that production runs, attached to its release.
+      - name: Keep the image list for the release
+        if: ${{ github.ref_name == 'production' && env.MODE == 'full' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: production-images
+          path: ${{ runner.temp }}/verified-images/images.tsv
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Hand the secrets to the node
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          CONFIG_GIT_TOKEN: ${{ secrets.CONFIG_GIT_TOKEN }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ vars.SMTP_FROM }}
+          N8N_ADMIN_EMAIL: ${{ secrets.N8N_ADMIN_EMAIL }}
+          N8N_OWNER_EMAIL: ${{ secrets.N8N_OWNER_EMAIL }}
+          N8N_OWNER_PASSWORD: ${{ secrets.N8N_OWNER_PASSWORD }}
+          DONORS_BLOOD_TYPE_KEY: ${{ secrets.DONORS_BLOOD_TYPE_KEY }}
+          DONORS_KEYCLOAK_CLIENT_SECRET: ${{ secrets.DONORS_KEYCLOAK_CLIENT_SECRET }}
+        run: |
+          umask 077
+          python3 -I -c 'import json, os, sys
+          names = ("CONFIG_GIT_TOKEN", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "N8N_ADMIN_EMAIL",
+                   "N8N_OWNER_EMAIL", "N8N_OWNER_PASSWORD", "DONORS_BLOOD_TYPE_KEY",
+                   "DONORS_KEYCLOAK_CLIENT_SECRET")
+          value = json.dumps({n: os.environ.get(n, "") for n in names})
+          print(json.dumps({"Name": os.environ["INPUT_PARAMETER"], "Type": "SecureString", "Overwrite": True, "Value": value}))' \
+            > "$RUNNER_TEMP/input.json"
+          aws ssm put-parameter --cli-input-json "file://$RUNNER_TEMP/input.json" >/dev/null
+          rm "$RUNNER_TEMP/input.json"
+
+      - name: Deploy with Helm on the node
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          TIMEOUT_S: "3000"
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-deploy.sh \
+            "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}" \
+            "REGISTRY=${{ steps.infra.outputs.ecr_registry }}" "IMAGE_TAG=${{ steps.images.outputs.tag }}" \
+            "IMAGE_TAGS=${{ steps.images.outputs.tags }}" "HELM_EXTRA_ARGS=${{ steps.images.outputs.helm_extra }}" \
+            "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER"
+
+      # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
+      # the platform services is what `helm --wait` verifies.
+      - name: Smoke test
+        if: ${{ env.MODE == 'full' }}
+        run: deploy/aws/smoke.sh "$ENVIRONMENT" "${{ steps.infra.outputs.public_url }}"
+
+      - name: Check the donor notifications
+        if: ${{ env.MODE == 'full' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=$ENVIRONMENT" "ACTION=check"
+
+      # ---- qa-verify ----
+      - name: Active Directory federation
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-verify-ad.sh \
+            "ENVIRONMENT=qa" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}"
+
+      # The tests register hundreds of donors: n8n must not email each of them (Gmail limits the messages per day).
+      - name: Pause the donor notifications
+        id: mute
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=pause"
+
+      - name: Read the test credentials
+        if: ${{ github.ref_name == 'qa' }}
+        run: |
+          set -o pipefail
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-export.sh \
+            "ENVIRONMENT=qa" "AWS_REGION=$AWS_REGION" "OUTPUT_PARAMETER=$OUTPUT_PARAMETER"
+          umask 077
+          value=$(aws ssm get-parameter --name "$OUTPUT_PARAMETER" --with-decryption --query Parameter.Value --output text)
+          aws ssm delete-parameter --name "$OUTPUT_PARAMETER"
+          url="${{ steps.infra.outputs.public_url }}"
+          # A file for make (e2e, load); the password is masked in the logs.
+          printf '%s' "$value" | URL="$url" python3 -I -c 'import json, os, shlex, sys
+          c = json.load(sys.stdin)
+          print("::add-mask::" + c["KEYCLOAK_ADMIN_PASSWORD"], file=sys.stderr)
+          c.update(KEYCLOAK_URL=os.environ["URL"] + "/auth", GATEWAY_URL=os.environ["URL"], REALM="yawar-qa",
+                   E2E_ALLOW_REMOTE_KEYCLOAK="true", LOAD_ALLOW_REMOTE_KEYCLOAK="true")
+          for k, v in c.items():
+              print(f"{k}={shlex.quote(v)}")' 2>&1 >deploy/local/qa.env | cat
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
+        if: ${{ github.ref_name == 'qa' }}
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Cache of the Maven distribution
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: End-to-end tests
+        if: ${{ github.ref_name == 'qa' }}
+        run: make e2e ENV_FILE=deploy/local/qa.env
+
+      # The blocking load check, sized for the single qa node.
+      - name: Load test (50 users)
+        if: ${{ github.ref_name == 'qa' }}
+        run: make load PROFILE=gate ENV_FILE=deploy/local/qa.env
+
+      # V-05 (100 users) and the limit of the node: reported, they do not block the promotion.
+      - name: Load test (100 users)
+        id: load100
+        if: ${{ github.ref_name == 'qa' }}
+        continue-on-error: true
+        run: |
+          mv load-tests/results load-tests/results.gate
+          make load PROFILE=load ENV_FILE=deploy/local/qa.env
+
+      - name: Stress test (up to 300 users)
+        id: stress
+        if: ${{ github.ref_name == 'qa' }}
+        continue-on-error: true
+        run: |
+          mv load-tests/results load-tests/results.load
+          make load PROFILE=stress ENV_FILE=deploy/local/qa.env
+
+      # Waits for the outbox of ms-donors (up to 15 minutes), empties the queue and only then starts n8n.
+      - name: Resume the donor notifications
+        if: ${{ always() && github.ref_name == 'qa' && steps.mute.outcome != 'skipped' }}
+        env:
+          TIMEOUT_S: "2400"
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=resume"
+
+      - name: Upload the load reports
+        if: ${{ !cancelled() && github.ref_name == 'qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: qa-load-reports
+          path: load-tests/results*/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Only after every blocking check passed: what production will receive.
+      - name: Save the verified images
+        if: ${{ github.ref_name == 'qa' }}
+        env:
+          REGISTRY: ${{ steps.infra.outputs.ecr_registry }}
+        run: |
+          .github/scripts/image-bundle.sh export "$RUNNER_TEMP/verified-images" \
+            "$RUNNER_TEMP/image-tags.tsv" "${{ steps.images.outputs.web }}"
+
+      - name: Keep the verified images for production
+        if: ${{ github.ref_name == 'qa' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Remove the secrets
+        if: ${{ always() }}
+        run: |
+          rm -f deploy/local/qa.env "$RUNNER_TEMP/input.json"
+          for name in "$INPUT_PARAMETER" "$OUTPUT_PARAMETER"; do aws ssm delete-parameter --name "$name" >/dev/null 2>&1 || true; done
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          URL: ${{ steps.infra.outputs.public_url }}
+          IP: ${{ steps.infra.outputs.public_ips }}
+          HOST: ${{ vars.PUBLIC_HOST }}
+          LOAD100: ${{ steps.load100.outcome }}
+          STRESS: ${{ steps.stress.outcome }}
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "## Deployment to $ENVIRONMENT: $RESULT"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| URL | ${URL:-not created} |"
+            echo "| Public IP | ${IP:-not created} |"
+            if [ -n "$IP" ]; then
+              echo "| DNS for a domain (YAW-230) | ${HOST:-<domain>}: one A record per IP: ${IP} |"
+            fi
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            if [ "$ENVIRONMENT" = qa ] && [ -n "$LOAD100" ]; then echo "| Load test, 100 users (not blocking) | $LOAD100 |"; fi
+            if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
