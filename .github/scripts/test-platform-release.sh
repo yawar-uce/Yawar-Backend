@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Part 6 of the promotion to production (YAW-29) deploys only the platform services. Renders the chart with the values
-# of production and the Helm arguments that deploy.yml adds for that part, and checks that config-server,
+# The platform part of the promotion to production (YAW-29) deploys only the platform services. Renders the chart with the values
+# of production and the Helm arguments that deploy.yml adds for it, and checks that config-server,
 # discovery-service and api-gateway run while ms-donors and the web do not (0 replicas). Without those arguments the
 # same chart runs them, so the check fails if the arguments stop working.
 set -euo pipefail
@@ -46,8 +46,8 @@ without=$(replicas)
 for s in config-server discovery-service api-gateway ms-donors web; do check "full chart" "$without" "$s" running; done
 
 with=$(replicas "${part6[@]}")
-for s in config-server discovery-service api-gateway; do check "part 6" "$with" "$s" running; done
-for s in ms-donors web; do check "part 6" "$with" "$s" stopped; done
+for s in config-server discovery-service api-gateway; do check "platform part" "$with" "$s" running; done
+for s in ms-donors web; do check "platform part" "$with" "$s" stopped; done
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
-echo "Part 6 deploys only the platform services."
+echo "The platform part deploys only the platform services."

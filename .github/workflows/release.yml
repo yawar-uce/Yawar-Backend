@@ -13,7 +13,7 @@ on:
 permissions:
   contents: write          # push the tag, create the release
   actions: read            # download the artifacts of the deploy and ci runs
-  pull-requests: read      # which pull request brought the commit (parts 1 to 7 of the first promotion get no tag)
+  pull-requests: read      # which pull request brought the commit (the parts of the first promotion get no tag)
 
 concurrency:
   group: release
@@ -44,12 +44,12 @@ jobs:
           git fetch -q origin production
           git merge-base --is-ancestor "$SHA" origin/production ||
             { echo "::error::$SHA is not on production: versions are only for production"; exit 1; }
-          # Empty for the parts 1 to 7 of the first promotion (docs/BRANCHING.md): the tag v1.0.0 and its release come with
-          # part 8, the merge from qa, and its notes cover the 8 parts.
+          # Empty for the parts of the first promotion (docs/BRANCHING.md): the tag v1.0.0 and its release come with
+          # the last part, the merge from qa, and its notes list every part.
           version=$(.github/scripts/release-parts.sh release-version "$SHA")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ -z "$version" ]; then
-            echo "Commit $SHA is a part 1-7 of the promotion, already has a version tag or nothing changed: no release." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Commit $SHA is a part of the promotion (not the last one), already has a version tag or nothing changed: no release." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Collect the release assets

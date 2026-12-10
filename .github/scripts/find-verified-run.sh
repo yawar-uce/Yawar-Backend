@@ -2,7 +2,7 @@
 # Production deploys only what qa verified: prints the id of the latest successful qa run of deploy.yml whose commit has
 # the same files (Git tree) as HEAD. Needs the history of the qa branch (checkout with fetch-depth 0).
 #
-# With `-- <pathspec>...` (the promotion in 8 parts, docs/BRANCHING.md) only those files must be the same: the latest
+# With `-- <pathspec>...` (the promotion in parts, docs/BRANCHING.md) only those files must be the same: the latest
 # successful qa run whose commit has them unchanged.
 #
 # Usage: find-verified-run.sh [-- <pathspec>...]      Env: GH_TOKEN
