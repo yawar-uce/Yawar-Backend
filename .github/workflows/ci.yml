@@ -59,7 +59,7 @@ jobs:
           echo "release_part=$part" >> "$GITHUB_OUTPUT"
           echo "test_part=$test_part" >> "$GITHUB_OUTPUT"
           if [ -n "$test_part" ]; then
-            # What the part tests is chosen by the files it touches (not by its number), on the verified qa commit.
+            # Every part runs the whole suite, on the verified qa commit (release-parts.sh test-jobs: all the jobs, ALL modules).
             qa_sha=$($parts qa-sha)
             files=$($parts pr-files "$PR")
             jobs=$($parts test-jobs <<<"$files")
@@ -155,10 +155,16 @@ jobs:
     timeout-minutes: 15
     env:
       RUN: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',security,') }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$TEST_PART" ]; then
+            echo "::error::security: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### lint and security: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -186,6 +192,10 @@ jobs:
       - name: Production release parts (plan, guard, deployment mode, no ci and no tag before the last part)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-release-parts.sh
+
+      - name: A test job of a part is never green without tests
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-require-tests.sh
 
       - name: The platform deployment only deploys the platform services (helm template)
         if: ${{ env.RUN == 'true' }}
@@ -227,10 +237,16 @@ jobs:
     timeout-minutes: 15
     env:
       RUN: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',terraform,') }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$TEST_PART" ]; then
+            echo "::error::terraform: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### terraform: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -256,11 +272,17 @@ jobs:
     timeout-minutes: 10
     env:
       RUN: ${{ needs.scope.outputs.release_part != 'true' || contains(needs.scope.outputs.part_jobs, ',contracts,') }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
       ASYNCAPI_METRICS: 'false'
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$TEST_PART" ]; then
+            echo "::error::contracts: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### contracts: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -303,6 +325,11 @@ jobs:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$PART" ]; then
+            echo "::error::unit: nothing to run in part $PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### unit: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -337,6 +364,11 @@ jobs:
       - name: Test summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
         run: .github/scripts/test-summary.sh surefire "Unit tests (surefire)" >> "$GITHUB_STEP_SUMMARY"
+
+      # A part of the promotion to production never ends green without tests.
+      - name: At least one unit test ran
+        if: ${{ env.RUN == 'true' && env.PART != '' && !cancelled() }}
+        run: .github/scripts/require-tests.sh unit '*/target/surefire-reports/TEST-*.xml'
 
       # Check run of the job on the pull request / commit: totals, failed and skipped tests by name.
       - name: Publish "unit results"
@@ -380,6 +412,11 @@ jobs:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$PART" ]; then
+            echo "::error::functional: nothing to run in part $PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### functional: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -411,6 +448,10 @@ jobs:
       - name: Test summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
         run: .github/scripts/test-summary.sh failsafe "Functional tests (failsafe, *IT / *AcceptanceIT / *ContractIT)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: At least one functional test ran
+        if: ${{ env.RUN == 'true' && env.PART != '' && !cancelled() }}
+        run: .github/scripts/require-tests.sh functional '*/target/failsafe-reports/TEST-*.xml'
 
       # Check run of the job on the pull request / commit: totals, failed and skipped tests by name.
       - name: Publish "functional results"
@@ -473,10 +514,16 @@ jobs:
     timeout-minutes: 10
     env:
       RUN: ${{ contains(needs.scope.outputs.part_jobs, ',helm,') }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$TEST_PART" ]; then
+            echo "::error::helm: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### helm: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -498,10 +545,16 @@ jobs:
     timeout-minutes: 30
     env:
       RUN: ${{ contains(needs.scope.outputs.part_jobs, ',keycloak,') }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
+          if [ -n "$TEST_PART" ]; then
+            echo "::error::keycloak: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
+          fi
           echo '### keycloak: Nothing to run in this change (no Java module touched, or not a job of this part of the promotion to production); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -637,11 +690,12 @@ jobs:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
           if [ -n "$TEST_PART" ]; then
-            echo "### e2e: no aplica en la parte $TEST_PART de la promoción a producción (el job no se omite)" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo '### e2e: sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::e2e: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
           fi
+          echo '### e2e: sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
 
       # The qa commit in the parts of the promotion to production; this commit otherwise.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -701,6 +755,10 @@ jobs:
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
         run: .github/scripts/test-summary.sh failsafe "End-to-end tests (REST Assured through the API Gateway)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: At least one e2e test ran
+        if: ${{ env.RUN == 'true' && env.TEST_PART != '' && !cancelled() }}
+        run: .github/scripts/require-tests.sh e2e 'e2e-tests/target/failsafe-reports/TEST-*.xml'
+
       # Check run of the job on the pull request / commit: totals, failed and skipped tests by name.
       - name: Publish "e2e results"
         if: ${{ !cancelled() && hashFiles('e2e-tests/target/failsafe-reports/TEST-*.xml') != '' }}
@@ -742,7 +800,7 @@ jobs:
     name: load (k6)
     needs: [scope, changes]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       checks: write            # the "load (k6) results" check (dorny/test-reporter)
@@ -753,11 +811,12 @@ jobs:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
+          # A part of the promotion to production runs every test job in full: with nothing to run it fails.
           if [ -n "$TEST_PART" ]; then
-            echo "### load (k6): no aplica en la parte $TEST_PART de la promoción a producción (el job no se omite)" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo '### load (k6): sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::load: nothing to run in part $TEST_PART of the promotion to production; a test job cannot be green without running tests."
+            exit 1
           fi
+          echo '### load (k6): sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
 
       # The qa commit in the parts of the promotion to production; this commit otherwise.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -800,10 +859,11 @@ jobs:
         run: make load-pull
 
       # Users, warm-up (up to 150 s), one minute of load and clean-up.
-      - name: Smoke load test (k6)
+      # A part of the promotion to production runs the gate profile (up to 50 users, about 7 minutes); the rest, the smoke one.
+      - name: Load test (k6)
         if: ${{ env.RUN == 'true' }}
-        timeout-minutes: 5
-        run: make load PROFILE=smoke
+        timeout-minutes: ${{ env.TEST_PART != '' && 15 || 5 }}
+        run: make load PROFILE=${{ env.TEST_PART != '' && 'gate' || 'smoke' }}
 
       - name: Load summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
@@ -811,6 +871,10 @@ jobs:
           if [ -f load-tests/results/summary.md ]; then
             cat load-tests/results/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: At least one load check ran
+        if: ${{ env.RUN == 'true' && env.TEST_PART != '' && !cancelled() }}
+        run: .github/scripts/require-tests.sh 'load (k6)' load-tests/results/junit.xml
 
       # k6 writes one JUnit test case per threshold (load-tests/lib/summary.js): p95 and error rate are the gate.
       - name: Publish "load (k6) results"

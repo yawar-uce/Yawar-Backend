@@ -7,7 +7,7 @@
 #   - the guard passes with a part identical to qa and fails when one file differs from qa, when a file is not in qa,
 #     when qa deleted a file the part keeps, when there are more than 50 files and when qa has no successful deployment;
 #   - the deployment mode and the version: the parts are never tagged, the merge from qa gets v1.0.0;
-#   - what a part tests follows the files it touches, and ci.yml honours it;
+#   - every part runs the whole suite (all the jobs, every module), and ci.yml honours it;
 #   - the notes of the first release list the parts.
 set -euo pipefail
 
@@ -133,26 +133,16 @@ eq "all the CI is in part 1" "41 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat
 eq "Terraform, local and kind are complete in part 3" 57 "$(cat "$tmp/part-1" "$tmp/part-2" "$tmp/part-3" | grep -cE '^(infra|deploy/(aws|local|kind))/')"
 eq "ms-donors does not start before part 8" 0 "$(cat "$tmp"/part-[1-7] | grep -c '^ms-donors/' || true)"
 
-# --- what a part tests follows the files it touches ---
+# --- every part runs the whole suite, whatever files it carries ---
+all_jobs=,security,contracts,terraform,unit,functional,helm,keycloak,e2e,load,
 jobs() { printf '%s\n' "$@" | "$parts" test-jobs; }
 modules() { printf '%s\n' "$@" | "$parts" test-modules; }
-eq "CI files: scripts and contracts, no Java" ",security,contracts,:" "$(jobs .github/ci.yml):$(modules .github/ci.yml)"
-eq "root files and docs count as CI" ",security,contracts,:" "$(jobs pom.xml docs/a.md):$(modules pom.xml docs/a.md)"
-eq "Terraform files: terraform" ",terraform,:" "$(jobs infra/terraform/main.tf deploy/aws/a.sh):$(modules infra/terraform/main.tf)"
-eq "a Java module: unit, functional, e2e and load" ",unit,functional,e2e,load,:api-gateway" "$(jobs api-gateway/pom.xml):$(modules api-gateway/pom.xml)"
-eq "several modules are tested together" "config-server,discovery-service" "$(modules config-server/a discovery-service/b)"
-eq "e2e-tests has its own job, not a module" ",e2e,load,:" "$(jobs e2e-tests/pom.xml):$(modules e2e-tests/pom.xml)"
-eq "Helm and Keycloak" ",helm,keycloak,e2e,load," "$(jobs deploy/helm/a deploy/keycloak/b)"
-eq "AD is checked by the Keycloak job" ",keycloak," "$(jobs deploy/ad/a)"
-eq "a file with nothing to test still has the security job" ",security," "$(jobs deploy/n8n/a)"
-eq "a folder that is not a module in qa is not a module" "" "$(modules docs/a.md deploy/helm/a ms-new/a)"
-eq "the order of the parts does not matter, the files do" "$(jobs ms-donors/a deploy/helm/b)" ",unit,functional,helm,e2e,load,"
-eq "part 1 tests CI" ",security,contracts,:" "$("$parts" test-jobs <"$tmp/part-1"):$("$parts" test-modules <"$tmp/part-1")"
-eq "part 3 tests api-gateway and Terraform" ",terraform,unit,functional,e2e,load,:api-gateway" "$("$parts" test-jobs <"$tmp/part-3"):$("$parts" test-modules <"$tmp/part-3")"
-eq "part 4 tests api-gateway and config-server" "api-gateway,config-server" "$("$parts" test-modules <"$tmp/part-4")"
-eq "part 8 tests the chart, Keycloak and ms-donors" ",unit,functional,helm,keycloak,e2e,load,:ms-donors" "$("$parts" test-jobs <"$tmp/part-8"):$("$parts" test-modules <"$tmp/part-8")"
+eq "CI files: every job" "$all_jobs:ALL" "$(jobs .github/ci.yml):$(modules .github/ci.yml)"
+eq "Terraform files: every job" "$all_jobs:ALL" "$(jobs infra/terraform/main.tf):$(modules infra/terraform/main.tf)"
+eq "one Java module: every job, every module" "$all_jobs:ALL" "$(jobs api-gateway/pom.xml):$(modules api-gateway/pom.xml)"
+eq "no file at all: every job, every module" "$all_jobs:ALL" "$("$parts" test-jobs </dev/null):$("$parts" test-modules </dev/null)"
 for n in 1 2 3 4 5 6 7 8 9; do
-  eq "part $n has jobs to run" 1 "$("$parts" test-jobs <"$tmp/part-$n" | grep -c '^,.*,$')"
+  eq "part $n runs every job on every module" "$all_jobs:ALL" "$("$parts" test-jobs <"$tmp/part-$n"):$("$parts" test-modules <"$tmp/part-$n")"
 done
 
 # --- make release-part ---
@@ -183,6 +173,29 @@ eq "the parts that are left add up to what production lacks" "$(git diff --name-
 eq "part 3 removes what qa removed" "" "$(git ls-files infra/old.tf)"
 ok "the guard passes when the part deletes what qa deleted" "$parts" verify HEAD
 git commit -qm "$("$parts" title 3)"
+
+# --- update: qa changes after the part was cut; the branch follows it with one more commit, no rewriting ---
+git switch -q production
+"$parts" create 4 >/dev/null
+git commit -qm "$("$parts" title 4)"
+before=$(git rev-parse HEAD)
+eq "an up-to-date part has nothing to update" 0 "$("$parts" update 4 >/dev/null; git diff --cached --name-only | wc -l)"
+git switch -q qa
+echo changed >api-gateway/f1.txt
+echo brand-new >.github/scripts/brand-new.sh
+git add -A && git commit -qm "qa changes after the part was cut"
+git switch -q release/production-4
+"$parts" update 4 >/dev/null
+git commit -qm "update"
+ok "the updated part is identical to qa" "$parts" verify HEAD
+eq "the update is one more commit on top of the old head" "$before" "$(git rev-parse HEAD~1)"
+eq "the updated part is the part 4 of the new plan" "$("$parts" list | awk -F'\t' '$1 == 4 {print $2}')" "$(git diff --name-only production HEAD | wc -l)"
+no "update only works on the branch of the part" "$parts" update 5
+git switch -q qa
+git reset -q --hard HEAD~1
+git switch -q production
+git branch -q -D release/production-4
+git switch -q release/production-3
 
 # --- the guard ---
 echo other >infra/terraform/f1.txt
@@ -314,7 +327,7 @@ eq "ci.yml: the gate depends on scope and on the jobs of the parts" 1 \
 eq "ci.yml: the jobs of a part come from the files of its pull request" "1 1 1" \
   "$(job_text scope | count 'files=$($parts pr-files "$PR")') $(job_text scope | count 'jobs=$($parts test-jobs <<<"$files")') $(job_text scope | count 'modules=$($parts test-modules <<<"$files")')"
 eq "ci.yml: the stack of a part comes from its job list" 1 "$(job_text changes | count 'if [[ $PART_JOBS == *,e2e,* ]]; then stack=true; fi')"
-eq "ci.yml: e2e and load say no aplica in a part that has no Java" 2 "$(count 'no aplica en la parte $TEST_PART' <"$ci_yml")"
+eq "ci.yml: e2e and load never say no aplica in a part" 0 "$(count 'no aplica en la parte' <"$ci_yml")"
 eq "ci.yml: keycloak runs test_realm.py with idp-mock and the AD federation" "1 1" \
   "$(job_text keycloak | count 'make ad-federation-check') $(job_text keycloak | count 'profile ad --profile idp-mock')"
 eq "ci.yml: the summary says where the tests of a part ran" 1 \

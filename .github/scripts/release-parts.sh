@@ -12,6 +12,8 @@
 # Usage: release-parts.sh list                   <part> <files> <deploy> <contents>, one line per part still to send
 #        release-parts.sh count                  the same as a table (make release-parts)
 #        release-parts.sh create <n>             local branch release/production-<n>, no commit, no push
+#        release-parts.sh update <n>             on release/production-<n>: stage what makes it part <n> of the current plan
+#                                                (qa changed after the part was cut), without rewriting history
 #        release-parts.sh title <n>              "🚀 release(production): part <n> of <N> — <contents>"
 #        release-parts.sh verify [head]          branch-guard: at most 50 files differ from production, all of them are
 #                                                the ones of qa, and qa has a successful deployment
@@ -23,8 +25,8 @@
 #        release-parts.sh ci-part <event> <base> <head> <head repo>
 #                                                n when ci tests part n on qa, otherwise nothing
 #        release-parts.sh pr-files <pr>          the files of a pull request
-#        release-parts.sh test-jobs              ci jobs that test the files on stdin, as ",job,job,"
-#        release-parts.sh test-modules           Maven modules (-pl) that those files touch, empty when none
+#        release-parts.sh test-jobs              ci jobs that test a part, as ",job,job," (all of them, in every part)
+#        release-parts.sh test-modules           Maven modules (-pl) that a part tests: ALL, the whole suite
 #        release-parts.sh verify-paths <mode> <pr>   pathspecs a qa run must have unchanged to verify what a deployment does
 #        release-parts.sh platform-helm-args     Helm arguments of the platform deployment (ms-donors and the web at 0 replicas)
 #        release-parts.sh qa-sha                 the commit of origin/qa the parts are cut from (needs a successful deployment)
@@ -199,6 +201,31 @@ create() {
   echo "Next: review, git commit -S -m '$(title "$1")', git push -u origin $branch, open the PR to production."
 }
 
+# Makes release/production-<n> the part n of the plan again after qa changed (a fix), with a new commit: what the branch
+# has and the part does not goes back to production's version, what the part has is taken from qa. History is not rewritten.
+update() {
+  load_plan
+  [[ ${1:-} =~ ^[1-9][0-9]*$ ]] || die "usage: $0 update <n>"
+  [ "$(git branch --show-current)" = "release/production-$1" ] || die "switch to release/production-$1 first"
+  [ "$1" -gt "$M" ] && [ "$1" -lt "$N" ] || die "part $1 is not a branch of the plan (parts $((M + 1)) to $((N - 1)))"
+  git diff --quiet && git diff --cached --quiet || die "the working tree has changes: commit or stash them first"
+  [ -n "${NO_FETCH:-}" ] || git fetch -q origin qa production
+  local want have f
+  want=$(part_files "$1")
+  have=$(git -c core.quotepath=off diff --name-only --no-renames "$PRODUCTION" HEAD)
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    grep -qxF -- "$f" <<<"$want" && continue
+    if git cat-file -e "$PRODUCTION:$f" 2>/dev/null; then GIT_LITERAL_PATHSPECS=1 git checkout "$PRODUCTION" -- "$f"; else GIT_LITERAL_PATHSPECS=1 git rm -q -- "$f"; fi
+  done <<<"$have"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if git cat-file -e "$QA:$f" 2>/dev/null; then GIT_LITERAL_PATHSPECS=1 git checkout "$QA" -- "$f"; else GIT_LITERAL_PATHSPECS=1 git rm -q --ignore-unmatch -- "$f"; fi
+  done <<<"$want"
+  echo "release/production-$1: $(git diff --cached --name-only | grep -c . || true) files changed to match part $1 of $N from $QA."
+  echo "Next: review, git commit -S, git push origin release/production-$1 (no force: it is one more commit)."
+}
+
 verify() {
   local head=${1:-HEAD} files different run
   mapfile -d '' -t files < <(GIT_LITERAL_PATHSPECS=1 git diff --name-only --no-renames -z "$PRODUCTION" "$head")
@@ -256,33 +283,15 @@ ci_part() { # <event> <base> <head> <head repository>
 
 pr_files() { "${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/pulls/${1:?usage: $0 pr-files <pr>}/files" --paginate --jq '.[].filename'; }
 
-# Maven modules (-pl) the files touch: a top-level folder that has a pom.xml in qa (e2e-tests runs in its own job).
-test_modules() {
-  local d out=""
-  while IFS= read -r d; do
-    [ "$d" != e2e-tests ] || continue
-    if git cat-file -e "$QA:$d/pom.xml" 2>/dev/null; then out+="${out:+,}$d"; fi
-  done < <(awk -F/ 'NF > 1 {print $1}' | LC_ALL=C sort -u)
-  echo "$out"
-}
+# Every part runs the whole suite on the verified qa commit, whatever files it carries: `unit` and `functional` build every
+# Maven module (no -pl), `e2e` runs the full stack (config-server, Eureka, API Gateway, ms-donors, Keycloak...), `load` (k6)
+# runs the `gate` profile against it, and security, contracts, terraform, helm and keycloak run too. A job of a part never
+# ends green without having run tests: with nothing to run it fails, and unit, functional, e2e and load fail unless their
+# reports have tests (require-tests.sh).
+test_modules() { echo ALL; }
 
-# What a part tests is chosen by what it touches, not by its number: ci jobs as ",job,job," (ids of ci.yml). `unit` and
-# `functional` run `mvnw -pl <modules> -am verify`; `e2e` and `load` (k6) run the stack built from the qa commit; helm is
-# test-platform-release.sh; keycloak is test_realm.py (idp-mock) and the Samba AD federation checks. A job that is not
-# in the list still ends green, with "no aplica" in its summary (no job is skipped).
-test_jobs() {
-  local files modules jobs=,
-  files=$(cat)
-  modules=$(test_modules <<<"$files")
-  if grep -qE '^(\.github/|\.mvn/|docs/|load-tests/|[^/]+$)' <<<"$files"; then jobs+=security,contracts,; fi
-  if grep -qE '^(infra/|deploy/aws/|deploy/kind/|deploy/local/)' <<<"$files"; then jobs+=terraform,; fi
-  if [ -n "$modules" ]; then jobs+=unit,functional,; fi
-  if grep -qE '^deploy/helm/' <<<"$files"; then jobs+=helm,; fi
-  if grep -qE '^deploy/(keycloak|ad)/' <<<"$files"; then jobs+=keycloak,; fi
-  if [ -n "$modules" ] || grep -qE '^(deploy/(helm|keycloak|local)/|e2e-tests/|load-tests/)' <<<"$files"; then jobs+=e2e,load,; fi
-  [ "$jobs" != , ] || jobs=,security,
-  echo "$jobs"
-}
+# The ci jobs that test a part, as ",job,job," (ids of ci.yml): all of them.
+test_jobs() { echo ,security,contracts,terraform,unit,functional,helm,keycloak,e2e,load,; }
 
 # The `ci` gate of a part: every job that tests it must have succeeded (a skipped one counts as failed).
 part_gate() { # <,job,job,> <job>=<result>...
@@ -370,6 +379,7 @@ case ${1:-} in
   count) count ;;
   title) title "${2:-}" ;;
   create) create "${2:-}" ;;
+  update) update "${2:-}" ;;
   verify) verify "${2:-HEAD}" ;;
   check-size) check_size "${2:-HEAD}" ;;
   mode) mode "${2:-}" ;;

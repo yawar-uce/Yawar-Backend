@@ -77,18 +77,20 @@ the merged commit (identical to `qa`). A part that completes both applies Terraf
   there is no label, input or variable to skip it. The PR `qa → production` must also have at most 50 files while
   there is no version tag.
 - `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
-  successful qa deployment) and runs the tests of **what the part touches**, not of its number
-  (`release-parts.sh test-jobs`, from the files of the PR): CI, root and docs → the `test-*.sh` scripts, contracts,
-  gitleaks and Trivy; Terraform, local, kind → `terraform`; a Java module → `unit` and `functional`
-  (`-pl <modules> -am`); a module, the chart, Keycloak, `e2e-tests` or `load-tests` → `e2e` and `load (k6)` on the qa
-  commit; `deploy/helm` → `helm template`; `deploy/keycloak` and `deploy/ad` → `test_realm.py` (idp-mock) and
-  `test_federation.py` (Samba AD). Each publishes its results (`unit results`, `functional results`, `e2e results`,
-  `load (k6) results`). A job the part does not need ends green with "no aplica" (no job is skipped). The required `ci`
-  gate needs the jobs of the part to pass and says
+  successful qa deployment) and **every part runs the whole suite on it**, whatever files it carries: `unit` and
+  `functional` build every Maven module, `e2e` starts the full stack (config-server, Eureka, API Gateway, ms-donors,
+  Keycloak, brokers and databases), `load (k6)` runs the `gate` profile (up to 50 users, p95 <= 2 s) against it, and
+  `security` (the `test-*.sh` scripts, gitleaks, Trivy), `contracts`, `terraform`, `helm` and `keycloak`
+  (`test_realm.py`, `test_federation.py`) run too. Each publishes its results as a check with its totals (`unit results`,
+  `functional results`, `e2e results`, `load (k6) results`). **A test job of a part is never green without tests**: with
+  nothing to run it fails, and `require-tests.sh` fails `unit`, `functional`, `e2e` and `load` when their reports are
+  missing, empty or all skipped (`test-require-tests.sh` tests it). The required `ci` gate needs every job to pass and says
   `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
   nothing again. The last part (from `qa`) runs the whole `ci`.
+- When `qa` changes after a part was cut (a fix), `make release-update PART=<n>` on `release/production-<n>` stages what
+  makes it the part <n> of the new plan; commit and push it (one more commit, no force-push) and the same PR follows `qa`.
 - `release` creates no tag or Release for the parts. The last part gets `v1.0.0`; its notes list the parts.
-- Tests: `.github/scripts/test-release-parts.sh` (plan, guard, deployment mode, tests per part, notes).
+- Tests: `.github/scripts/test-release-parts.sh` (plan, guard, deployment mode, tests of every part, notes).
 
 ## Commit and PR format
 
