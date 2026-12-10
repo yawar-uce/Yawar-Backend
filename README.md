@@ -192,4 +192,4 @@ Free the port, or change `hostPort` in `deploy/kind/cluster.yaml` locally.
 
 ## Workflow
 See [docs/BRANCHING.md](docs/BRANCHING.md): `feature/YAW-xx` → `dev` → `qa` → `production`.
-Promotion to `production` requires the professor's approval (`professor-approval` check).
+Promotion to `production` requires the professor's approval (a branch ruleset in GitHub, not a CI check).
