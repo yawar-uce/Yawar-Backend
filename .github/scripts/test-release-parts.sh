@@ -1,0 +1,386 @@
+#!/usr/bin/env bash
+# Tests of release-parts.sh (YAW-29) in a throw-away repository with a fake gh:
+#   - the plan: the files that qa has and production lacks, in the order of the groups (CI, Maven and docs, Terraform, ...),
+#     cut in parts of 40 to 50 files that never mix up or lose a file, a module of up to 50 files in one part; what each part deploys; the last part is the merge
+#     from qa; the numbers go on from the parts already in production;
+#   - make release-part brings the files (and the deletions) of its part;
+#   - the guard passes with a part identical to qa and fails when one file differs from qa, when a file is not in qa,
+#     when qa deleted a file the part keeps, when there are more than 50 files and when qa has no successful deployment;
+#   - the deployment mode and the version: the parts are never tagged, the merge from qa gets v1.0.0;
+#   - what a part tests depends only on its files (test-plan), a job that does not apply is not created, and a part
+#     without tests fails; release-ci.yml honours it;
+#   - the notes of the first release list the parts.
+set -euo pipefail
+
+parts=$(cd "$(dirname "$0")" && pwd)/release-parts.sh
+scripts=$(dirname "$parts")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+
+ok() { # <name> <command...>: must succeed
+  local name=$1
+  shift
+  if "$@" >"$tmp/out" 2>&1; then echo "PASS $name"; else echo "FAIL $name"; sed 's/^/    /' "$tmp/out"; failures=$((failures + 1)); fi
+}
+no() { # <name> <command...>: must fail
+  local name=$1
+  shift
+  if "$@" >"$tmp/out" 2>&1; then echo "FAIL $name (it passed)"; failures=$((failures + 1)); else echo "PASS $name"; fi
+}
+eq() { # <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: expected '$2', got '$3'"; failures=$((failures + 1)); fi
+}
+
+# gh: `run list` answers FAKE_QA_RUN (a run id, or nothing), `api .../pulls` answers FAKE_PR_REFS ("<head branch> <number>"
+# lines) and `api .../files` answers FAKE_PR_FILES (the files of a pull request).
+cat >"$tmp/gh" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+  run) printf '%s' "${FAKE_QA_RUN:-}" ;;
+  api) case $2 in
+         */files) printf '%s\n' "${FAKE_PR_FILES:-}" ;;
+         *) printf '%s' "${FAKE_PR_REFS:-}" ;;
+       esac ;;
+esac
+EOF
+chmod +x "$tmp/gh"
+export GH="$tmp/gh" QA_REF=qa PRODUCTION_REF=production NO_FETCH=1 GITHUB_REPOSITORY=yawar-uce/Yawar-Backend
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=t@example.com
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=t@example.com
+
+# --- the repository: production is far behind qa. The sizes of the groups are those of the real promotion (447 files). ---
+mk() { # <dir> <number of files> [pom]: <number> files in <dir>, one of them a pom.xml when asked
+  local dir=$1 n=$2 i
+  mkdir -p "$dir"
+  if [ "${3:-}" = pom ]; then echo new >"$dir/pom.xml"; n=$((n - 1)); fi
+  for ((i = 1; i <= n; i++)); do echo new >"$dir/f$i.txt"; done
+}
+
+git init -q -b production "$tmp/repo"
+cd "$tmp/repo"
+mkdir -p infra api-gateway
+echo old >infra/old.tf
+echo old >api-gateway/f1.txt
+echo old >pom.xml
+git add -A && git commit -qm base
+git switch -q -c qa
+mk .github/scripts 33
+mk .github/workflows 5
+mk .github/rulesets 2
+echo new >.github/pull_request_template.md
+for f in pom.xml Makefile mvnw mvnw.cmd README.md CHANGELOG.md build.mk redocly.yaml .gitignore .editorconfig .gitattributes; do echo new >"$f"; done
+mk .mvn 2
+mk docs 9
+mk load-tests 4
+mk infra/terraform 33
+mk deploy/aws 10
+mk deploy/local 5
+mk deploy/kind 8
+mk api-gateway 53 pom
+mk config-server 14 pom
+mk discovery-service 12 pom
+mk e2e-tests 11 pom
+mk deploy/n8n 7
+mk deploy/ad 10
+mk yawar-platform 53 pom
+mk deploy/helm 40
+mk deploy/keycloak 8
+mk ms-donors 115 pom
+git rm -q infra/old.tf
+git add -A && git commit -qm qa
+git switch -q production
+export FAKE_QA_RUN=4242
+
+total=$(git diff --name-only qa production | wc -l)
+eq "qa has 447 files that production lacks (the deleted one included)" 447 "$total"
+
+staged() { git diff --cached --name-only | paste -sd, -; }
+size() { git diff --cached --name-only | wc -l; }
+
+# --- the plan ---
+count_out=$("$parts" count)
+list_out=$("$parts" list)
+eq "447 files make 10 parts" 10 "$(wc -l <<<"$list_out")"
+eq "the sizes add up to every file" 447 "$(awk -F'\t' '{s += $2} END {print s}' <<<"$list_out")"
+eq "every part has 40 to 50 files" 0 "$(awk -F'\t' '$2 < 40 || $2 > 50' <<<"$list_out" | wc -l)"
+eq "no part is planned over 48" 0 "$(awk -F'\t' '$2 > 48' <<<"$list_out" | wc -l)"
+eq "the table says how many files each part has" 10 "$(grep -cE '^[0-9]+ of 10 +4[0-9] ' <<<"$count_out")"
+eq "only Terraform and the platform deploy, the last part is the merge from qa" "3:terraform,8:platform,10:full" \
+  "$(awk -F'\t' '$3 != "verify" {printf "%s%s:%s", s, $1, $3; s = ","}' <<<"$list_out")"
+eq "the first part is only CI" "CI" "$(awk -F'\t' '$1 == 1 {print $4}' <<<"$list_out")"
+eq "the Terraform part is the one that carries the last Terraform file" "Terraform" "$(awk -F'\t' '$3 == "terraform" {print "Terraform"}' <<<"$list_out")"
+eq "the platform part is the one that carries the last Helm or Keycloak file" "platform" "$(awk -F'\t' '$3 == "platform" {print $3}' <<<"$list_out")"
+eq "the title of a part" "🚀 release(production): part 1 of 10 — CI" "$("$parts" title 1)"
+no "there is no title for a part that does not exist" "$parts" title 11
+
+# Every part is a branch: its files are staged (and nothing else), the parts never share a file and together they are qa.
+: >"$tmp/all"
+for n in 1 2 3 4 5 6 7 8 9; do
+  "$parts" create "$n" >/dev/null
+  eq "part $n stages as many files as the plan says" "$(awk -F'\t' -v n="$n" '$1 == n {print $2}' <<<"$list_out")" "$(size)"
+  git diff --cached --name-only >"$tmp/part-$n"
+  cat "$tmp/part-$n" >>"$tmp/all"
+  git reset -q --hard
+  git switch -q production
+  git branch -q -D "release/production-$n"
+done
+git diff --name-only qa production | sort >"$tmp/diff"
+sort "$tmp/all" >"$tmp/all-sorted"
+eq "the parts have no file in common" 0 "$(uniq -d "$tmp/all-sorted" | wc -l)"
+eq "the parts carry only files that qa and production differ in" 0 "$(comm -13 "$tmp/diff" "$tmp/all-sorted" | wc -l)"
+last_files=$(comm -23 "$tmp/diff" "$tmp/all-sorted" | wc -l)
+eq "the last part is what is left" "$(awk -F'\t' '$1 == 10 {print $2}' <<<"$list_out")" "$last_files"
+eq "all the CI is in part 1" "$(grep -c '^\.github/' "$tmp/diff") 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat "$tmp"/part-[2-9] | grep -c '^\.github/' || true)"
+eq "Terraform, local and kind are complete in the part that deploys Terraform" 57 \
+  "$(cat "$tmp"/part-[1-3] | grep -cE '^(infra|deploy/(aws|local|kind))/')"
+eq "ms-donors does not start before the platform part" 0 "$(cat "$tmp"/part-[1-7] | grep -c '^ms-donors/' || true)"
+
+# A module of up to 50 files is in one part; one that is bigger is split and every part that carries a piece is a part of it.
+in_parts() { # <folder> -> the parts that have a file of it
+  local n out=""
+  for n in 1 2 3 4 5 6 7 8 9; do grep -q "^$1/" "$tmp/part-$n" && out+="$n "; done
+  grep -q "^$1/" <(git diff --name-only qa production | comm -23 - "$tmp/all-sorted") && out+="10"
+  echo "${out% }" | wc -w
+}
+# (infra/terraform and deploy/helm do not fit in a part together with what comes before them, so they are split too.)
+for module in config-server discovery-service e2e-tests deploy/keycloak deploy/n8n deploy/ad; do
+  eq "$module is not split between parts" 1 "$(in_parts "$module")"
+done
+for module in api-gateway yawar-platform ms-donors; do
+  eq "$module has more than 50 files and is split" "ok" "$([ "$(in_parts "$module")" -gt 1 ] && echo ok || echo single)"
+done
+
+# --- what a part tests depends only on its files ---
+plan() { printf '%s\n' "$@" | "$parts" test-plan; }
+kinds() { plan "$@" | jq -r '[.[].kind] | join(",")'; }
+eq "CI files: unit and functional shell tests" "unit,functional" "$(kinds .github/scripts/test-blood-key.sh .github/workflows/ci.yml)"
+eq "CI files: the shell tests, no modules" "true:" "$(plan .github/ci.yml | jq -r '.[0] | "\(.scripts):\(.modules)"')"
+eq "OpenAPI and AsyncAPI files: contracts" "contracts" "$(kinds docs/openapi/donors.yaml docs/asyncapi/events.yaml)"
+eq "Documentation without contracts has no test" "none" "$(kinds docs/BRANCHING.md)"
+eq "load-tests: load (k6) only" "load" "$(kinds load-tests/donors-me.js)"
+eq "Terraform: terraform only, no e2e and no load" "terraform" "$(kinds infra/terraform/main.tf)"
+eq "deploy/local and deploy/kind: their smoke tests" "local,kind" "$(kinds deploy/local/docker-compose.yml deploy/kind/kind-up.sh)"
+eq "api-gateway: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds api-gateway/pom.xml)"
+eq "api-gateway: only its own module" "api-gateway" "$(plan api-gateway/pom.xml | jq -r '.[0].modules')"
+eq "config-server and discovery-service: unit, functional and e2e, no load" "unit,functional,e2e" "$(kinds config-server/pom.xml discovery-service/pom.xml)"
+eq "config-server and discovery-service: their modules" "config-server,discovery-service" "$(plan config-server/pom.xml discovery-service/pom.xml | jq -r '.[0].modules')"
+eq "e2e-tests: the e2e suite only" "e2e" "$(kinds e2e-tests/pom.xml)"
+eq "yawar-platform is a library: unit and functional, no e2e and no load" "unit,functional" "$(kinds yawar-platform/pom.xml)"
+eq "ms-donors: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds ms-donors/pom.xml)"
+eq "deploy/n8n: n8n" "n8n" "$(kinds deploy/n8n/check.mjs)"
+eq "deploy/ad: ad" "ad" "$(kinds deploy/ad/test-binds.sh)"
+eq "deploy/helm: helm" "helm" "$(kinds deploy/helm/yawar/Chart.yaml)"
+eq "deploy/keycloak: keycloak" "keycloak" "$(kinds deploy/keycloak/test_realm.py)"
+eq "a module and the CI: its jobs with the modules and the shell tests" "unit,functional,e2e,load:ms-donors:true" \
+  "$(kinds ms-donors/pom.xml .github/ci.yml):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].modules'):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].scripts')"
+eq "a part with nothing that has tests gets the job that fails" "none" "$(kinds README.md)"
+eq "the plan of no file at all is the job that fails" "none" "$("$parts" test-plan </dev/null | jq -r '.[0].kind')"
+eq "every job of the plan has a name, modules and scripts" "ok" \
+  "$(plan ms-donors/pom.xml .github/ci.yml docs/openapi/a.yaml | jq -r 'if all(.[]; has("kind") and has("name") and has("modules") and has("scripts")) then "ok" else "no" end')"
+eq "the unit shell tests are the ones without real services" "check-executable-scripts test-blood-key test-image-tags test-platform-release test-require-tests" \
+  "$("$parts" scripts-tests unit | sed 's/::.*//' | paste -sd' ' -)"
+eq "the functional shell tests use real services" "test-db-backup test-build-cache test-release-parts" \
+  "$("$parts" scripts-tests functional | sed 's/::.*//' | paste -sd' ' -)"
+for script in $("$parts" scripts-tests unit | sed 's/.*:://'); do
+  eq "unit test script $script exists" "ok" "$([ -f "$scripts/../../$script" ] && echo ok || echo missing)"
+done
+eq "why the load tests do not apply to a library" "library, it serves no traffic" "$(printf '%s\n' yawar-platform/pom.xml | "$parts" not-applicable)"
+eq "why they do not apply to infrastructure code" "infrastructure code, covered by terraform test" "$(printf '%s\n' infra/terraform/main.tf | "$parts" not-applicable)"
+for n in 1 2 3 4 5 6 7 8 9; do
+  eq "part $n has at least one job with tests" "ok" "$("$parts" test-plan <"$tmp/part-$n" | jq -r 'if (.[0].kind != "none") then "ok" else "none" end')"
+  eq "part $n runs the tests of every module it carries" "ok" \
+    "$(m=$(grep -oE '^(api-gateway|config-server|discovery-service|yawar-platform|ms-donors)/' "$tmp/part-$n" | tr -d / | sort -u | paste -sd, -); \
+       w=$("$parts" test-plan <"$tmp/part-$n" | jq -r '[.[] | select(.kind == "unit") | .modules] | first // ""' | tr , '\n' | sort | paste -sd, -); \
+       [ "$m" = "$w" ] && echo ok || echo "$m != $w")"
+done
+
+# --- make release-part ---
+"$parts" create 1 >/dev/null
+eq "part 1 starts from production" "$(git rev-parse production)" "$(git rev-parse HEAD)"
+eq "part 1 brings the file of qa" "new" "$(cat .github/scripts/f1.txt)"
+git commit -qm "$("$parts" title 1)"
+ok "the guard passes with a part identical to qa" "$parts" verify HEAD
+git switch -q production
+no "creating a part twice is refused" "$parts" create 1
+git merge -q --no-ff release/production-1 -m "Merge pull request #11 from yawar-uce/release/production-1"
+eq "the merged part is counted (merge commit)" "2 of 10" "$("$parts" count | sed -n 3p | cut -c1-7)"
+no "a part already in production is refused" "$parts" create 1
+no "the last part is the merge from qa, not a branch" "$parts" create 10
+no "part 0 is not a branch" "$parts" create 0
+no "a part that does not exist is refused" "$parts" create 11
+
+"$parts" create 2 >/dev/null
+eq "part 2 has what the plan says after part 1 is merged" "45" "$(size)"
+git commit -qm "$("$parts" title 2)"
+git switch -q production
+git merge -q --ff-only release/production-2
+eq "the merged part is counted (rebase and merge)" "3 of 10" "$("$parts" count | sed -n 3p | cut -c1-7)"
+eq "the plan keeps its ten parts after two are merged" 10 "$(awk -F'\t' 'END {print $1}' <<<"$("$parts" list)")"
+eq "the parts that are left add up to what production lacks" "$(git diff --name-only qa production | wc -l)" "$("$parts" list | awk -F'\t' '{s += $2} END {print s}')"
+
+"$parts" create 3 >/dev/null
+eq "part 3 removes what qa removed" "" "$(git ls-files infra/old.tf)"
+ok "the guard passes when the part deletes what qa deleted" "$parts" verify HEAD
+git commit -qm "$("$parts" title 3)"
+
+# --- update: qa changes after the part was cut; the branch follows it with one more commit, no rewriting ---
+git switch -q production
+"$parts" create 4 >/dev/null
+git commit -qm "$("$parts" title 4)"
+before=$(git rev-parse HEAD)
+eq "an up-to-date part has nothing to update" 0 "$("$parts" update 4 >/dev/null; git diff --cached --name-only | wc -l)"
+git switch -q qa
+echo changed >api-gateway/f1.txt
+echo brand-new >.github/scripts/brand-new.sh
+git add -A && git commit -qm "qa changes after the part was cut"
+git switch -q release/production-4
+"$parts" update 4 >/dev/null
+git commit -qm "update"
+ok "the updated part is identical to qa" "$parts" verify HEAD
+eq "the update is one more commit on top of the old head" "$before" "$(git rev-parse HEAD~1)"
+eq "the updated part is the part 4 of the new plan" "$("$parts" list | awk -F'\t' '$1 == 4 {print $2}')" "$(git diff --name-only production HEAD | wc -l)"
+no "update only works on the branch of the part" "$parts" update 5
+git switch -q qa
+git reset -q --hard HEAD~1
+git switch -q production
+git branch -q -D release/production-4
+git switch -q release/production-3
+
+# --- the guard ---
+echo other >infra/terraform/f1.txt
+git commit -qam "different from qa"
+no "the guard fails when a file differs from qa" "$parts" verify HEAD
+
+git switch -q production
+git switch -q -c release/production-bad
+echo extra >api-gateway/Extra.java
+git add -A && git commit -qm "file that qa does not have"
+no "the guard fails when a file is not in qa" "$parts" verify HEAD
+
+git switch -q production
+git switch -q -c release/production-keeps-deleted
+echo changed >infra/old.tf
+git add -A && git commit -qm "keeps a file that qa deleted, changed"
+no "the guard fails when qa deleted the file and the part changes it" "$parts" verify HEAD
+
+git switch -q production
+git switch -q -c release/production-big
+git diff --name-only --diff-filter=A production qa -- yawar-platform ms-donors | head -51 | xargs git checkout qa --
+git commit -qm "51 files"
+no "the guard fails over 50 files" "$parts" verify HEAD
+git switch -q production
+git switch -q -c release/production-fifty
+git diff --name-only --diff-filter=A production qa -- yawar-platform | head -50 | xargs git checkout qa --
+git commit -qm "50 files"
+ok "the guard passes with 50 files" "$parts" verify HEAD
+FAKE_QA_RUN= no "the guard fails without a successful qa deployment" "$parts" verify HEAD
+ok "the guard passes again with the deployment" "$parts" verify HEAD
+git switch -q production
+
+# The last part is a PR from qa: before the first release it must fit in a part.
+no "qa into production over 50 files is refused before the first release" "$parts" check-size qa
+git tag -a v0.0.1 -m test qa
+ok "qa into production has no limit once there is a version" "$parts" check-size qa
+git tag -d v0.0.1 >/dev/null
+
+# --- deployment mode and tag: files the part touches, from its pull request ---
+sha=$(git rev-parse qa) # a commit whose files are the ones of qa: every group in it is complete
+mode() { FAKE_PR_REFS=$1 FAKE_PR_FILES=$2 "$parts" mode "${3:-$sha}"; }
+eq "a part that completes Terraform applies it" "terraform 3 12" "$(mode 'release/production-3 12' $'infra/terraform/f1.txt\napi-gateway/f1.txt')"
+eq "a part that completes the chart and Keycloak deploys the platform" "platform 8 13" "$(mode 'release/production-8 13' $'deploy/helm/f1.txt\nms-donors/f1.txt')"
+eq "the platform includes Terraform: it applies it anyway" "platform 8 14" "$(mode 'release/production-8 14' $'infra/terraform/f1.txt\ndeploy/keycloak/f1.txt')"
+eq "a part of one service only verifies" "verify 4 15" "$(mode 'release/production-4 15' 'api-gateway/f1.txt')"
+eq "a CI part only verifies" "verify 1 16" "$(mode 'release/production-1 16' '.github/scripts/f1.txt')"
+eq "a part that does not complete Terraform only verifies" "verify 2 17" \
+  "$(mode 'release/production-2 17' 'infra/terraform/f1.txt' "$(git rev-parse production)")"
+eq "a part number above 9 is a part" "verify 12 18" "$(mode 'release/production-12 18' 'ms-donors/f1.txt')"
+eq "the merge from qa is the normal flow" "full - -" "$(mode 'qa 5' '')"
+eq "no pull request is the normal flow (it needs the files of a qa run)" "full - -" "$(mode '' '')"
+
+mode_sha=$sha
+for n in 1 2 3 9 12; do
+  eq "part $n gets no tag" "" "$(FAKE_PR_REFS="release/production-$n 9" "$parts" release-version "$mode_sha" 2>/dev/null)"
+done
+eq "the merge from qa gets the first version" "v1.0.0" "$(FAKE_PR_REFS='qa 5' "$parts" release-version "$mode_sha")"
+git tag -a v1.0.0 -m v1.0.0 "$mode_sha"
+eq "a tagged commit is not tagged twice" "" "$(FAKE_PR_REFS='qa 5' "$parts" release-version "$mode_sha")"
+git tag -d v1.0.0 >/dev/null
+
+# What a qa run must have unchanged to verify a deployment.
+eq "Terraform is verified with its whole group" "infra/,deploy/aws/,deploy/local/,deploy/kind/" "$("$parts" verify-paths terraform | paste -sd, -)"
+eq "the platform is verified with the code of its services and the chart" \
+  "api-gateway,config-server,discovery-service,yawar-platform,deploy/helm/,deploy/keycloak/" "$("$parts" verify-paths platform | paste -sd, -)"
+eq "a part is verified with its own files" ":(literal)api-gateway/f1.txt,:(literal)api-gateway/f2.txt" \
+  "$(FAKE_PR_FILES=$'api-gateway/f1.txt\napi-gateway/f2.txt' "$parts" verify-paths verify 7 | paste -sd, -)"
+
+# --- ci: the PR of a part and the push that merges it build nothing on their own commit ---
+repo=$GITHUB_REPOSITORY
+scope() { FAKE_PR_REFS=${FAKE_PR_REFS:-} "$parts" ci-scope "$@"; }
+for n in 1 2 3 9 10 25; do
+  eq "ci skips the PR of part $n" true "$(scope pull_request production "release/production-$n" "$repo" "1/merge" "$sha")"
+done
+eq "ci runs for release/production-0" false "$(scope pull_request production release/production-0 "$repo" 1/merge "$sha")"
+eq "ci runs for release/production-01" false "$(scope pull_request production release/production-01 "$repo" 1/merge "$sha")"
+eq "ci runs for release/production-x" false "$(scope pull_request production release/production-x "$repo" 1/merge "$sha")"
+eq "ci runs for a part from a fork" false "$(scope pull_request production release/production-3 someone/Yawar-Backend 1/merge "$sha")"
+eq "ci runs for a release branch into dev" false "$(scope pull_request dev release/production-3 "$repo" 1/merge "$sha")"
+eq "ci runs for qa into production" false "$(scope pull_request production qa "$repo" 1/merge "$sha")"
+eq "ci runs for a feature PR into dev" false "$(scope pull_request dev feature/YAW-1-x "$repo" 1/merge "$sha")"
+eq "ci skips the push that merged a part" true "$(FAKE_PR_REFS='release/production-4 7' scope push '' '' '' production "$sha")"
+eq "ci skips the push of part 12" true "$(FAKE_PR_REFS='release/production-12 7' scope push '' '' '' production "$sha")"
+eq "ci runs for the push that merged qa" false "$(FAKE_PR_REFS='qa 7' scope push '' '' '' production "$sha")"
+eq "ci runs for a push without pull request" false "$(FAKE_PR_REFS= scope push '' '' '' production "$sha")"
+eq "ci runs for a push to dev" false "$(FAKE_PR_REFS='release/production-4 7' scope push '' '' '' dev "$sha")"
+eq "ci runs for a push to qa" false "$(FAKE_PR_REFS='release/production-4 7' scope push '' '' '' qa "$sha")"
+
+part() { "$parts" ci-part "$@"; }
+for n in 1 2 3 9 10 25; do
+  eq "ci tests part $n" "$n" "$(part pull_request production "release/production-$n" "$repo")"
+done
+eq "ci tests no part for release/production-0" "" "$(part pull_request production release/production-0 "$repo")"
+eq "ci tests no part from a fork" "" "$(part pull_request production release/production-3 someone/Yawar-Backend)"
+eq "ci tests no part into dev" "" "$(part pull_request dev release/production-3 "$repo")"
+eq "ci tests no part for qa into production" "" "$(part pull_request production qa "$repo")"
+eq "ci tests no part again on the push that merged it" "" "$(part push '' '' '')"
+
+# The qa commit: the one of qa, with a successful qa deployment.
+eq "the qa commit is the one of qa" "$(git rev-parse qa)" "$("$parts" qa-sha)"
+FAKE_QA_RUN= no "no qa commit without a successful qa deployment" "$parts" qa-sha
+eq "the files of a pull request come from the API" $'a\nb' "$(FAKE_PR_FILES=$'a\nb' "$parts" pr-files 3)"
+
+# The workflows honour it.
+workflows=$scripts/../workflows
+count() { grep -cF -- "$1" || true; } # lines that contain the text, 0 when none
+ci_yml=$workflows/ci.yml
+rel=$workflows/release-ci.yml
+eq "ci.yml does not test the pull requests to production" "1" "$(count 'branches: [dev, qa]' <"$ci_yml")"
+eq "ci.yml has no leftover of the tests of a part" 0 "$(grep -cE 'test_part|part_jobs|part_modules|qa_sha|test-jobs|part-gate' "$ci_yml" || true)"
+eq "release-ci.yml tests the pull requests to production" "1" "$(count 'branches: [production]' <"$rel")"
+eq "release-ci.yml: the jobs come from the plan of the files of the pull request" "1 1" \
+  "$(count 'files=$($parts pr-files "$PR")' <"$rel") $(count 'plan=$($parts test-plan <<<"$files")' <"$rel")"
+eq "release-ci.yml: the matrix is the plan, so a job that does not apply is not created" 1 \
+  "$(count 'include: ${{ fromJSON(needs.scope.outputs.plan) }}' <"$rel")"
+eq "release-ci.yml: the job is named as its kind" 1 "$(grep -cxF '    name: ${{ matrix.name }}' "$rel" || true)"
+eq "release-ci.yml: the tests run on the qa commit" 1 "$(count 'ref: ${{ needs.scope.outputs.qa_sha }}' <"$rel")"
+eq "release-ci.yml: a part without tests fails" 1 "$(count "if: \${{ matrix.kind == 'none' }}" <"$rel")"
+eq "release-ci.yml: a job that ran no test fails" 1 "$(count "require-tests.sh \"\${{ matrix.name }}\" 'reports/*.xml'" <"$rel")"
+eq "release-ci.yml: every job publishes its results" 1 "$(count 'name: ${{ matrix.name }} results' <"$rel")"
+eq "release-ci.yml: only the tests of the modules of the part (-pl), without the tests of what they need" "2 1" \
+  "$(count 'verify -pl "$MODULES"' <"$rel") $(count 'install -pl "$MODULES" -am -DskipTests' <"$rel")"
+eq "release-ci.yml: the load test is the gate profile" 1 "$(count 'make load PROFILE=gate' <"$rel")"
+eq "release-ci.yml: the gate is the required check ci" "1 1" "$(count '  ci:' <"$rel") $(count 'needs: [scope, tests]' <"$rel")"
+eq "deploy.yml: the files of the part and the mode choose what qa run verifies them" "1 1" \
+  "$(count 'release-parts.sh verify-paths verify "$PR"' <"$workflows/deploy.yml") $(count 'release-parts.sh verify-paths "$MODE" "$PR"' <"$workflows/deploy.yml")"
+eq "branch-guard.yml: any part number, at most 50 files" "1 1" \
+  "$(count '^release/production-[1-9][0-9]*$' <"$workflows/branch-guard.yml") $(count 'release-parts.sh" check-size HEAD' <"$workflows/branch-guard.yml")"
+
+# --- notes of the first release ---
+notes=$("$scripts/release-notes.sh" production v1.0.0)
+eq "the notes name the parts of the promotion" "### Promotion to production in 10 parts" "$(grep '^### Promotion' <<<"$notes")"
+eq "the notes list the merged parts and the last one" "3" "$(grep -c '^- Part [0-9]* of 10' <<<"$notes")"
+eq "the notes link the PR of a merged part" "- Part 1 of 10: CI, [#11](https://github.com/$GITHUB_REPOSITORY/pull/11)" "$(grep '^- Part 1 of' <<<"$notes")"
+eq "the notes end with the part of the tag" "- Part 10 of 10: qa → production, with the tag and the Release" "$(grep '^- Part 10 of' <<<"$notes")"
+
+[ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
+echo "All release part checks passed."

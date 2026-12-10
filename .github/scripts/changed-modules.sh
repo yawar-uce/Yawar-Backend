@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Monorepo (YAW-224): which modules a change touches, so CI and the deployment work only on them.
+#
+#   Shared inputs (root pom.xml, .mvn/, mvnw, yawar-platform/) touch every Java module.
+#   <module>/ touches that module (every top-level folder with a pom.xml).
+#   deploy/ad/ touches the samba-ad image.
+#   Anything else (docs, Helm, Terraform, workflows) touches no module: nothing is rebuilt.
+#
+# Usage: changed-modules.sh --maven  <base> [head]   comma list for "mvnw -pl" ("" = none, "ALL" = full build)
+#        changed-modules.sh --images <base> [head]   one image module per line (the names of build-images.sh --list)
+#        changed-modules.sh --stack  <base> [head]   "true" when the e2e/load stack must be started again
+# An empty, all-zero or unknown <base> (first push, force push, new branch) means "everything changed".
+set -euo pipefail
+
+mode=${1:?usage: $0 --maven|--images|--stack <base> [head]}
+base=${2:-}
+head=${3:-HEAD}
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -t java_modules < <(for p in */pom.xml; do dirname "$p"; done)
+shared='^(pom\.xml|mvnw|mvnw\.cmd|\.mvn/|yawar-platform/)'
+
+all=false
+if [ -z "$base" ] || [[ $base =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  all=true
+  files=""
+else
+  files=$(git diff --name-only "$base" "$head")
+fi
+touched() { [ "$all" = true ] || grep -qE "$1" <<<"$files"; }
+
+case $mode in
+  --maven)
+    if [ "$all" = true ] || grep -qE '^(pom\.xml|mvnw|mvnw\.cmd|\.mvn/)' <<<"$files"; then echo ALL; exit 0; fi
+    changed=()
+    for m in "${java_modules[@]}"; do
+      if touched "^$m/"; then changed+=("$m"); fi
+    done
+    (IFS=,; echo "${changed[*]}")
+    ;;
+  --images)
+    script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    while read -r m; do
+      [ -n "$m" ] || continue
+      # if/then, never "touched && echo": when the last module did not change, "&&" would leave the loop (and the
+      # script) with status 1 and callers such as resolve-image-tags.sh would read it as "nothing changed".
+      if [ "$m" = samba-ad ]; then
+        if touched '^deploy/ad/'; then echo "$m"; fi
+      elif touched "$shared" || touched "^$m/"; then
+        echo "$m"
+      fi
+    done < <("$script_dir/build-images.sh" --list)
+    ;;
+  --stack)
+    if touched "$shared|^(deploy/local/|deploy/keycloak/|e2e-tests/|load-tests/|Makefile|build\.mk|\.github/workflows/ci\.yml|\.github/scripts/(e2e-|build-stack))" ||
+      touched "^($(IFS='|'; echo "${java_modules[*]}"))/"; then echo true; else echo false; fi
+    ;;
+  *) echo "usage: $0 --maven|--images|--stack <base> [head]" >&2; exit 2 ;;
+esac
+exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"
