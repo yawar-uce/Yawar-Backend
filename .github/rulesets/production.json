@@ -38,9 +38,6 @@
           },
           {
             "context": "branch-guard"
-          },
-          {
-            "context": "professor-approval"
           }
         ]
       }

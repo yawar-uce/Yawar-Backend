@@ -11,7 +11,7 @@ feature/YAW-xx-name ──PR──▶ dev ──PR──▶ qa ──PR──▶
 |---|---|---|---|
 | `dev` | team | PR, `ci` + `branch-guard` green, Jira key and commit/PR format (see below) | In DEV |
 | `qa` | team | PR only from `dev`, `ci` + `branch-guard` green | QA |
-| `production` | **@JuanGuevara90** approves | PR only from `qa` (the first promotion also takes `release/production-<n>`, see below), `professor-approval` check (his approval on the latest commit), QA report | Done |
+| `production` | **@JuanGuevara90** approves | PR only from `qa` (the first promotion also takes `release/production-<n>`, see below), his approval on the latest commit (blocked by the branch ruleset in GitHub, not by a CI check), QA report | Done |
 
 Direct pushes, force pushes and deletion are blocked on the three branches.
 
@@ -175,6 +175,7 @@ branch and push with `--force-with-lease`.
 Requires the **GitHub for Jira** app and GitHub environments named `dev`, `qa`, `production`.
 
 ## Professor approval (qa → production only)
-The `production-approval` workflow runs only on PRs targeting `production`:
-it requests @JuanGuevara90's review and the required check `professor-approval`
-passes only when he has approved the latest commit. PRs to `dev` and `qa` never notify him.
+The `production-approval` workflow runs only on PRs targeting `production`: it requests @JuanGuevara90's review.
+The approval is not a check of `ci`: the `production` ruleset of GitHub (`.github/rulesets/production.json`) requires
+1 approving review of the latest push and dismisses stale reviews, so the PR cannot be merged until he approves, and every
+other check stays green. PRs to `dev` and `qa` never notify him.
