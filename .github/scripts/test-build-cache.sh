@@ -17,6 +17,12 @@ for workflow in .github/workflows/ci.yml .github/workflows/deploy.yml; do
 done
 [ "$total" -gt 0 ] || fail "no buildx-stack cache key found"
 
+# The Maven jobs of ci and the qa tests of deploy retry the downloads that Maven Central answers with 429.
+for workflow in .github/workflows/ci.yml .github/workflows/deploy.yml; do
+  grep -qE '^  MAVEN_ARGS: -Daether\.connector\.http\.retryHandler\.count=6$' "$workflow" ||
+    fail "$workflow: set MAVEN_ARGS with retryHandler.count=6 at the top of the workflow"
+done
+
 for dockerfile in */Dockerfile; do
   grep -q 'mvnw' "$dockerfile" || continue
   grep -qE '^FROM [^ ]+-jdk[^ ]*@sha256:[0-9a-f]{64} AS build' "$dockerfile" ||

@@ -12,6 +12,11 @@ permissions:
   actions: read            # wait for ci, find the verified qa run, download its images
   pull-requests: read      # which pull request brought the commit to production (the promotion in parts)
 
+# Maven Central answers 429 to busy runner addresses, mostly on a run without a warm ~/.m2 (a PR to qa or production
+# builds every module): 6 retries per download instead of 3, 5 s longer each time (the Dockerfiles do the same).
+env:
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+
 concurrency:
   group: deploy-${{ github.ref_name }}
   cancel-in-progress: false
