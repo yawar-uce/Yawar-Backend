@@ -42,8 +42,10 @@ The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows
 - `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
   successful qa deployment), runs the tests of the modules of that part, and the required `ci` gate needs them to pass
   (`release-parts.sh test-jobs <n>`): 1 = the `test-*.sh` scripts, contracts, gitleaks and Trivy; 2 = Terraform;
-  3 = api-gateway; 4 = config-server, discovery-service and the Keycloak realm checks; 5 = yawar-platform;
-  6 = `helm template` and the Keycloak realm checks; 7 = ms-donors (`-pl ms-donors -am`). The summary of the gate says
+  3 = api-gateway; 4 = config-server, discovery-service, `test_realm.py` (idp-mock) and `test_federation.py` (Samba AD);
+  5 = yawar-platform; 6 = `helm template`, `test_realm.py` and `test_federation.py`; 7 = ms-donors (`-pl ms-donors -am`).
+  Parts 3 to 7 also run `e2e` and `load (k6)` on the qa commit; in parts 1 and 2 they end green with "no aplica" (no job
+  is skipped). The summary of the gate says
   `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
   nothing again. Part 8 (from `qa`) runs the whole `ci`.
 - `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa

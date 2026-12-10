@@ -88,11 +88,14 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           RELEASE_PART: ${{ needs.scope.outputs.release_part }}
+          PART_JOBS: ${{ needs.scope.outputs.part_jobs }}
         run: |
-          # A part of the promotion to production without Java modules (1, 2, 6): nothing to select; the test jobs
-          # still run (and end green) so that none is skipped.
+          # A part of the promotion to production without Java modules (1, 2, 6): no Maven module to select. The e2e and
+          # load jobs run on the qa commit when the part lists them (6), otherwise they end green with "no aplica".
           if [ "$RELEASE_PART" = true ] && [ -z "$PART_MODULES" ]; then
-            { echo "maven="; echo "images="; echo "stack=false"; } >> "$GITHUB_OUTPUT"
+            stack=false
+            if [[ $PART_JOBS == *,e2e,* ]]; then stack=true; fi
+            { echo "maven="; echo "images="; echo "stack=$stack"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # A part of the promotion to production tests the modules of the part (-pl, -am), and the e2e and load tests
@@ -466,14 +469,14 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-platform-release.sh
 
-  # Parts 4 and 6 of the promotion to production, on the qa commit: the Keycloak realm checks (test_realm.py) against
-  # Keycloak, PostgreSQL and Mailpit from the compose stack, with random secrets. The Active Directory checks
-  # (test_federation.py) need Samba AD and the lab CA: here the file only has to compile.
+  # Parts 4 and 6 of the promotion to production, on the qa commit: the Keycloak realm checks (test_realm.py, with the
+  # idp-mock profile) and the Active Directory federation checks (test_federation.py against Samba AD and its lab CA),
+  # from the compose stack with random secrets.
   keycloak:
     name: keycloak
     needs: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       RUN: ${{ contains(needs.scope.outputs.part_jobs, ',keycloak,') }}
     steps:
@@ -491,23 +494,42 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/e2e-env.sh
 
-      - name: Start PostgreSQL, Keycloak and Mailpit
+      # idp-mock stands in for Google in test_realm.py; samba-ad is the domain controller of the federation checks.
+      - name: Start PostgreSQL, Keycloak, Mailpit, idp-mock and Samba AD
         if: ${{ env.RUN == 'true' }}
         run: |
-          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
-            up -d --wait --wait-timeout 300 postgres keycloak mailpit
+          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile ad --profile idp-mock \
+            up -d --build --wait --wait-timeout 600 postgres keycloak mailpit idp-mock samba-ad
 
       - name: Import the Keycloak realm
         if: ${{ env.RUN == 'true' }}
         run: make keycloak-import
 
-      - name: Realm checks (test_realm.py)
+      - name: Realm checks (test_realm.py, with idp-mock)
         if: ${{ env.RUN == 'true' }}
         run: make keycloak-check
 
-      - name: The AD federation checks compile
+      # The lab CA is trusted by Keycloak when it starts, so Keycloak restarts after `make ad-cert`; then the realm is
+      # imported again with the AD provider on (bind password of svc.keycloak from the seed, masked, never printed).
+      - name: Seed Samba AD and trust its CA
         if: ${{ env.RUN == 'true' }}
-        run: python3 -I -m py_compile deploy/keycloak/test_federation.py
+        run: |
+          make ad-seed
+          make ad-cert
+          bind=$(sed -n 's/^SVC_KEYCLOAK=//p' deploy/ad/.secrets/passwords.env | head -n1)
+          [ -n "$bind" ] || { echo "no password for svc.keycloak in the AD seed"; exit 1; }
+          echo "::add-mask::$bind"
+          sed -i -e 's/^KC_AD_ENABLED=.*/KC_AD_ENABLED=true/' -e "s/^KC_AD_BIND_PASSWORD=.*/KC_AD_BIND_PASSWORD=$bind/" deploy/local/.env
+          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml restart keycloak
+          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml up -d --wait --wait-timeout 300 keycloak
+
+      - name: Import the Keycloak realm with the AD provider
+        if: ${{ env.RUN == 'true' }}
+        run: make keycloak-import
+
+      - name: Active Directory federation checks (test_federation.py, Samba AD)
+        if: ${{ env.RUN == 'true' }}
+        run: make ad-federation-check
 
       - name: Stop the stack and delete its volumes
         if: ${{ env.RUN == 'true' && (always()) }}
@@ -518,10 +540,11 @@ jobs:
 
   # Gate: the required status check `ci` (rulesets). It passes only when security, unit and functional all passed;
   # `if: always()` makes it report a failure instead of being skipped when one of them fails (a skipped required check
-  # would count as passed). `e2e` is reported on its own and is not part of the gate yet.
-  # Part 1..7 of the promotion to production: it requires the jobs that test that part (release-parts.sh test-jobs).
+  # would count as passed). `e2e` and `load` are not part of the gate of a normal run (it only waits for them).
+  # Part 1..7 of the promotion to production: it requires the jobs that test that part (release-parts.sh test-jobs),
+  # e2e and load (k6) among them.
   ci:
-    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak]
+    needs: [scope, security, unit, functional, terraform, contracts, helm, keycloak, e2e, load]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -547,12 +570,14 @@ jobs:
           CONTRACTS: ${{ needs.contracts.result }}
           HELM: ${{ needs.helm.result }}
           KEYCLOAK: ${{ needs.keycloak.result }}
+          E2E: ${{ needs.e2e.result }}
+          LOAD: ${{ needs.load.result }}
         run: |
           [ "$SCOPE" = success ] || { echo "The scope job did not succeed ($SCOPE)"; exit 1; }
           if [ -n "$TEST_PART" ]; then
             # Parts 1 to 7 of the promotion to production: the jobs that test the part, on the qa commit.
             .github/scripts/release-parts.sh part-gate "$PART_JOBS" security="$SECURITY" contracts="$CONTRACTS" \
-              terraform="$TERRAFORM" unit="$UNIT" functional="$FUNCTIONAL" helm="$HELM" keycloak="$KEYCLOAK" ||
+              terraform="$TERRAFORM" unit="$UNIT" functional="$FUNCTIONAL" helm="$HELM" keycloak="$KEYCLOAK" e2e="$E2E" load="$LOAD" ||
               { echo "### ci gate: the tests of part $TEST_PART on qa $QA_SHA failed (jobs: ${PART_JOBS//,/ })" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
             echo "pruebas ejecutadas sobre qa $QA_SHA, módulos de la parte $TEST_PART" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -588,11 +613,16 @@ jobs:
       checks: write            # the "e2e results" check (dorny/test-reporter)
     env:
       RUN: ${{ needs.changes.outputs.stack == 'true' }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
-          echo '### e2e: sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$TEST_PART" ]; then
+            echo "### e2e: no aplica en la parte $TEST_PART de la promoción a producción (el job no se omite)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### e2e: sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # The qa commit in the parts of the promotion to production; this commit otherwise.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -699,11 +729,16 @@ jobs:
       checks: write            # the "load (k6) results" check (dorny/test-reporter)
     env:
       RUN: ${{ needs.changes.outputs.stack == 'true' }}
+      TEST_PART: ${{ needs.scope.outputs.test_part }}
     steps:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
-          echo '### load (k6): sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$TEST_PART" ]; then
+            echo "### load (k6): no aplica en la parte $TEST_PART de la promoción a producción (el job no se omite)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### load (k6): sin cambios en el stack: no hay nada que probar en este cambio (el job no se omite)' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # The qa commit in the parts of the promotion to production; this commit otherwise.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

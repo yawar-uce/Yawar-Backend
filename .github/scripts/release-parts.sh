@@ -79,23 +79,19 @@ verify_paths() {
   fi
 }
 
-# part, ci jobs that test it (ci.yml), Maven modules that it tests (-pl <modules> -am)
-part_tests() {
-  printf %st%st%sn     1 ,security,contracts,      2 ,terraform,      3 ,unit,functional, api-gateway     4 ,unit,functional,keycloak, config-server,discovery-service     5 ,unit,functional, yawar-platform     6 ,helm,keycloak,      7 ,unit,functional, ms-donors
-}
-
-# What ci runs on qa for parts 1 to 7 (YAW-29): part, ci jobs, Maven modules. `unit` and `functional` run
-# `mvnw -pl <modules> -am verify`; the other jobs are the ones of ci.yml with the same name (helm = test-platform-release.sh,
-# keycloak = test_realm.py against Keycloak from the compose stack).
+# What ci runs on qa for parts 1 to 7 (YAW-29): part, ci jobs (ids of ci.yml), Maven modules. `unit` and `functional` run
+# `mvnw -pl <modules> -am verify`; `e2e` and `load` (k6) run the stack built from the qa commit; helm = test-platform-release.sh;
+# keycloak = test_realm.py (idp-mock) and the Samba AD federation checks. A job that is not in the list of a part still
+# ends green, with "no aplica" in its summary (no job is skipped).
 part_tests() {
   printf '%s\t%s\t%s\n' \
     1 ,security,contracts, - \
     2 ,terraform, - \
-    3 ,unit,functional, api-gateway \
-    4 ,unit,functional,keycloak, config-server,discovery-service \
-    5 ,unit,functional, yawar-platform \
-    6 ,helm,keycloak, - \
-    7 ,unit,functional, ms-donors
+    3 ,unit,functional,e2e,load, api-gateway \
+    4 ,unit,functional,e2e,load,keycloak, config-server,discovery-service \
+    5 ,unit,functional,e2e,load, yawar-platform \
+    6 ,helm,keycloak,e2e,load, - \
+    7 ,unit,functional,e2e,load, ms-donors
 }
 
 part_test_field() { # <n> <field 2|3>
