@@ -7,11 +7,18 @@
 # The plan is recomputed from what production does not have yet, so it follows qa when a fix lands and its numbers go on from
 # the parts already merged (a commit "🚀 release(production): part <n> of <N> — ..." or a merged release/production-<n>).
 # Parts are planned up to PLAN_FILES (48) files, the margin absorbs the small fixes that qa receives while they are sent
-# one at a time; a part never has more than MAX_FILES (50), and branch-guard refuses it otherwise.
+# one at a time; a part never has more than MAX_FILES (50), and branch-guard refuses it otherwise. A Java module is not split
+# between two parts when a cut between modules is close to the even one; one that is bigger than a part (api-gateway,
+# yawar-platform, ms-donors) is split, and then every part that carries a piece of it runs the tests of the module.
+#
+# What each part tests depends only on its files (test-plan): see release-ci.yml and docs/BRANCHING.md.
 #
 # Usage: release-parts.sh list                   <part> <files> <deploy> <contents>, one line per part still to send
+#        release-parts.sh files <n>              the files of part n, one per line
 #        release-parts.sh count                  the same as a table (make release-parts)
 #        release-parts.sh create <n>             local branch release/production-<n>, no commit, no push
+#        release-parts.sh update <n>             on release/production-<n>: stage what makes it part <n> of the current plan
+#                                                (qa changed after the part was cut), without rewriting history
 #        release-parts.sh title <n>              "🚀 release(production): part <n> of <N> — <contents>"
 #        release-parts.sh verify [head]          branch-guard: at most 50 files differ from production, all of them are
 #                                                the ones of qa, and qa has a successful deployment
@@ -23,19 +30,20 @@
 #        release-parts.sh ci-part <event> <base> <head> <head repo>
 #                                                n when ci tests part n on qa, otherwise nothing
 #        release-parts.sh pr-files <pr>          the files of a pull request
-#        release-parts.sh test-jobs              ci jobs that test the files on stdin, as ",job,job,"
-#        release-parts.sh test-modules           Maven modules (-pl) that those files touch, empty when none
+#        release-parts.sh test-plan              (files on stdin) the jobs that test them, as the JSON matrix of release-ci.yml
+#        release-parts.sh scripts-tests <unit|functional>   the shell tests of .github/scripts of that kind, "<name>::<command>"
+#        release-parts.sh not-applicable         (files on stdin) why unit, functional, e2e or load do not apply to them
+#        release-parts.sh evidence <pr> [sha]    the "Test evidence" table of a part, from the results checks of the commit
 #        release-parts.sh verify-paths <mode> <pr>   pathspecs a qa run must have unchanged to verify what a deployment does
 #        release-parts.sh platform-helm-args     Helm arguments of the platform deployment (ms-donors and the web at 0 replicas)
 #        release-parts.sh qa-sha                 the commit of origin/qa the parts are cut from (needs a successful deployment)
-#        release-parts.sh part-gate <jobs> <job>=<result>...
-#                                                fails unless every job of the list succeeded (the `ci` gate of a part)
 # Env: GH_TOKEN, GITHUB_REPOSITORY (verify, mode, pr-files). Tests: GH (command of gh), QA_REF, PRODUCTION_REF, NO_FETCH.
 set -euo pipefail
 
 QA=${QA_REF:-origin/qa}
 PRODUCTION=${PRODUCTION_REF:-origin/production}
 MAX_FILES=50
+MIN_FILES=40
 PLAN_FILES=48
 read -ra gh <<<"${GH:-gh}"
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -66,7 +74,7 @@ group_prefixes() { groups | awk -F'\t' -v k="$1" '$2 == k {print $5}'; }
 
 changed() { git -c core.quotepath=off diff --name-only --no-renames "$PRODUCTION" "$QA" "$@"; }
 
-# "<group index>\t<path>" for the paths on stdin.
+# "<group index>\t<path>\t<index of its prefix in the group>" for the paths on stdin.
 classify() {
   G=$(groups) awk '
     BEGIN {
@@ -83,7 +91,7 @@ classify() {
         for (j = 1; j <= np[i]; j++) {
           p = prefix[i, j]
           if ((p == "." && index($0, "/") == 0) || p == "*" || (p != "." && substr($0, 1, length(p)) == p)) {
-            print idx[i] "\t" $0
+            print idx[i] "\t" $0 "\t" j
             next
           }
         }
@@ -101,7 +109,9 @@ merged_parts() {
 }
 
 # PLAN: "<part>\t<group>\t<path>" for every file production lacks, M parts already in production, N the last part, TOTAL files.
-# The files are in the order of the groups and cut in k = ceil(total / 48) parts of about the same size.
+# The files are in the order of the groups and of the folders of each group (a module is one unit), and cut in
+# k = ceil(total / 48) parts of 40 to 50 files with about the same size. A cut falls between two units (a module is not split
+# between two parts) whenever one is close enough to the even cut; a unit that does not fit (api-gateway, ms-donors) is split.
 PLAN=
 M=0
 N=0
@@ -111,16 +121,37 @@ load_plan() {
   PLAN_LOADED=1
   M=$(merged_parts)
   local stream k
-  stream=$(changed | classify | LC_ALL=C sort -t$'\t' -k1,1n -k2)
+  stream=$(changed | classify | LC_ALL=C sort -t$'\t' -k1,1n -k3,3n -k2,2)
   TOTAL=$(grep -c . <<<"$stream" || true)
   N=$M
   PLAN=
   [ "$TOTAL" -gt 0 ] || return 0
   k=$(((TOTAL + PLAN_FILES - 1) / PLAN_FILES))
   N=$((M + k))
-  PLAN=$(awk -F'\t' -v m="$M" -v k="$k" -v t="$TOTAL" '
-    BEGIN { base = int(t / k); extra = t % k; i = 1; used = 0; size = base + (extra >= 1 ? 1 : 0) }
-    { if (used >= size) { i++; used = 0; size = base + (extra >= i ? 1 : 0) } used++; print (m + i) "\t" $0 }' <<<"$stream")
+  PLAN=$(awk -F'\t' -v m="$M" -v k="$k" -v t="$TOTAL" -v lowest="$MIN_FILES" -v highest="$MAX_FILES" '
+    { group[NR] = $1; path[NR] = $2; unit = $1 "." $3; if (NR > 1 && unit != last) boundary[NR - 1] = 1; last = unit }
+    END {
+      boundary[t] = 1
+      prev = 0
+      for (i = 1; i <= k; i++) {
+        if (i == k) { cut[i] = t; break }
+        target = int(i * t / k + 0.5)
+        lo = prev + lowest; hi = prev + highest
+        # what is left must still fit in the parts that are left
+        if (lo < t - (k - i) * highest) lo = t - (k - i) * highest
+        if (hi > t - (k - i) * lowest) hi = t - (k - i) * lowest
+        if (lo > hi) { lo = target; hi = target }
+        pick = 0
+        for (d = 0; d <= highest && !pick; d++) {
+          if (target - d >= lo && target - d <= hi && boundary[target - d]) pick = target - d
+          else if (target + d >= lo && target + d <= hi && boundary[target + d]) pick = target + d
+        }
+        if (!pick) pick = (target < lo ? lo : (target > hi ? hi : target))
+        cut[i] = pick; prev = pick
+      }
+      part = 1
+      for (n = 1; n <= t; n++) { while (n > cut[part]) part++; print (m + part) "\t" group[n] "\t" path[n] }
+    }' <<<"$stream")
 }
 
 part_files() { awk -F'\t' -v n="$1" '$1 == n {print $3}' <<<"$PLAN"; }
@@ -199,6 +230,31 @@ create() {
   echo "Next: review, git commit -S -m '$(title "$1")', git push -u origin $branch, open the PR to production."
 }
 
+# Makes release/production-<n> the part n of the plan again after qa changed (a fix), with a new commit: what the branch
+# has and the part does not goes back to production's version, what the part has is taken from qa. History is not rewritten.
+update() {
+  load_plan
+  [[ ${1:-} =~ ^[1-9][0-9]*$ ]] || die "usage: $0 update <n>"
+  [ "$(git branch --show-current)" = "release/production-$1" ] || die "switch to release/production-$1 first"
+  [ "$1" -gt "$M" ] && [ "$1" -lt "$N" ] || die "part $1 is not a branch of the plan (parts $((M + 1)) to $((N - 1)))"
+  git diff --quiet && git diff --cached --quiet || die "the working tree has changes: commit or stash them first"
+  [ -n "${NO_FETCH:-}" ] || git fetch -q origin qa production
+  local want have f
+  want=$(part_files "$1")
+  have=$(git -c core.quotepath=off diff --name-only --no-renames "$PRODUCTION" HEAD)
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    grep -qxF -- "$f" <<<"$want" && continue
+    if git cat-file -e "$PRODUCTION:$f" 2>/dev/null; then GIT_LITERAL_PATHSPECS=1 git checkout "$PRODUCTION" -- "$f"; else GIT_LITERAL_PATHSPECS=1 git rm -q -- "$f"; fi
+  done <<<"$have"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if git cat-file -e "$QA:$f" 2>/dev/null; then GIT_LITERAL_PATHSPECS=1 git checkout "$QA" -- "$f"; else GIT_LITERAL_PATHSPECS=1 git rm -q --ignore-unmatch -- "$f"; fi
+  done <<<"$want"
+  echo "release/production-$1: $(git diff --cached --name-only | grep -c . || true) files changed to match part $1 of $N from $QA."
+  echo "Next: review, git commit -S, git push origin release/production-$1 (no force: it is one more commit)."
+}
+
 verify() {
   local head=${1:-HEAD} files different run
   mapfile -d '' -t files < <(GIT_LITERAL_PATHSPECS=1 git diff --name-only --no-renames -z "$PRODUCTION" "$head")
@@ -256,48 +312,110 @@ ci_part() { # <event> <base> <head> <head repository>
 
 pr_files() { "${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/pulls/${1:?usage: $0 pr-files <pr>}/files" --paginate --jq '.[].filename'; }
 
-# Maven modules (-pl) the files touch: a top-level folder that has a pom.xml in qa (e2e-tests runs in its own job).
-test_modules() {
-  local d out=""
-  while IFS= read -r d; do
-    [ "$d" != e2e-tests ] || continue
-    if git cat-file -e "$QA:$d/pom.xml" 2>/dev/null; then out+="${out:+,}$d"; fi
-  done < <(awk -F/ 'NF > 1 {print $1}' | LC_ALL=C sort -u)
-  echo "$out"
-}
-
-# What a part tests is chosen by what it touches, not by its number: ci jobs as ",job,job," (ids of ci.yml). `unit` and
-# `functional` run `mvnw -pl <modules> -am verify`; `e2e` and `load` (k6) run the stack built from the qa commit; helm is
-# test-platform-release.sh; keycloak is test_realm.py (idp-mock) and the Samba AD federation checks. A job that is not
-# in the list still ends green, with "no aplica" in its summary (no job is skipped).
-test_jobs() {
-  local files modules jobs=,
+# What a part tests: only the tests of the code it carries, on the verified qa commit (release-ci.yml). Reads the files of the
+# part on stdin and prints the jobs as a JSON array for the matrix of that workflow, one object per job that applies, in the
+# order unit, functional, contracts, terraform, local stack, kind, e2e, load (k6), n8n, ad, helm, keycloak:
+#   .github/                       unit (test-*.sh) and functional (the ones with real services: PostgreSQL, build cache, parts)
+#   <module>/ (a Java module)      unit, functional (IT, acceptance, contracts) of that module, with -pl
+#   docs/openapi, docs/asyncapi    contracts (lint)
+#   infra/terraform                terraform (fmt, validate, terraform test)
+#   deploy/local, deploy/kind      local stack, kind (smoke tests)
+#   api-gateway, config-server,
+#   discovery-service, ms-donors,
+#   e2e-tests                      e2e (the suite through the gateway, on the stack built from qa)
+#   api-gateway, ms-donors,
+#   load-tests                     load (k6), the gate profile
+#   deploy/n8n, deploy/ad,
+#   deploy/helm, deploy/keycloak   n8n, ad, helm, keycloak (their checks against the real services)
+# A job that does not apply is not in the list. A part that carries nothing with tests gets the job "none", which fails.
+test_plan() {
+  local files mods="" m ci=false jobs=()
   files=$(cat)
-  modules=$(test_modules <<<"$files")
-  if grep -qE '^(\.github/|\.mvn/|docs/|load-tests/|[^/]+$)' <<<"$files"; then jobs+=security,contracts,; fi
-  if grep -qE '^(infra/|deploy/aws/|deploy/kind/|deploy/local/)' <<<"$files"; then jobs+=terraform,; fi
-  if [ -n "$modules" ]; then jobs+=unit,functional,; fi
-  if grep -qE '^deploy/helm/' <<<"$files"; then jobs+=helm,; fi
-  if grep -qE '^deploy/(keycloak|ad)/' <<<"$files"; then jobs+=keycloak,; fi
-  if [ -n "$modules" ] || grep -qE '^(deploy/(helm|keycloak|local)/|e2e-tests/|load-tests/)' <<<"$files"; then jobs+=e2e,load,; fi
-  [ "$jobs" != , ] || jobs=,security,
-  echo "$jobs"
+  has() { grep -qE "$1" <<<"$files"; }
+  for m in yawar-platform config-server discovery-service api-gateway ms-donors; do
+    if has "^$m/"; then mods+="${mods:+,}$m"; fi
+  done
+  if has '^\.github/'; then ci=true; fi
+  json() { printf '{"kind":"%s","name":"%s","modules":"%s","scripts":"%s"}' "$1" "$2" "${3:-}" "${4:-false}"; }
+  if [ -n "$mods" ] || [ "$ci" = true ]; then
+    jobs+=("$(json unit unit "$mods" "$ci")" "$(json functional functional "$mods" "$ci")")
+  fi
+  if has '^docs/(openapi|asyncapi)/'; then jobs+=("$(json contracts contracts)"); fi
+  if has '^infra/terraform/'; then jobs+=("$(json terraform terraform)"); fi
+  if has '^deploy/local/'; then jobs+=("$(json local 'local stack')"); fi
+  if has '^deploy/kind/'; then jobs+=("$(json kind kind)"); fi
+  if has '^(api-gateway|config-server|discovery-service|ms-donors|e2e-tests)/'; then jobs+=("$(json e2e e2e)"); fi
+  if has '^(api-gateway|ms-donors|load-tests)/'; then jobs+=("$(json load 'load (k6)')"); fi
+  if has '^deploy/n8n/'; then jobs+=("$(json n8n n8n)"); fi
+  if has '^deploy/ad/'; then jobs+=("$(json ad ad)"); fi
+  if has '^deploy/helm/'; then jobs+=("$(json helm helm)"); fi
+  if has '^deploy/keycloak/'; then jobs+=("$(json keycloak keycloak)"); fi
+  [ ${#jobs[@]} -gt 0 ] || jobs+=("$(json none 'no tests apply')")
+  local IFS=,
+  echo "[${jobs[*]}]"
 }
 
-# The `ci` gate of a part: every job that tests it must have succeeded (a skipped one counts as failed).
-part_gate() { # <,job,job,> <job>=<result>...
-  local jobs=${1:-} pair job result failed=0
-  shift
-  for job in ${jobs//,/ }; do
-    result=missing
-    for pair in "$@"; do [ "${pair%%=*}" = "$job" ] && result=${pair#*=}; done
-    if [ "$result" != success ]; then
-      echo "The job $job of this part did not succeed ($result)" >&2
-      failed=1
+# The shell tests of .github/scripts as "<name>::<command>" for junit-cases.sh: the unit ones need nothing but the scripts and
+# the tools of the runner, the functional ones use real services (PostgreSQL in Docker) or the git history of the repository.
+scripts_tests() { # unit | functional
+  local s
+  case ${1:-} in
+    unit)
+      for s in check-executable-scripts test-blood-key test-image-tags test-platform-release test-require-tests; do
+        echo "$s::.github/scripts/$s.sh"
+      done ;;
+    functional)
+      for s in test-db-backup test-build-cache test-release-parts; do echo "$s::.github/scripts/$s.sh"; done ;;
+    *) die "usage: $0 scripts-tests unit|functional" ;;
+  esac
+}
+
+# Why a kind of test does not apply to a part, for the "Test evidence" table of its pull request.
+not_applicable() { # <unit|functional|contracts|e2e|load>  (files on stdin)
+  local files
+  files=$(cat)
+  has() { grep -qE "$1" <<<"$files"; }
+  if has '^infra/terraform/'; then echo "infrastructure code, covered by terraform test"
+  elif has '^yawar-platform/'; then echo "library, it serves no traffic"
+  elif has '^\.github/'; then echo "CI code, it serves no traffic (its shell tests are the unit and functional ones)"
+  elif has '^deploy/(helm|keycloak|n8n|ad|local|kind)/'; then echo "deployment code, checked against the real service (see the other checks)"
+  elif has '^(docs|load-tests)/'; then echo "documentation and load profiles, no code of this kind"
+  else echo "no code of this kind in this part"; fi
+}
+
+# The "Test evidence" table of the pull request of a part: what each kind of test ran, from the "<job> results" checks of
+# <sha> (or what will run, without one), and why a kind does not apply. Needs GH_TOKEN and GITHUB_REPOSITORY.
+evidence() { # <pr> [sha]
+  local pr=${1:?usage: $0 evidence <pr> [sha]} sha=${2:-} files plan runs="" row what name title n other=""
+  files=$(pr_files "$pr")
+  plan=$(test_plan <<<"$files")
+  if [ -n "$sha" ]; then
+    runs=$("${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/commits/$sha/check-runs?per_page=100" \
+      --jq '.check_runs[] | "\(.name)\t\(.output.title // "")"')
+  fi
+  tests_of() { # <job name> -> "ran N tests" | "runs in this pull request"
+    title=$(awk -F'\t' -v n="$1 results" '$1 == n {print $2; exit}' <<<"$runs")
+    if [ -z "$title" ]; then echo "runs in this pull request"; return; fi
+    n=$(grep -oE '[0-9]+ (passed|failed|skipped)' <<<"$title" | awk '{s += $1} END {print s + 0}')
+    echo "ran $n tests ($title)"
+  }
+  echo "| Tests | Evidence |"
+  echo "|---|---|"
+  for row in "unit:unit" "functional:functional" "contracts:contracts" "e2e:e2e" "load:load (k6)"; do
+    what=${row%%:*}
+    name=${row#*:}
+    if grep -q "\"kind\":\"$what\"" <<<"$plan"; then
+      echo "| $what | $(tests_of "$name") |"
+    else
+      echo "| $what | not applicable: $(not_applicable <<<"$files") |"
     fi
   done
-  [ -n "${jobs//,/}" ] || die "no job is required for this part"
-  return $failed
+  for row in "terraform:terraform" "local:local stack" "kind:kind" "n8n:n8n" "ad:ad" "helm:helm" "keycloak:keycloak"; do
+    what=${row%%:*}
+    name=${row#*:}
+    if grep -q "\"kind\":\"$what\"" <<<"$plan"; then other+="${other:+; }$name: $(tests_of "$name")"; fi
+  done
+  echo "| other checks | ${other:-none for this part} |"
 }
 
 # "<head branch> <pr number>" of the pull request release/production-<n> that brought the commit; empty for anything else.
@@ -367,9 +485,11 @@ release_version() {
 
 case ${1:-} in
   list) list ;;
+  files) load_plan; part_files "${2:?usage: $0 files <n>}" ;;
   count) count ;;
   title) title "${2:-}" ;;
   create) create "${2:-}" ;;
+  update) update "${2:-}" ;;
   verify) verify "${2:-HEAD}" ;;
   check-size) check_size "${2:-HEAD}" ;;
   mode) mode "${2:-}" ;;
@@ -377,11 +497,12 @@ case ${1:-} in
   ci-scope) shift; ci_scope "$@" ;;
   ci-part) shift; ci_part "$@" ;;
   pr-files) pr_files "${2:-}" ;;
-  test-jobs) test_jobs ;;
-  test-modules) test_modules ;;
+  test-plan) test_plan ;;
+  scripts-tests) scripts_tests "${2:-}" ;;
+  not-applicable) not_applicable ;;
+  evidence) evidence "${2:-}" "${3:-}" ;;
   verify-paths) verify_paths "${2:-}" "${3:-}" ;;
   platform-helm-args) platform_helm_args ;;
   qa-sha) qa_sha ;;
-  part-gate) shift; part_gate "$@" ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
