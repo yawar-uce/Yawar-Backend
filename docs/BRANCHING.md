@@ -11,48 +11,84 @@ feature/YAW-xx-name ──PR──▶ dev ──PR──▶ qa ──PR──▶
 |---|---|---|---|
 | `dev` | team | PR, `ci` + `branch-guard` green, Jira key and commit/PR format (see below) | In DEV |
 | `qa` | team | PR only from `dev`, `ci` + `branch-guard` green | QA |
-| `production` | **@JuanGuevara90** approves | PR only from `qa` (the first promotion also takes `release/production-<1..7>`, see below), `professor-approval` check (his approval on the latest commit), QA report | Done |
+| `production` | **@JuanGuevara90** approves | PR only from `qa` (the first promotion also takes `release/production-<n>`, see below), `professor-approval` check (his approval on the latest commit), QA report | Done |
 
 Direct pushes, force pushes and deletion are blocked on the three branches.
 
-## First promotion to production, in 8 parts
+## First promotion to production, in parts of 40 to 50 files
 
-`production` is far behind `qa`, so the first promotion goes in 8 small PRs (about 65 files at most each) and one
-tag, `v1.0.0`, at the end. Parts 1 to 7 come from `release/production-<n>`, part 8 is the normal PR `qa → production`.
+`production` is far behind `qa`, so the first promotion goes in several PRs of 40 to 50 files each (never more than 50),
+sent **one at a time**: the next one is opened only when the previous one is merged. There is one tag, `v1.0.0`, and
+one GitHub Release, both on the last part. Every part but the last comes from `release/production-<n>`; the last one is
+the normal PR `qa → production` with what is left.
 
-| Part | Contents | Production runs |
+The parts are not fixed lists: the files that differ between `origin/production` and `origin/qa` are put in this order
+and cut in parts of about the same size (planned up to 48 files, so that a small fix in qa does not push a part over 50):
+
+| Order | Group | Files |
 |---|---|---|
-| 1 | base: `.github`, `.mvn`, root files (`pom.xml`, `mvnw`, `Makefile`…), `docs`, `load-tests` | nothing, it only verifies |
-| 2 | infra: `infra/`, `deploy/aws`, `deploy/local`, `deploy/kind` | Terraform only |
-| 3 | `api-gateway` | nothing, it only verifies |
-| 4 | `config-server`, `discovery-service`, `e2e-tests`, `deploy/n8n`, `deploy/ad` | nothing, it only verifies |
-| 5 | `yawar-platform` | nothing, it only verifies |
-| 6 | `deploy/helm`, `deploy/keycloak` | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
-| 7 | `ms-donors`, first half: `domain`, `application/port`, `infrastructure/persistence` and the Flyway migrations (with their tests; the persistence implements the ports, so the half compiles on its own) | nothing, it only verifies |
-| 8 | everything else: `qa → production` (second half of `ms-donors` and any file not listed above) | the normal flow, then the tag and the Release |
+| 1 | CI: workflows and scripts | `.github/` |
+| 2 | root Maven, docs and load-tests | root files, `.mvn/`, `docs/`, `load-tests/` |
+| 3 | Terraform, local and kind | `infra/`, `deploy/aws/`, `deploy/local/`, `deploy/kind/` |
+| 4 | api-gateway | `api-gateway/` |
+| 5 | config-server, discovery-service and e2e-tests | their folders |
+| 6 | n8n and AD | `deploy/n8n/`, `deploy/ad/` |
+| 7 | yawar-platform | `yawar-platform/` |
+| 8 | Helm and Keycloak | `deploy/helm/`, `deploy/keycloak/` |
+| 9 | ms-donors | `ms-donors/` |
+| 10 | anything else | the rest |
 
-The lists live in `.github/scripts/release-parts.sh` (`make release-parts` shows how many files each part still has).
+A part can hold the end of one group and the start of the next. The last part is whatever is left in `qa`, also at
+most 50 files; when ms-donors needs more room, the plan simply has one more part of ms-donors before it.
+The groups live in `.github/scripts/release-parts.sh`. `make release-parts` lists the parts that are still to send,
+with their number of files, what each one deploys and its contents:
 
-- `make release-part PART=<1..7>` creates the local branch `release/production-<n>` from `origin/production`, brings
-  the part's files with `git checkout origin/qa -- <paths>` and removes what qa removed. It stages, it does not commit
-  or push: review, `git commit -S`, `git push -u origin release/production-<n>` and open the PR to `production`.
-- `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
-  `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and there is no
-  label, input or variable to skip it.
+```
+part   files  deploys   contents
+1 of 10     45  verifies  CI + root Maven, docs and load-tests
+...
+3 of 10     45  terraform Terraform, local and kind + api-gateway
+...
+8 of 10     44  platform  Helm and Keycloak + ms-donors
+10 of 10    44  full + tag ms-donors
+```
+
+Part numbers go on from the parts already in production (a commit `🚀 release(production): part <n> of <N> — …` or a
+merged `release/production-<n>`), so the plan is recomputed from what production still lacks.
+
+**Every part declares what production does with it:**
+
+| Deploys | When | Production runs |
+|---|---|---|
+| verifies | most parts | nothing: it waits for `ci` and checks that a qa run verified those files (no environment approval, no secrets) |
+| `terraform` | the part that carries the **last file** of the Terraform group | Terraform only (needs the lab of account B and the credentials) |
+| `platform` | the part that carries the **last file** of the Helm and Keycloak group | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
+| `full` + tag | the last part, from `qa` | the normal flow, then the tag `v1.0.0` and the Release |
+
+The decision is taken from the files of the part's pull request, not from its number: the group has to be complete in
+the merged commit (identical to `qa`). A part that completes both applies Terraform as part of the platform deployment.
+
+- `make release-part PART=<n>` creates the local branch `release/production-<n>` from `origin/production`, brings the
+  part's files with `git checkout origin/qa -- <file>` and removes what qa removed. It stages, it does not commit or
+  push: review, `git commit -S -m "$(.github/scripts/release-parts.sh title <n>)"`,
+  `git push -u origin release/production-<n>` and open the PR to `production`. The last part is not a branch.
+- `branch-guard` accepts that branch only if **at most 50 files differ from `production`, every one is identical to
+  the one in `origin/qa`** and `origin/qa` has a successful `deploy` run (qa). It runs the script of `origin/qa`, and
+  there is no label, input or variable to skip it. The PR `qa → production` must also have at most 50 files while
+  there is no version tag.
 - `ci` does not build the PR of a part: it checks out the `origin/qa` commit the parts were cut from (the one with a
-  successful qa deployment), runs the tests of the modules of that part, and the required `ci` gate needs them to pass
-  (`release-parts.sh test-jobs <n>`): 1 = the `test-*.sh` scripts, contracts, gitleaks and Trivy; 2 = Terraform;
-  3 = api-gateway; 4 = config-server, discovery-service, `test_realm.py` (idp-mock) and `test_federation.py` (Samba AD);
-  5 = yawar-platform; 6 = `helm template`, `test_realm.py` and `test_federation.py`; 7 = ms-donors (`-pl ms-donors -am`).
-  Parts 3 to 7 also run `e2e` and `load (k6)` on the qa commit; in parts 1 and 2 they end green with "no aplica" (no job
-  is skipped). The summary of the gate says
+  successful qa deployment) and runs the tests of **what the part touches**, not of its number
+  (`release-parts.sh test-jobs`, from the files of the PR): CI, root and docs → the `test-*.sh` scripts, contracts,
+  gitleaks and Trivy; Terraform, local, kind → `terraform`; a Java module → `unit` and `functional`
+  (`-pl <modules> -am`); a module, the chart, Keycloak, `e2e-tests` or `load-tests` → `e2e` and `load (k6)` on the qa
+  commit; `deploy/helm` → `helm template`; `deploy/keycloak` and `deploy/ad` → `test_realm.py` (idp-mock) and
+  `test_federation.py` (Samba AD). Each publishes its results (`unit results`, `functional results`, `e2e results`,
+  `load (k6) results`). A job the part does not need ends green with "no aplica" (no job is skipped). The required `ci`
+  gate needs the jobs of the part to pass and says
   `pruebas ejecutadas sobre qa <sha>, módulos de la parte <n>`. The push that merges a part into `production` tests
-  nothing again. Part 8 (from `qa`) runs the whole `ci`.
-- `deploy` (production) asks which PR brought the commit: parts 1, 3, 4, 5 and 7 only wait for `ci` and check that a qa
-  run verified those files, with no environment approval and no secrets; part 2 applies Terraform and stops; part 6
-  deploys the platform services with the images of that qa run; part 8 is the normal flow (the images of the qa run
-  with the same files).
-- `release` creates no tag or Release for parts 1 to 7. Part 8 gets `v1.0.0`; its notes list the 8 parts.
+  nothing again. The last part (from `qa`) runs the whole `ci`.
+- `release` creates no tag or Release for the parts. The last part gets `v1.0.0`; its notes list the parts.
+- Tests: `.github/scripts/test-release-parts.sh` (plan, guard, deployment mode, tests per part, notes).
 
 ## Commit and PR format
 
