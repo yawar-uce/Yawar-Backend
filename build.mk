@@ -89,6 +89,10 @@ blood-key-new: ## Generate a blood type key for an ENV without data and store it
 release-part: ## Local branch release/production-<PART> (a number of make release-parts): origin/production plus that part's files from origin/qa
 	@.github/scripts/release-parts.sh create "$(PART)"
 
+.PHONY: release-update
+release-update: ## On release/production-<PART>: stage what makes it part <PART> of the current plan after qa changed (one more commit)
+	@.github/scripts/release-parts.sh update "$(PART)"
+
 .PHONY: release-parts
 release-parts: ## The parts still to send with their number of files, what each deploys and its contents (origin/qa against origin/production)
 	@git fetch -q origin qa production
