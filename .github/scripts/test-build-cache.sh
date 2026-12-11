@@ -18,10 +18,13 @@ done
 [ "$total" -gt 0 ] || fail "no buildx-stack cache key found"
 
 # The Maven jobs of ci and the qa tests of deploy retry the downloads that Maven Central answers with 429.
-for workflow in .github/workflows/ci.yml .github/workflows/deploy.yml; do
-  grep -qE '^  MAVEN_ARGS: -Daether\.connector\.http\.retryHandler\.count=6$' "$workflow" ||
-    fail "$workflow: set MAVEN_ARGS with retryHandler.count=6 at the top of the workflow"
+# They also read Central from its mirror (.mvn/ci-settings.xml): the 429 can stay for a runner address whatever the retries.
+for workflow in .github/workflows/ci.yml .github/workflows/release-ci.yml .github/workflows/deploy.yml; do
+  grep -qE '^  MAVEN_ARGS: -s \$\{\{ github\.workspace \}\}/\.mvn/ci-settings\.xml -Daether\.connector\.http\.retryHandler\.count=6$' "$workflow" ||
+    fail "$workflow: set MAVEN_ARGS with the CI settings and retryHandler.count=6 at the top of the workflow"
 done
+grep -q '<mirrorOf>central</mirrorOf>' .mvn/ci-settings.xml || fail ".mvn/ci-settings.xml: mirror Maven Central"
+grep -q 'storage-download.googleapis.com/maven2/' .mvn/ci-settings.xml || fail ".mvn/ci-settings.xml: the mirror is Google's"
 
 for dockerfile in */Dockerfile; do
   grep -q 'mvnw' "$dockerfile" || continue
