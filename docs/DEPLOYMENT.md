@@ -114,9 +114,11 @@ are in the database and are sent again).
    Then, on the node: the donor queue of n8n is bound and consumed, and its workflow is active with the addresses of the
    environment ([deploy/n8n/README.md](../deploy/n8n/README.md#operation)).
 7. **qa-verify** (qa): Active Directory federation (on the node), then, with n8n stopped, API end-to-end tests, load
-   test with 50 users (blocking), then the 100-user and stress tests (up to 300 users), which are reported and do not
-   block; n8n starts again once the outbox is drained and its queue emptied. Then it keeps the images as the artifact `verified-images`
-   (30 days).
+   test with 50 users (blocking); n8n starts again once the outbox is drained and its queue emptied. Then it keeps the
+   images as the artifact `verified-images` (30 days). The 100-user, stress and throughput tests are not part of the
+   deployment: the workflow `stress` runs them by hand (Actions > stress > Run workflow, from the branch `qa`; profiles
+   `stress`, `load`, `rpm1k` and `rpm10k`). It does not change qa, nothing requires it, and it refuses to start while a
+   deployment to qa is running.
 8. Writes the URL and the public IP to the job summary.
 
 ## n8n
