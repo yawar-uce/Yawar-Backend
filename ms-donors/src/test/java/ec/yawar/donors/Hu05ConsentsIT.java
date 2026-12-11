@@ -80,7 +80,7 @@ class Hu05ConsentsIT extends AbstractDonorsIT {
     }
 
     @Test
-    void communicationsAreOffUntilTheDonorOptsInAndGrantingPublishesNothing() throws Exception {
+    void communicationsAreOffUntilTheDonorOptsInAndOnlyTheFirstGrantIsPublished() throws Exception {
         mvc.perform(get("/api/v1/donors/me").with(donorToken(sub)))
                 .andExpect(jsonPath("$.consents[*].purpose").value(contains("DATA_PROCESSING")));
 
@@ -91,10 +91,19 @@ class Hu05ConsentsIT extends AbstractDonorsIT {
                         .value(containsInAnyOrder("DATA_PROCESSING", "COMMUNICATIONS")));
         change("COMMUNICATIONS", true).andExpect(header().string(HttpHeaders.ETAG, "\"1\""));
 
-        // Only what the sign-up wrote: the DonorRegistered and the first eligibility snapshot.
-        assertThat(count("outbox", "aggregate_id = ?", donor)).isEqualTo(2);
+        // What the sign-up wrote (DonorRegistered, first eligibility snapshot) plus one grant: the repeat adds none.
+        assertThat(count("outbox", "aggregate_id = ?", donor)).isEqualTo(3);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.consent.granted' "
+                + "AND aggregate_version = 1 AND payload->>'purpose' = 'COMMUNICATIONS' "
+                + "AND payload->>'policyVersion' IS NOT NULL", donor)).isEqualTo(1);
         assertThat(count("outbox", "aggregate_id = ? AND event_type IN ('donors.donor.registered', "
                 + "'donors.eligibility.changed')", donor)).isEqualTo(2);
+        // The event and the stored consent (and so the export) carry the same instant.
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox o JOIN consent c ON c.donor_id::text = o.aggregate_id "
+                        + "AND c.purpose = 'COMMUNICATIONS' WHERE o.aggregate_id = ? "
+                        + "AND o.event_type = 'donors.consent.granted' "
+                        + "AND (o.payload->>'grantedAt')::timestamptz = c.granted_at")
+                .param(donor).query(Long.class).single()).isEqualTo(1);
         assertThat(count("consent", "donor_id = ?", UUID.fromString(donor))).isEqualTo(2);
     }
 
@@ -110,6 +119,9 @@ class Hu05ConsentsIT extends AbstractDonorsIT {
 
         assertThat(jdbc.sql("SELECT aggregate_version FROM outbox WHERE aggregate_id = ? AND event_type = ?")
                 .params(donor, "donors.consent.revoked").query(Long.class).list()).containsExactlyInAnyOrder(2L, 4L);
+        // Revoke then grant: the grants and the revocations interleave with increasing versions, none repeated.
+        assertThat(jdbc.sql("SELECT aggregate_version FROM outbox WHERE aggregate_id = ? AND event_type = ?")
+                .params(donor, "donors.consent.granted").query(Long.class).list()).containsExactlyInAnyOrder(1L, 3L);
         assertThat(count("consent", "donor_id = ? AND purpose = 'COMMUNICATIONS'", UUID.fromString(donor)))
                 .isEqualTo(2);
     }

@@ -66,11 +66,30 @@ channels:
     messages:
       ProfileCompleted:
         $ref: '#/components/messages/ProfileCompleted'
+  consentGranted:
+    address: donors.consent.granted
+    description: >-
+      The donor granted a consent that was not active, with `POST /api/v1/donors/me/consents` (HU-05, YAW-43); the
+      donor version is incremented in the same transaction and carried as the envelope `aggregateVersion`. Only a
+      real grant is published: a repeated grant, and the `DATA_PROCESSING` consent given at registration, publish
+      nothing (registration is announced by `donors.donor.registered`). A grant after a revocation is a new grant.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsentGranted:
+        $ref: '#/components/messages/ConsentGranted'
   consentRevoked:
     address: donors.consent.revoked
     description: >-
       The donor revoked a consent with `POST /api/v1/donors/me/consents` (HU-05); campaigns and notifications exclude
-      the donor at once. A grant publishes nothing. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
+      the donor at once. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
       every active consent, one message each with its own version; `DATA_PROCESSING` is only revoked that way, carries
       the highest version of the revocations and covers every purpose. The anonymization snapshot of
       `donors.eligibility.changed` is published after them and carries the final donor version (ADR-052).
@@ -133,6 +152,13 @@ operations:
       $ref: '#/channels/profileCompleted'
     messages:
       - $ref: '#/channels/profileCompleted/messages/ProfileCompleted'
+  publishConsentGranted:
+    action: send
+    summary: Publish ConsentGranted (consumers ms-campaigns, ms-notifications)
+    channel:
+      $ref: '#/channels/consentGranted'
+    messages:
+      - $ref: '#/channels/consentGranted/messages/ConsentGranted'
   publishConsentRevoked:
     action: send
     summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications)
@@ -172,6 +198,21 @@ components:
                 const: donors.profile.completed
               payload:
                 $ref: '#/components/schemas/ProfileCompleted'
+    ConsentGranted:
+      name: ConsentGranted
+      title: Consent granted
+      summary: The donor granted a consent that was not active.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: donors.consent.granted
+              payload:
+                $ref: '#/components/schemas/ConsentGranted'
     ConsentRevoked:
       name: ConsentRevoked
       title: Consent revoked
@@ -289,6 +330,24 @@ components:
             type: string
           description: Names of the mandatory fields that were missing before (birthDate, sex), not their values.
         completedAt:
+          type: string
+          format: date-time
+    ConsentGranted:
+      type: object
+      description: Payload of donors.consent.granted (HU-05, YAW-43). Class ec.yawar.donors.domain.ConsentGranted.
+      additionalProperties: false
+      required: [donorId, purpose, policyVersion, grantedAt]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        purpose:
+          $ref: '#/components/schemas/ConsentPurpose'
+        policyVersion:
+          type: string
+          minLength: 1
+          description: Version of the privacy policy the donor accepted.
+        grantedAt:
           type: string
           format: date-time
     ConsentRevoked:

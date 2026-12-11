@@ -676,8 +676,9 @@ paths:
       description: "States the wanted state of a consent (HU-05), so repeating the\
         \ request changes nothing. `COMMUNICATIONS` is opt-in: off until the donor\
         \ grants it. `DATA_PROCESSING` cannot be revoked here, because that means\
-        \ deleting the account. A change moves the profile version, and a revocation\
-        \ publishes `donors.consent.revoked`. No If-Match needed."
+        \ deleting the account. A change moves the profile version and publishes `donors.consent.granted`\
+        \ or `donors.consent.revoked`; repeating a request publishes nothing. No If-Match\
+        \ needed."
       operationId: changeMyConsent
       requestBody:
         content:
