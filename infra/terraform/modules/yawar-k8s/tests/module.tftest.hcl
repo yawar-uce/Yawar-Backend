@@ -66,8 +66,8 @@ run "single_node" {
     error_message = "no bastion; the node is kept running"
   }
   assert {
-    condition     = length(aws_ecr_repository.this) == 8 && contains(keys(aws_ecr_repository.this), "ms-appointments") && contains(keys(aws_ecr_repository.this), "ms-cold-chain") && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
-    error_message = "eight immutable repositories yawar/*, ms-appointments and ms-cold-chain among them"
+    condition     = length(aws_ecr_repository.this) == 9 && contains(keys(aws_ecr_repository.this), "ms-appointments") && contains(keys(aws_ecr_repository.this), "ms-cold-chain") && contains(keys(aws_ecr_repository.this), "coldchain-simulator") && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
+    error_message = "nine immutable repositories yawar/*, ms-appointments, ms-cold-chain and coldchain-simulator among them"
   }
   assert {
     condition     = output.downloads_bucket == "yawar-qa-downloads-123456789012"
