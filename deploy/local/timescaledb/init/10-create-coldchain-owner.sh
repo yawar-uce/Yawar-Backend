@@ -4,6 +4,7 @@
 # the superuser. This script adds the owner role of ms-cold-chain, which is not a superuser: Flyway runs as this role
 # and its CREATE EXTENSION IF NOT EXISTS finds the extension and does nothing.
 set -eu
+: "${COLDCHAIN_DB_PASSWORD:?COLDCHAIN_DB_PASSWORD is required (deploy/local/.env, see .env.example)}"
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   -v db="$POSTGRES_DB" -v usr="$COLDCHAIN_DB_USER" -v pwd="$COLDCHAIN_DB_PASSWORD" <<'SQL'

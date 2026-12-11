@@ -395,7 +395,7 @@ services:
       CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
       APPOINTMENTS_DB_URL: jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME:-appointments_db}
       APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
-      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:?set APPOINTMENTS_DB_PASSWORD in deploy/local/.env (see .env.example)}
+      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:-}
       # Intake safety net of RN-01: never longer than the shortest interval of ms-donors, so it takes the same variable
       # as the ms-donors male interval above (ADR-052).
       YAWAR_APPOINTMENTS_INTAKE_MIN_INTERVAL: ${DONORS_MIN_INTERVAL_MALE:-P3M}
@@ -475,18 +475,30 @@ services:
 
   # ---- Cold chain (YAW-241, ADR-049). Profile `coldchain`: `make up PROFILE="platform coldchain"`. The memory limits
   # keep the four containers together under 2 GB; the QA memory budget is in ADR-049.
+  # Secrets of services in optional profiles (coldchain, coldchain-simulator, platform) are read with ":-", not ":?": Compose
+  # interpolates every service of the file, also those of a profile that is not started, so a ":?" there made `docker
+  # compose` (and `make up`) fail for an .env created before the profile existed. An empty value must still never start a
+  # service: Mosquitto's entrypoint refuses an empty password, the timescaledb service starts through a wrapper that refuses
+  # an empty POSTGRES_PASSWORD or COLDCHAIN_DB_PASSWORD BEFORE the image's entrypoint (the image checks the first only on an
+  # empty volume, and its init scripts run once: with a blank owner password the volume would be initialised without the
+  # role coldchain_app and every later start would find the data and come up healthy without it), and the other services
+  # fail to authenticate with an empty password.
   # TimescaleDB: coldchain_db of ms-cold-chain (ADR-024). The superuser stays here; the service uses its own owner role.
   timescaledb:
     profiles: ["coldchain"]
     image: timescale/timescaledb:2.32.3-pg16
     restart: unless-stopped
     mem_limit: 512m
+    # The wrapper checks the two passwords and then runs the image's own entrypoint. A Compose entrypoint clears the image's
+    # CMD, so the command is repeated here (postgres, as the image has it).
+    entrypoint: ["/bin/sh", "/opt/yawar/timescaledb-entrypoint.sh"]
+    command: ["postgres"]
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${TIMESCALE_ADMIN_PASSWORD:?set TIMESCALE_ADMIN_PASSWORD in deploy/local/.env (see .env.example)}
+      POSTGRES_PASSWORD: ${TIMESCALE_ADMIN_PASSWORD:-}
       POSTGRES_DB: ${COLDCHAIN_DB_NAME:-coldchain_db}
       COLDCHAIN_DB_USER: ${COLDCHAIN_DB_USER:-coldchain_app}
-      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:?set COLDCHAIN_DB_PASSWORD in deploy/local/.env (see .env.example)}
+      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:-}
       # timescaledb-tune would size shared_buffers from the host memory, not from mem_limit.
       TS_TUNE_MEMORY: 512MB
       TS_TUNE_NUM_CPUS: "2"
@@ -494,6 +506,7 @@ services:
       - "127.0.0.1:${COLDCHAIN_DB_PORT:-5433}:5432"
     volumes:
       - timescaledb-data:/var/lib/postgresql/data
+      - ./timescaledb/timescaledb-entrypoint.sh:/opt/yawar/timescaledb-entrypoint.sh:ro
       # The image runs only the files directly in this folder, after its own 000_ and 001_ scripts.
       - ./timescaledb/init/10-create-coldchain-owner.sh:/docker-entrypoint-initdb.d/10-create-coldchain-owner.sh:ro
     healthcheck:
@@ -550,9 +563,9 @@ services:
     entrypoint: ["/bin/sh", "/opt/yawar/mosquitto-entrypoint.sh"]
     environment:
       MQTT_INGESTOR_USER: ${MQTT_INGESTOR_USER:-ms-cold-chain}
-      MQTT_INGESTOR_PASSWORD: ${MQTT_INGESTOR_PASSWORD:?set MQTT_INGESTOR_PASSWORD in deploy/local/.env (see .env.example)}
+      MQTT_INGESTOR_PASSWORD: ${MQTT_INGESTOR_PASSWORD:-}
       MQTT_SENSOR_USER: ${MQTT_SENSOR_USER:-sensor}
-      MQTT_SENSOR_PASSWORD: ${MQTT_SENSOR_PASSWORD:?set MQTT_SENSOR_PASSWORD in deploy/local/.env (see .env.example)}
+      MQTT_SENSOR_PASSWORD: ${MQTT_SENSOR_PASSWORD:-}
     ports:
       - "127.0.0.1:${MQTT_PORT:-1883}:1883"
     volumes:
@@ -583,14 +596,14 @@ services:
       CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
       COLDCHAIN_DB_URL: jdbc:postgresql://timescaledb:5432/${COLDCHAIN_DB_NAME:-coldchain_db}
       COLDCHAIN_DB_USER: ${COLDCHAIN_DB_USER:-coldchain_app}
-      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:?set COLDCHAIN_DB_PASSWORD in deploy/local/.env (see .env.example)}
+      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:-}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       # Local only: keep the readings of sensors that are not registered yet (the simulator may start before the fridge is
       # registered). The service's own default, used everywhere else, is DROP (ADR-049, shared sensor account).
       COLDCHAIN_UNKNOWN_FRIDGE: STORE
       MQTT_URL: tcp://mosquitto:1883
       MQTT_USER: ${MQTT_INGESTOR_USER:-ms-cold-chain}
-      MQTT_PASSWORD: ${MQTT_INGESTOR_PASSWORD:?set MQTT_INGESTOR_PASSWORD in deploy/local/.env (see .env.example)}
+      MQTT_PASSWORD: ${MQTT_INGESTOR_PASSWORD:-}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
@@ -644,7 +657,7 @@ services:
       YAWAR_ENV: dev
       MQTT_URL: tcp://mosquitto:1883
       MQTT_USER: ${MQTT_SENSOR_USER:-sensor}
-      MQTT_PASSWORD: ${MQTT_SENSOR_PASSWORD:?set MQTT_SENSOR_PASSWORD in deploy/local/.env (see .env.example)}
+      MQTT_PASSWORD: ${MQTT_SENSOR_PASSWORD:-}
       SIMULATOR_FRIDGE_IDS: ${SIMULATOR_FRIDGE_IDS:-}
       SIMULATOR_FRIDGES: ${SIMULATOR_FRIDGES:-1}
       SIMULATOR_RATE: ${SIMULATOR_RATE:-0.2}
@@ -673,7 +686,7 @@ services:
     environment:
       PGHOST: timescaledb
       PGUSER: postgres
-      PGPASSWORD: ${TIMESCALE_ADMIN_PASSWORD:?set TIMESCALE_ADMIN_PASSWORD in deploy/local/.env (see .env.example)}
+      PGPASSWORD: ${TIMESCALE_ADMIN_PASSWORD:-}
       PGDATABASE: ${COLDCHAIN_DB_NAME:-coldchain_db}
       # No ":?" here (nor for the Grafana password below): Compose interpolates every service, even one of a profile that is
       # not active, so a required variable would make "make up" fail for an .env that predates this profile. The script
