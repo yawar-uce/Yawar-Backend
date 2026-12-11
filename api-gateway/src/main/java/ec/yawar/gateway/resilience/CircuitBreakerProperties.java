@@ -4,7 +4,8 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Circuit breaker and time limiter of the {@code ms-donors} route (YAW-DOC-07 §9.4): opens at 50 % failures in a
+ * Circuit breaker and time limiter of each service route, {@code ms-donors} and {@code ms-appointments}, one circuit
+ * each with these limits (YAW-DOC-07 §9.4): opens at 50 % failures in a
  * window of 20 calls, stays open 30 s, then lets 3 trial calls through; a call longer than 2 s counts as failed.
  */
 @ConfigurationProperties("yawar.gateway.circuit-breaker")

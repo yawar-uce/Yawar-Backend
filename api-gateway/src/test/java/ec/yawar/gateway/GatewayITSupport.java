@@ -1,6 +1,8 @@
 package ec.yawar.gateway;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.any;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
@@ -45,6 +47,7 @@ public abstract class GatewayITSupport {
 
     protected static final WireMockServer KEYCLOAK = start();
     protected static final WireMockServer DONORS = start();
+    protected static final WireMockServer APPOINTMENTS = start();
 
     @Autowired
     protected WebTestClient client;
@@ -68,6 +71,7 @@ public abstract class GatewayITSupport {
         registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> ISSUER);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", () -> KEYCLOAK.baseUrl() + "/jwks");
         registry.add("spring.cloud.discovery.client.simple.instances.ms-donors[0].uri", DONORS::baseUrl);
+        registry.add("spring.cloud.discovery.client.simple.instances.ms-appointments[0].uri", APPOINTMENTS::baseUrl);
     }
 
     @BeforeEach
@@ -75,6 +79,9 @@ public abstract class GatewayITSupport {
         publishJwks();
         DONORS.resetAll();
         DONORS.stubFor(get(urlPathEqualTo("/api/v1/donors/me")).willReturn(okJson("{\"donor\":true}")));
+        // Any path and method reaches this stub with a 200: the tests of ms-appointments check who gets through.
+        APPOINTMENTS.resetAll();
+        APPOINTMENTS.stubFor(any(anyUrl()).willReturn(okJson("{\"appointments\":true}")));
     }
 
     protected static void publishJwks() {

@@ -26,13 +26,21 @@ class FallbackController {
 
     @RequestMapping("/fallback/ms-donors")
     Mono<Void> msDonors(ServerWebExchange exchange) {
+        return unavailable(exchange, "The donors service is temporarily unavailable. Try again shortly.");
+    }
+
+    @RequestMapping("/fallback/ms-appointments")
+    Mono<Void> msAppointments(ServerWebExchange exchange) {
+        return unavailable(exchange, "The appointments service is temporarily unavailable. Try again shortly.");
+    }
+
+    private Mono<Void> unavailable(ServerWebExchange exchange, String detail) {
         // Retry-After only when the circuit is open (the next attempt will not be tried before then); a single
         // failed call gives no such promise.
         boolean open = exchange.getAttribute(ServerWebExchangeUtils.CIRCUITBREAKER_EXECUTION_EXCEPTION_ATTR)
                 instanceof CallNotPermittedException;
         Map<String, String> headers = open
                 ? Map.of(HttpHeaders.RETRY_AFTER, Long.toString(properties.retryAfterSeconds())) : Map.of();
-        return Problems.write(exchange, HttpStatus.SERVICE_UNAVAILABLE,
-                "The donors service is temporarily unavailable. Try again shortly.", headers);
+        return Problems.write(exchange, HttpStatus.SERVICE_UNAVAILABLE, detail, headers);
     }
 }

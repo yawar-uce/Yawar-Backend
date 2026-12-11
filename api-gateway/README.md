@@ -15,6 +15,10 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | Path | Access | Goes to |
 |---|---|---|
 | `/api/v1/donors/**` | role `donor` | `lb://ms-donors`, path unchanged (no StripPrefix), `Authorization` forwarded unchanged |
+| `GET /api/v1/donation-points`, `GET /api/v1/donation-points/{id}` | any valid token | `lb://ms-appointments`, same rules as ms-donors |
+| `POST /api/v1/donation-points`, `PUT /api/v1/donation-points/{id}` | role `recruitment` or `administrator` | `lb://ms-appointments` |
+| `POST /api/v1/appointments`, `GET /api/v1/appointments/me`, `GET`, `PUT`, `DELETE /api/v1/appointments/{id}` | role `donor` | `lb://ms-appointments` |
+| `POST /api/v1/appointments/{id}/donation`, `GET /api/v1/appointments?pointId&date` | role `recruitment` only (not `administrator`) | `lb://ms-appointments` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |
 | anything else | denied (401 without a token, 403 with one) | - |
@@ -28,7 +32,7 @@ one `hasRole` line in `SecurityConfig`, plus a fallback mapping in `FallbackCont
 | 401 | no token, malformed, bad signature, expired (30 s skew), wrong issuer or audience `yawar-api` | `WWW-Authenticate: Bearer` (no token) or `Bearer error="invalid_token"` |
 | 403 | valid token without the role, or path not allowed | - |
 | 429 | more than 60 requests/minute for the user | `X-RateLimit-Remaining`, `-Replenish-Rate`, `-Burst-Capacity`, `-Requested-Tokens`, `Retry-After` |
-| 503 | ms-donors answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
+| 503 | ms-donors or ms-appointments answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
 
 The body carries `status`, `title`, `detail`, `instance` and the `correlationId`. The reason a token failed is
 never revealed. Every response, errors included, has an `X-Correlation-Id`.
@@ -48,12 +52,13 @@ bucket of the same size instead (YAW-DOC-07 §9.5). While Redis is down every po
 limit is up to `replicas x 60`. Redis is **not** part of readiness. Metric `yawar.gateway.ratelimit.fallback`.
 
 ## Circuit breaker
-Instance `ms-donors`: 20-call window, opens at 50 % failures, stays open 30 s, 3 trial calls; time limit 2 s,
-connect timeout 1 s, response timeout 2 s. Responses 500/502/503/504 count as failures. The fallback is
+One instance per service (`ms-donors`, `ms-appointments`, same limits): 20-call window, opens at 50 % failures, stays
+open 30 s, 3 trial calls; time limit 2 s, connect timeout 1 s, response timeout 2 s. Only the responses 502/503/504
+(`statusCodes: 502,503,504` of the route filter) and timeouts count as failures and get the fallback; a 500 of a
+service is not a failure of the circuit and passes through with its own problem+json. The fallback is
 `503 + Retry-After: 30` (no stale data: there is nothing safe to serve for donor profiles). No retry filter: POSTs
 are not idempotent, and a retried request would be counted against the user's rate limit.
-Only 502/503/504 and timeouts count as failures and get the fallback; a 500 of ms-donors passes through with its
-own problem+json. `Retry-After: 30` is sent only when the circuit is open.
+`Retry-After: 30` is sent only when the circuit is open.
 The Keycloak fallback is the JWKS cache (`ThrottledJwkSource`): tokens signed with a cached key keep validating while
 Keycloak is down. The key set is refetched at most once per 30 s when a token names an unknown `kid` (Spring's
 default would refetch per request, letting anyone hammer Keycloak) and once per 5 min; the fetch has a 1 s connect /

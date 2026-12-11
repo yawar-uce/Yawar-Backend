@@ -45,6 +45,19 @@ spring:
                     name: ms-donors
                     fallbackUri: forward:/fallback/ms-donors
                     statusCodes: 502,503,504
+            # Same rules as ms-donors (no StripPrefix, no retry, Authorization forwarded). The role per path and method
+            # is in SecurityConfig; the circuit of ms-appointments is its own instance, so a failing service does
+            # not open the circuit of the others.
+            - id: ms-appointments
+              uri: lb://ms-appointments
+              predicates:
+                - Path=/api/v1/donation-points/**,/api/v1/appointments/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-appointments
+                    fallbackUri: forward:/fallback/ms-appointments
+                    statusCodes: 502,503,504
   reactor:
     context-propagation: auto             # correlationId from the Reactor context to the MDC
   data:

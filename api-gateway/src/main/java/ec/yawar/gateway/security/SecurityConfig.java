@@ -34,6 +34,24 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/api/v1/donors/blood-type-corrections").hasRole("recruitment")
                         .pathMatchers(HttpMethod.PUT, "/api/v1/donors/*/blood-type").hasRole("recruitment")
                         .pathMatchers("/api/v1/donors/**").hasRole("donor")
+                        // ms-appointments: the same rules as its own SecurityConfig and docs/openapi/ms-appointments.yaml.
+                        // Donation points: any signed-in user reads; recruitment and administrator write.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/donation-points", "/api/v1/donation-points/*")
+                        .authenticated()
+                        .pathMatchers(HttpMethod.POST, "/api/v1/donation-points")
+                        .hasAnyRole("recruitment", "administrator")
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/donation-points/*")
+                        .hasAnyRole("recruitment", "administrator")
+                        // Appointments: the donor's own (ownership is checked by the service, T01).
+                        .pathMatchers(HttpMethod.POST, "/api/v1/appointments").hasRole("donor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/appointments/me", "/api/v1/appointments/*")
+                        .hasRole("donor")
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/appointments/*").hasRole("donor")
+                        .pathMatchers(HttpMethod.DELETE, "/api/v1/appointments/*").hasRole("donor")
+                        // Intake: recruitment only (not even administrator): the donation of an appointment and the
+                        // list of a point and day.
+                        .pathMatchers(HttpMethod.POST, "/api/v1/appointments/*/donation").hasRole("recruitment")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/appointments").hasRole("recruitment")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()
