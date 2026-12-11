@@ -85,6 +85,8 @@ cat "$FAKE/secret-names"
 EOF
 chmod +x "$work/bin/kubectl" "$work/bin/aws" "$work/bin/gh"
 
+# Docker Hub answers 504 to the token request of a runner now and then: the image is pulled with retries.
+"$root/.github/scripts/retry.sh" 5 15 docker pull --quiet postgres:16-alpine >/dev/null
 docker run -d --name "$PG_CONTAINER" -e POSTGRES_USER=yawar_admin -e POSTGRES_PASSWORD="$(openssl rand -hex 12)" \
   postgres:16-alpine >/dev/null
 for _ in $(seq 1 60); do
