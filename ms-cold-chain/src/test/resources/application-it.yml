@@ -7,6 +7,15 @@ spring:
       enabled: false
     bus:
       enabled: false
+  kafka:
+    admin:
+      auto-create: false   # the base IT has no Kafka; the messaging ITs start their own broker
 eureka:
   client:
     enabled: false
+yawar:
+  coldchain:
+    mqtt:
+      enabled: false       # the base IT has no Mosquitto; MqttIngestIT switches it on
+    kafka:
+      consumer-enabled: false

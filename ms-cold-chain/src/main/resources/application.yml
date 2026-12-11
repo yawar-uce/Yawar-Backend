@@ -51,6 +51,32 @@ spring:
     listener:
       simple:
         prefetch: 20
+  kafka:
+    # Kafka carries only coldchain.readings (C-09), a single KRaft broker in the lab (ADR-049). PLAINTEXT: the broker is
+    # reachable only inside the compose network / the cluster.
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all                     # with idempotence: no loss, no duplicate from producer retries
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}
+        request.timeout.ms: 4000
+        max.block.ms: 3000          # a down broker fails the publish fast instead of hanging a virtual thread for 60 s
+    consumer:
+      group-id: coldchain-processor
+      enable-auto-commit: false     # offsets are committed after the port returns (manual ack below)
+      auto-offset-reset: earliest   # a new group replays the 7 days kept, the inserts are idempotent
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      max-poll-records: 200
+    listener:
+      ack-mode: manual
+      concurrency: ${KAFKA_CONSUMER_CONCURRENCY:1}   # up to 6, the partitions of the topic
+    admin:
+      fail-fast: false              # a down broker must not stop the REST API from starting
+      modify-topic-configs: true    # keep the retention of an existing topic equal to yawar.coldchain.kafka.retention
   security:
     oauth2:
       resourceserver:
@@ -120,3 +146,25 @@ yawar:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external HTTP adapter.
       timeout: 1500ms
+  coldchain:
+    kafka:
+      name: coldchain.readings      # key = fridgeId
+      partitions: 6
+      replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+      retention: 7d
+      publish-timeout: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}ms
+      consumer-enabled: true
+    mqtt:
+      enabled: true
+      server-uri: ${MQTT_URL:tcp://localhost:1883}
+      username: ${MQTT_USER:}
+      password: ${MQTT_PASSWORD:}   # never a default: set in deploy/local/.env or the Kubernetes Secret
+      # Fixed, not random: the persistent session belongs to this id. One replica per id (see MqttProperties).
+      client-id: ${MQTT_CLIENT_ID:ms-cold-chain-ingestor}
+      shared-group: coldchain-ingestors
+      topic-filter: yawar/coldchain/+/temp
+      qos: 1
+      session-expiry: 1h            # QoS 1 messages are kept this long while the ingestor is away
+      keep-alive: 30s
+      connection-timeout: 5s
+      receive-maximum: 100          # unacknowledged messages the broker may send: the backpressure window

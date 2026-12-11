@@ -23,6 +23,8 @@
         <mapstruct.version>1.6.3</mapstruct.version>
         <archunit.version>1.5.1</archunit.version>
         <jacoco.version>0.8.16</jacoco.version>
+        <!-- Not managed by the Spring Boot or Spring Integration BOMs: spring-integration-mqtt declares it optional at 1.2.5. -->
+        <paho.version>1.2.5</paho.version>
         <!-- -DskipTests skips every test; -DskipUTs=true (make test-it / acceptance) skips only unit tests.
              skipUTs must default to skipTests: surefire's explicit <skipTests> would otherwise ignore -DskipTests. -->
         <skipTests>false</skipTests>
@@ -71,6 +73,20 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
+        <!-- Readings (C-09): MQTT from the sensors, Kafka coldchain.readings between ingestor and processor. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.integration</groupId>
+            <artifactId>spring-integration-mqtt</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.mqttv5.client</artifactId>
+            <version>${paho.version}</version>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
@@ -141,6 +157,11 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-kafka</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
