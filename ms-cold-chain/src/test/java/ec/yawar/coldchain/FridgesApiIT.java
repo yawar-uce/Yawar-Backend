@@ -139,24 +139,31 @@ class FridgesApiIT extends AbstractFridgeApiIT {
         String id = register(key(), body(label + "-b", location, "RED_CELLS", null), "logistics")
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()
                 .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
-        register(key(), body(label + "-a", location, "RED_CELLS", null), "logistics").andExpect(status().isCreated());
+        String idA = register(key(), body(label + "-a", location, "RED_CELLS", null), "logistics")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()
+                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
         Instant older = Instant.now().minusSeconds(120).truncatedTo(ChronoUnit.SECONDS);
         Instant newer = older.plusSeconds(60);
-        jdbc.sql("INSERT INTO reading (sensor_id, ts, temperature) VALUES (?, ?, 3.5), (?, ?, 4.5)")
-                .params(UUID.fromString(id), java.sql.Timestamp.from(older), UUID.fromString(id),
-                        java.sql.Timestamp.from(newer)).update();
+        // Through the store, as the pipeline does: it also keeps the last reading the list shows.
+        readingStore.insertNew(List.of(new ec.yawar.coldchain.domain.Reading(UUID.fromString(id), older, 3.5),
+                new ec.yawar.coldchain.domain.Reading(UUID.fromString(id), newer, 4.5)));
 
-        String page = mvc.perform(get("/api/v1/fridges?size=50").with(role("logistics"))).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+        // Other tests leave fridges behind: walk the pages (50 each) until the two of this test have been seen.
+        StringBuilder pages = new StringBuilder();
+        for (int number = 0; number < 200 && !(pages.indexOf(label + "-a") >= 0 && pages.indexOf(label + "-b") >= 0);
+                number++) {
+            pages.append(mvc.perform(get("/api/v1/fridges?size=50&page=" + number).with(role("logistics")))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        }
+        String page = pages.toString();
         assertThat(page).contains("\"label\":\"" + label + "-a\"").contains("\"label\":\"" + label + "-b\"");
         assertThat(page.indexOf(label + "-a")).isLessThan(page.indexOf(label + "-b"));
 
-        mvc.perform(get("/api/v1/fridges?size=50").with(role("logistics")))
-                .andExpect(jsonPath("$.items[?(@.id=='" + id + "')].lastReading.temperature").value(4.5))
-                .andExpect(jsonPath("$.items[?(@.id=='" + id + "')].lastReading.measuredAt")
-                        .value(newer.toString()))
-                .andExpect(jsonPath("$.items[?(@.label=='" + label + "-a')].lastReading").value(
-                        org.hamcrest.Matchers.contains((Object) null)));
+        mvc.perform(get("/api/v1/fridges/" + id).with(role("logistics")))
+                .andExpect(jsonPath("$.lastReading.temperature").value(4.5))
+                .andExpect(jsonPath("$.lastReading.measuredAt").value(newer.toString()));
+        mvc.perform(get("/api/v1/fridges/" + idA).with(role("logistics")))
+                .andExpect(jsonPath("$.lastReading").value(org.hamcrest.Matchers.nullValue()));
         mvc.perform(get("/api/v1/fridges?page=0&size=1").with(role("logistics"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.size").value(1));
         mvc.perform(get("/api/v1/fridges?size=51").with(role("logistics"))).andExpect(status().isBadRequest());

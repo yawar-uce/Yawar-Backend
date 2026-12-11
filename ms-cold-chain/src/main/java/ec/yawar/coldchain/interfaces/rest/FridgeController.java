@@ -3,10 +3,7 @@ package ec.yawar.coldchain.interfaces.rest;
 import ec.yawar.coldchain.application.FridgeReadingsUseCase;
 import ec.yawar.coldchain.application.FridgeReadingsUseCase.InvalidReadingsQueryException;
 import ec.yawar.coldchain.application.FridgeReadingsUseCase.Period;
-import ec.yawar.coldchain.application.FridgeRepository.FridgePage;
-import ec.yawar.coldchain.application.FridgeRepository.FridgeSummary;
 import ec.yawar.coldchain.application.FridgeRepository.Registration;
-import ec.yawar.coldchain.application.ListFridgesUseCase;
 import ec.yawar.coldchain.application.RegisterFridgeUseCase;
 import ec.yawar.coldchain.domain.Component;
 import ec.yawar.coldchain.domain.Fridge;
@@ -44,8 +41,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Fridges of the cold chain (HU-13, YAW-242). SecurityConfig lets only the role logistics in (a donor gets 403 here and
- * at the API Gateway). There is no per-site ownership: the documents give logistics staff the whole cold chain.
+ * Registration and readings of the fridges of the cold chain (HU-13, YAW-242); the dashboard (list, detail, summary,
+ * excursions) is in {@link FridgeDashboardController}. SecurityConfig lets only the role logistics in (a donor gets 403
+ * here and at the API Gateway). There is no per-site ownership: the documents give logistics staff the whole cold chain.
  */
 @RestController
 @RequestMapping("/api/v1/fridges")
@@ -62,12 +60,10 @@ class FridgeController {
             + "in alerts and events, so it holds no personal data";
 
     private final RegisterFridgeUseCase register;
-    private final ListFridgesUseCase list;
     private final FridgeReadingsUseCase readings;
 
-    FridgeController(RegisterFridgeUseCase register, ListFridgesUseCase list, FridgeReadingsUseCase readings) {
+    FridgeController(RegisterFridgeUseCase register, FridgeReadingsUseCase readings) {
         this.register = register;
-        this.list = list;
         this.readings = readings;
     }
 
@@ -89,35 +85,6 @@ class FridgeController {
         static FridgeResponse of(Fridge f, Instant createdAt) {
             return new FridgeResponse(f.id(), f.label(), f.locationId(), f.component(), f.range().min(),
                     f.range().max(), createdAt);
-        }
-    }
-
-    @Schema(name = "LastReading", description = "The most recent reading of a fridge")
-    record LastReadingResponse(@Schema(description = "When the sensor measured (UTC)") Instant measuredAt,
-            @Schema(description = "Degrees Celsius") double temperature) {
-    }
-
-    @Schema(name = "FridgeListItem", description = "A fridge with its latest reading")
-    record FridgeListItem(UUID id, @Schema(description = LABEL_DESCRIPTION) String label, UUID locationId, Component component, double tempMin, double tempMax,
-            Instant createdAt,
-            @Schema(description = "Absent until the first reading arrives", nullable = true) LastReadingResponse lastReading) {
-
-        static FridgeListItem of(FridgeSummary s) {
-            Fridge f = s.fridge();
-            LastReadingResponse last = s.lastReading() == null ? null
-                    : new LastReadingResponse(s.lastReading().measuredAt(), s.lastReading().temperature());
-            return new FridgeListItem(f.id(), f.label(), f.locationId(), f.component(), f.range().min(),
-                    f.range().max(), s.createdAt(), last);
-        }
-    }
-
-    @Schema(name = "FridgePage", description = "One page of fridges")
-    record FridgePageResponse(List<FridgeListItem> items, @Schema(description = "Page number, from 0") int page,
-            @Schema(description = "Items per page") int size, @Schema(description = "All fridges") long total) {
-
-        static FridgePageResponse of(FridgePage p) {
-            return new FridgePageResponse(p.items().stream().map(FridgeListItem::of).toList(), p.page(), p.size(),
-                    p.total());
         }
     }
 
@@ -155,24 +122,6 @@ class FridgeController {
                 request.tempMin(), request.tempMax(), idempotencyKey);
         return ResponseEntity.created(URI.create(BASE + registration.fridge().id()))
                 .body(FridgeResponse.of(registration.fridge(), registration.createdAt()));
-    }
-
-    @GetMapping
-    @Operation(operationId = "listFridges", summary = "The fridges with their latest reading (role logistics)",
-            description = "By label, at most 50 per page. The status and the open excursion of the dashboard arrive "
-                    + "with YAW-244.")
-    @ApiResponse(responseCode = "200", description = "One page of fridges",
-            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = FridgePageResponse.class)))
-    @ApiResponse(responseCode = "400", description = "`invalid-request`: page or size out of range",
-            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
-    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
-            content = @Content)
-    @ApiResponse(responseCode = "403", description = "The token does not have the logistics role; empty body",
-            content = @Content)
-    FridgePageResponse listFridges(
-            @Parameter(description = "Page number, from 0") @RequestParam(defaultValue = "0") @Min(0) @Max(10000) int page,
-            @Parameter(description = "Fridges per page, 1 to 50") @RequestParam(defaultValue = "20") @Min(1) @Max(ListFridgesUseCase.MAX_PAGE_SIZE) int size) {
-        return FridgePageResponse.of(list.list(page, size));
     }
 
     @Schema(name = "ReadingPoint", description = "One raw reading")

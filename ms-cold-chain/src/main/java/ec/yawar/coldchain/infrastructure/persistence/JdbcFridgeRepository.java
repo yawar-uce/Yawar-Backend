@@ -8,7 +8,6 @@ import ec.yawar.coldchain.domain.Fridge;
 import ec.yawar.coldchain.domain.TemperatureRange;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -55,28 +54,6 @@ class JdbcFridgeRepository implements FridgeRepository {
             return new Registration(byKey.get().fridge(), byKey.get().createdAt(), false);
         }
         throw new DuplicateFridgeException();
-    }
-
-    @Override
-    public FridgePage list(int page, int size) {
-        Long total = jdbc.sql("SELECT count(*) FROM fridge").query(Long.class).single();
-        List<FridgeSummary> items = jdbc.sql("""
-                SELECT f.id, f.label, f.location_id, f.component, f.temp_min, f.temp_max, f.created_at,
-                       lr.ts AS last_ts, lr.temperature AS last_temperature
-                FROM fridge f
-                LEFT JOIN LATERAL (SELECT r.ts, r.temperature FROM reading r WHERE r.sensor_id = f.id
-                                   ORDER BY r.ts DESC LIMIT 1) lr ON true
-                ORDER BY lower(f.label), f.id
-                LIMIT :size OFFSET :offset
-                """).param("size", size).param("offset", (long) page * size)
-                .query((rs, n) -> {
-                    Stored stored = stored(rs, n);
-                    java.sql.Timestamp lastTs = rs.getTimestamp("last_ts");
-                    LastReading last = lastTs == null ? null
-                            : new LastReading(lastTs.toInstant(), rs.getDouble("last_temperature"));
-                    return new FridgeSummary(stored.fridge(), stored.createdAt(), last);
-                }).list();
-        return new FridgePage(items, page, size, total);
     }
 
     @Override

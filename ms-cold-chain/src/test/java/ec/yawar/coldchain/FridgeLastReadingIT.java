@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
  * {@code fridge_last_reading} is written in the transaction that stores the readings and never goes back in time
  * (YAW-244): the dashboard reads one row per fridge instead of probing the hypertable.
  */
-class FridgeLastReadingIT extends AbstractFridgeApiIT {
+class FridgeLastReadingIT extends AbstractDashboardIT {
 
     private static final Instant BASE = Instant.parse("2026-12-01T10:00:00Z");
 
@@ -100,7 +100,7 @@ class FridgeLastReadingIT extends AbstractFridgeApiIT {
 
     @Test
     void aReadingThatArrivesOverMqttBecomesTheLastReading() throws Exception {
-        UUID fridge = fridge();
+        UUID fridge = dashFridge("mqtt");
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
         publish(fridge, payload(now.minusSeconds(2), 3.5));
@@ -108,6 +108,8 @@ class FridgeLastReadingIT extends AbstractFridgeApiIT {
 
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10))
                 .untilAsserted(() -> assertThat(lastOf(fridge)).contains(now.minusSeconds(2)));
+        fridgeAs(fridge, "logistics").andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                .jsonPath("$.status").value("IN_RANGE"));
     }
 
     @Test
