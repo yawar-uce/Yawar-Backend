@@ -21,7 +21,17 @@ public interface SlotRepository {
     int saveAllIfAbsent(Collection<Slot> slots);
 
     /**
-     * Deletes future slots of the point (starting at or after {@code from}) that have no bookings and whose id is not
+     * Edit path: inserts missing slots and aligns the capacity of existing future slots with the given one
+     * (ADR-048, "Editing a point"), also for slots that have bookings: their capacity becomes
+     * {@code GREATEST(new capacity, booked)}, so {@code booked} never exceeds it and no appointment is touched. Only
+     * future slots are touched.
+     *
+     * @return the number of slots inserted or updated
+     */
+    int upsertFreeFuture(Collection<Slot> slots);
+
+    /**
+     * Deletes future slots of the point (starting at or after {@code from}, and never in the past of the database clock) that have no bookings and whose id is not
      * in {@code keep} (the regenerated set), after a point edit. Slots with bookings are kept and their appointments
      * honoured (ADR-048, "Editing a point").
      *
