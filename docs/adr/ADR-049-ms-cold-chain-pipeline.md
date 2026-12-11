@@ -82,7 +82,8 @@ built". There is **no dead-letter topic**: C-09 allows no Kafka topic other than
 `yawar.events.history`, so a poison record is counted and skipped instead of parked.
 
 **Grafana.** A PostgreSQL datasource with a read-only role on `reading_5min`, `excursion` and `fridge`; this needs
-`grafana-postgresql-datasource` removed from `disabledPlugins`.
+`grafana-postgresql-datasource` removed from `disabledPlugins` (as built, together with the Prometheus data source:
+see "Dashboard as built").
 
 **Simulator.** A separate deployable `coldchain-simulator/`, plain Java 21 with Paho, 64-128 MiB, configurable number
 of units and drift, forced excursion through an environment variable (see "Simulator as built").
@@ -91,6 +92,12 @@ of units and drift, forced excursion through an environment variable (see "Simul
 no TimescaleDB extension, and ADR-024 already rejected RDS with pg_partman, which would lose compression and
 continuous aggregates and leave partitions to the application. Kafka is a single KRaft broker (replication 1, heap
 about 256 MiB), not a three-broker Strimzi cluster; the lab guidance (§12.6) allows one replica.
+
+**Secrets of the local TimescaleDB.** In compose the `timescaledb` service starts through a wrapper that exits with a
+message, before the image's entrypoint, when `POSTGRES_PASSWORD` or `COLDCHAIN_DB_PASSWORD` is empty. The image refuses
+an empty `POSTGRES_PASSWORD` only on an empty volume, and its init script (which creates the role `coldchain_app` from
+`COLDCHAIN_DB_PASSWORD`) runs only once: a blank value would initialise the volume without the role, and every later
+start would find the data directory, skip the init and report healthy without it.
 
 **QA memory budget.** t3.large has 8 GiB, about 7.2 GiB allocatable after the system. Measured on the compose stack
 (idle, `docker stats`): the four containers of the cold chain (ms-cold-chain, TimescaleDB, Kafka, Mosquitto) use
@@ -233,7 +240,88 @@ is for ms-inventory). ms-cold-chain never calls n8n, so detection does not depen
 V1 base schema (fridge, hypertable `reading`, excursion with the partial unique index); V2 continuous aggregate
 `reading_5min`; V3 fridge registration (label of at most 80 characters, creation time, idempotency key, one label per
 location); V4 `excursion.exceeded_at` (the moment the allowed time was exceeded, which is also the guard that makes the
-transition happen once).
+transition happen once); V5 (YAW-244) `fridge_last_reading` (see "Dashboard as built") and the index of excursions by
+start time.
+
+### Dashboard as built (YAW-244)
+The documents list `GET/POST /fridges` and `GET /fridges/{id}/readings` only; the endpoints below are what the dashboard
+needed and are a deviation from them. All are `GET`, role `logistics` in the gateway and in the service (the same
+rule), and documented in `docs/openapi/ms-cold-chain.yaml`:
+
+- `/api/v1/fridges?status&page&size`: the fridges with `status` (`IN_RANGE`, `EXCURSION`, `NO_DATA`), `silent`, the last
+  reading and the open excursion; page size at most 50.
+- `/api/v1/fridges/summary`: counts by status, open excursions and those started in the last 24 hours.
+- `/api/v1/fridges/{id}`: the same item for one fridge.
+- `/api/v1/fridges/{id}/excursions?from&to&status&page&size`: history, newest first; the default period is the last 30
+  days, at most 366 days, size at most 50; a bad parameter is a 400 problem+json.
+
+The status is derived in SQL: an open excursion wins (a fridge that went silent while warm stays `EXCURSION`); otherwise a
+reading outside the inclusive range is `EXCURSION`; no reading, or a last reading older than
+`COLDCHAIN_STALE_AFTER` (default 60 s, an assumption: RF-31 says "3 intervals"), is `NO_DATA`. `fridge_last_reading`
+(one row per fridge) is written in the ingestion transaction and never moves back in time, so no dashboard query reads
+the hypertable (a test holds an `ACCESS EXCLUSIVE` lock on `reading` and the dashboard still answers).
+
+**Grafana data source (decision).** Two data sources, both provisioned from `deploy/grafana`: PostgreSQL
+(`grafana-postgresql-datasource`, uid `yawar-coldchain-pg`) on `coldchain_db` as the read-only role `grafana_reader`,
+and the Prometheus of otel-lgtm (uid `prometheus`). The status, the allowed range, the excursions and the temperatures
+exist only in the database, so the panels about them need SQL; the ingestion counters (`coldchain.readings.*`,
+`coldchain.ingest.*`) are runtime facts the service already exports, so they are read from Prometheus and nothing new is
+exported. The role is created by an idempotent script, not by a Flyway migration (a migration cannot carry a password):
+in compose a one-shot service after ms-cold-chain is healthy, in Kubernetes a post-install Job. It can read `fridge`,
+`fridge_last_reading`, `excursion`, `reading` and `reading_5min` and nothing else, its sessions are read-only, a statement
+ends after 10 s, at most 5 connections; the password comes from `GRAFANA_DB_PASSWORD` or the Secret
+`coldchain-grafana-secrets`. Locally the dashboard has its own Grafana (profile `coldchain-grafana`, port 3001) so that the
+otel-lgtm container of the default stack is not recreated; in Helm, `observability.coldChain.enabled` (off by default)
+mounts it into the otel-lgtm Grafana and takes `grafana-postgresql-datasource` out of `disabledPlugins`.
+
+### Ingestion capacity and its limits (YAW-242, YAW-244)
+- **Design load (ASSUMPTION).** The documents give no number: RF-27 says only that a sensor reports "every n seconds".
+  This ADR assumes 50 fridges reporting every 5 s, 10 readings/s, and tests 10 to 50 times that.
+- **One reader.** The Paho callback thread takes a reading from Mosquitto, publishes it to Kafka and waits for the ack
+  (`KafkaReadingStream` sends and waits for each reading), and only then acknowledges the MQTT message. That keeps the
+  order of each fridge and gives at-least-once, and it makes the speed of the ingestor one reading per Kafka round trip.
+  The Kafka client of this version waits `linger.ms` (default 5 ms since 4.0) before it sends a batch, and a batch of
+  one waited the whole time: about 170 readings/s per replica, and the k6 run at 500/s lost readings. `linger.ms` is
+  now 0 (`spring.kafka.producer.properties`): nothing else changes, the send is still synchronous and acknowledged.
+- **Measured (2026-12-11, one replica, local compose, 50 fridges, 180 s per stage, one stage per run).** 100/s: 18049
+  readings acknowledged to the sensor, 18049 stored. 250/s: 44919 and 44919. 500/s: 89161 and 89161. At none of them was
+  there a backlog to drain after the stage, so the sustained rate of one replica is **at least about 490 readings/s**
+  (the acknowledged rate of the last stage); the real ceiling was not reached, because the simulator itself began to fail
+  publishes (0.0 % at 100/s, 0.3 % at 250/s, 1.0 % at 500/s: those readings were never acknowledged, so they are not
+  lost, the sensor knows). Before the change no figure was measured, only the estimate of 170/s above.
+- **Above the sustained rate.** The queue of the ingestor session in Mosquitto grows by (rate minus sustained rate)
+  readings/s up to 20000 (`max_queued_messages`); after that the broker drops new messages and says so in its log. Those
+  readings had already been acknowledged to the sensor (QoS 1 acknowledges the broker, not the store), so the loss is
+  silent for the sensor. With the replica at 490/s and a 20000 buffer, a 1000/s burst fills it in about 40 s.
+- **Detection of that loss.** (1) The gauge `coldchain.ingest.lag.seconds`: now minus the `ts` of the last reading that
+  was read (readings from the future and more than 1 hour old are ignored), sampled in the ingestion service called by
+  the MQTT handler; it climbs while the queue grows; it is on the dashboard (panel "Ingest lag (s)"). It is NaN
+  until the first sample. "Alert above 30 s" is a SUGGESTED rule: nothing provisions it (no Prometheus or Grafana alert
+  rule in this repository), so today the panel is read by a person. The gauge holds its last value when no reading
+  arrives, and does not move for a reading more than 1 hour old, so it cannot show a stopped or hopelessly late ingestor
+  by itself. Two signals cover that: for a Kafka that does not answer, the gauge `coldchain.ingest.publish.stalled.seconds`
+  (panel "Ingest stalled (s)", with the counter `coldchain.ingest.publish.retries` and the `ingest` health contributor
+  with `publishRetrying`); for readings that stop arriving or arrive far too late, the status of the fridges: a last
+  reading older than `COLDCHAIN_STALE_AFTER` is `NO_DATA` and silent (panel "No data" and the silent count of the
+  summary), and a fridge that was warm stays in `EXCURSION`.
+  (2) In the log of Mosquitto the line `Outgoing messages are being dropped for client` (the Loki query is
+  `{service_name="mosquitto"} |= "Outgoing messages are being dropped for client"`; the label depends on how the
+  container logs are shipped): any occurrence is a loss and an alert on its own. (3) The counters `coldchain.ingest.publish.retries` and the gauge `coldchain.ingest.publish.stalled.seconds`
+  for a Kafka that does not answer.
+- **Follow-up (not built).** Publish to Kafka asynchronously with several readings in flight, and acknowledge the MQTT
+  messages in order (PUBACK in the order of arrival, only when everything before it is acknowledged by Kafka). The order
+  per fridge is kept by one Kafka key, the order of the PUBACKs by a small window; this lifts the ceiling to what Kafka
+  and the database allow. Not done now: the measured rate is far above the design load.
+- **"Fresh" and the clock of a sensor.** A reading up to 5 minutes ahead of the server is accepted (clock skew). The
+  status is `NO_DATA` when the last reading is older than `COLDCHAIN_STALE_AFTER`; the age of a future reading is
+  negative, so a sensor whose clock is 5 minutes fast still counts as fresh for up to `stale-after` plus 5 minutes after
+  it stopped. The dashboard can show a fridge as alive a little after it died; not more than that.
+- **V5 during a rolling update.** The migration `V5__fridge_last_reading` fills `fridge_last_reading` once, from the
+  hypertable, when it runs. A pod of the previous version, still running during the update, stores readings without
+  writing that table: until the next reading of each fridge is handled by a new pod, the last reading of that fridge in
+  the dashboard can be older than the stored one (the row never moves back, so the next reading corrects it). To be exact
+  after the update, run the same statement again (the insert with `ON CONFLICT (fridge_id) DO UPDATE ... WHERE ts <
+  EXCLUDED.ts`) once the old pods are gone.
 
 ### Simulator as built
 `coldchain-simulator` has a Dockerfile, so the image scripts build and push it and its ECR repository
