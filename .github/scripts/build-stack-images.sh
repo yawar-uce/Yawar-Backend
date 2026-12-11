@@ -14,8 +14,9 @@ trap 'rm -rf "$logs"' EXIT
 
 build() { # <service>
   local service=$1 context=$1
-  # ms-donors copies yawar-platform, so its build context is the repository root.
-  if [ "$service" = ms-donors ]; then context=.; fi
+  # ms-donors and ms-appointments copy yawar-platform, so their build context is the repository root (same rule as
+  # build-images.sh).
+  if grep -qE '^(COPY|ADD)( --[^ ]+)* (\./)?yawar-platform' "$service/Dockerfile"; then context=.; fi
   docker buildx build --builder "$BUILDER" --progress plain --load -f "$service/Dockerfile" -t "yawar/$service:local" \
     --build-arg "SECURITY_UPDATES_DATE=$(date -u +%Y-%m-%d)" \
     --cache-from "type=local,src=$CACHE_DIR/$service" \
@@ -23,7 +24,7 @@ build() { # <service>
 }
 
 # In parallel, as "docker compose build" does; each log is printed on its own afterwards.
-services=(config-server discovery-service ms-donors api-gateway)
+services=(config-server discovery-service ms-donors ms-appointments api-gateway)
 pids=()
 for service in "${services[@]}"; do
   build "$service" >"$logs/$service.log" 2>&1 &

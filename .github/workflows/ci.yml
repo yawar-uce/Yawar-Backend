@@ -444,8 +444,8 @@ jobs:
             [ "$result" = success ] || { echo "A required job did not succeed (security=$SECURITY unit=$UNIT functional=$FUNCTIONAL)"; exit 1; }
           done
 
-  # E2E (YAW-47): the real stack from docker compose (profile platform: config-server, Eureka, API Gateway, ms-donors and
-  # PostgreSQL, RabbitMQ, Redis, Keycloak), then the REST Assured tests of e2e-tests/ through the gateway.
+  # E2E (YAW-47): the real stack from docker compose (profile platform: config-server, Eureka, API Gateway, ms-donors, ms-appointments
+  # and PostgreSQL, RabbitMQ, Redis, Keycloak), then the REST Assured tests of e2e-tests/ through the gateway.
   # Not started: Mailpit and the Grafana stack (not needed), Samba AD. config-server reads deploy/local/e2e-config because
   # the real config repository (yawar-uce/yawar-config) is private. All secrets of the run are random.
   e2e:
@@ -512,7 +512,7 @@ jobs:
         run: |
           docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
             up -d --no-build --wait --wait-timeout 600 \
-            postgres rabbitmq redis keycloak config-server discovery-service ms-donors api-gateway
+            postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway
 
       - name: Import the Keycloak realm
         if: ${{ env.RUN == 'true' }}
@@ -614,7 +614,7 @@ jobs:
         run: |
           docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
             up -d --no-build --wait --wait-timeout 600 \
-            postgres rabbitmq redis keycloak config-server discovery-service ms-donors api-gateway
+            postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway
 
       - name: Import the Keycloak realm
         if: ${{ env.RUN == 'true' }}
