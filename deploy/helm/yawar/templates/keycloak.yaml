@@ -32,7 +32,7 @@ spec:
           env:
             - { name: KC_DB, value: postgres }
             {{- include "yawar.secretEnv" (list "KEYCLOAK_DB_NAME" "postgres-secrets" "KEYCLOAK_DB_NAME") | nindent 12 }}
-            - { name: KC_DB_URL, value: "jdbc:postgresql://postgres:5432/$(KEYCLOAK_DB_NAME)" }
+            - { name: KC_DB_URL, value: "jdbc:postgresql://{{ .Values.global.database.host }}:{{ .Values.global.database.port }}/$(KEYCLOAK_DB_NAME){{ include "yawar.dbParams" . }}" }
             {{- include "yawar.secretEnv" (list "KC_DB_USERNAME" "postgres-secrets" "KEYCLOAK_DB_USER") | nindent 12 }}
             {{- include "yawar.secretEnv" (list "KC_DB_PASSWORD" "postgres-secrets" "KEYCLOAK_DB_PASSWORD") | nindent 12 }}
             {{- include "yawar.secretEnv" (list "KC_BOOTSTRAP_ADMIN_USERNAME" "keycloak-secrets" "KC_BOOTSTRAP_ADMIN_USERNAME") | nindent 12 }}

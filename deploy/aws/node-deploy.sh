@@ -5,6 +5,12 @@
 # Env: ENVIRONMENT (qa|production), GIT_SHA, PUBLIC_URL, REGISTRY, IMAGE_TAG, WEB_TAG, AWS_REGION,
 #      IMAGE_TAGS        optional "service=tag,..." (YAW-224): each service keeps its own image, unchanged ones are
 #                        not restarted; IMAGE_TAG stays the default of the others
+#      RDS_ADDRESS       (RDS, ADR-050) endpoint of the instance: installs with values-rds.yaml (no in-cluster PostgreSQL);
+#                        RDS_MASTER_SECRET_ARN or RDS_MASTER_PASSWORD_PARAMETER + RDS_MASTER_USERNAME give the master login
+#                        to create-secrets.sh (required with RDS_ADDRESS: the deployment stops without one of them).
+#                        Empty: PostgreSQL stays in the cluster, but a release that already runs on RDS refuses the
+#                        deployment (rds_deploy_guard in node-lib.sh) unless RDS_ALLOW_LEAVE_RDS=yes.
+#      RDS_ENGINE_MAJOR  PostgreSQL major version of the instance (Terraform output): the image tag of the Job and of the tools
 #      INPUT_PARAMETER   SSM SecureString with a JSON object: CONFIG_GIT_TOKEN, SMTP_USER, SMTP_PASSWORD, ...
 #      REPO_URL, SRC_DIR, BOOTSTRAP_MARKER, HELM_EXTRA_ARGS: overrides for tests
 set -euo pipefail
@@ -31,6 +37,7 @@ for _ in $(seq 1 60); do kubectl get --raw=/readyz >/dev/null 2>&1 && break; sle
 kubectl wait --for=condition=Ready nodes --all --timeout=10m >/dev/null
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=baseline app.kubernetes.io/part-of=yawar --overwrite >/dev/null
+rds_deploy_guard || exit 1 # before any Secret or release is touched
 
 # Secrets given by CI: read into variables only.
 input=$(aws ssm get-parameter --name "$INPUT_PARAMETER" --with-decryption --query Parameter.Value --output text)
@@ -46,6 +53,10 @@ values=$([ "$ENVIRONMENT" = production ] && echo prod || echo qa)
 chart=$SRC_DIR/deploy/helm/yawar
 helm dependency update "$chart" >/dev/null 2>&1
 read -ra extra <<<"${HELM_EXTRA_ARGS:-}"
+if [ -n "${RDS_ADDRESS:-}" ]; then
+  extra+=(-f "$chart/values-rds.yaml" --set-string "global.database.host=$RDS_ADDRESS")
+  if [ -n "${RDS_ENGINE_MAJOR:-}" ]; then extra+=(--set-string "global.database.engineMajor=$RDS_ENGINE_MAJOR"); fi
+fi
 tag_args=()
 IFS=, read -ra pairs <<<"${IMAGE_TAGS:-}"
 for pair in "${pairs[@]}"; do

@@ -1,0 +1,28 @@
+# RDS mode (ADR-050, YAW-103). An overlay: install with the values of the environment first,
+#   -f values-qa.yaml -f values-rds.yaml --set-string global.database.host=<rds_address of Terraform>
+# The in-cluster PostgreSQL is not rendered; a Job creates one database and one role per service on RDS before the
+# services start, and the services and Keycloak connect to the endpoint with TLS. Passwords stay in the Secrets.
+# coldchain_db is not on RDS (ADR-049/050); when ms-cold-chain is added it gets its own StatefulSet, independent of
+# postgres.enabled.
+# The login of each service is read by the pod and by the Job from the SAME Secret (secretEnv below), so the two cannot
+# disagree: donors from postgres-secrets, appointments and n8n from postgres-services, Keycloak from postgres-secrets.
+postgres:
+  enabled: false
+global:
+  database:
+    host: ""                  # required: the RDS endpoint (no default, the chart fails without it)
+    sslMode: require
+ms-donors:
+  env:
+    DONORS_DB_URL: "jdbc:postgresql://{{ .Values.global.database.host }}:{{ .Values.global.database.port }}/{{ .Values.global.database.names.donors }}?sslmode={{ .Values.global.database.sslMode }}"
+  secretEnv:                # explicit variables win over ms-donors-secrets (envFrom)
+    DONORS_DB_USER: { secret: postgres-secrets, key: DONORS_DB_USER }
+    DONORS_DB_PASSWORD: { secret: postgres-secrets, key: DONORS_DB_PASSWORD }
+ms-appointments:
+  env:
+    APPOINTMENTS_DB_URL: "jdbc:postgresql://{{ .Values.global.database.host }}:{{ .Values.global.database.port }}/{{ .Values.global.database.names.appointments }}?sslmode={{ .Values.global.database.sslMode }}"
+  secretEnv:                # the role that the Job rds-bootstrap creates, whatever ms-appointments-secrets says
+    APPOINTMENTS_DB_USER: { secret: postgres-services, key: APPOINTMENTS_DB_USER }
+    APPOINTMENTS_DB_PASSWORD: { secret: postgres-services, key: APPOINTMENTS_DB_PASSWORD }
+n8n:
+  database: postgres        # the workflows move from the volume to the database n8n; the demo workflow is imported again

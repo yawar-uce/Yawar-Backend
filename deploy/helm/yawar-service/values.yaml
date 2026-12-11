@@ -18,6 +18,7 @@ probes:
   readiness: /health/ready
 env: {}                   # name: value; values are rendered as templates (may use .Values.global)
 envFromSecret: ""         # Kubernetes Secret with the credentials, created outside the chart
+secretEnv: {}             # NAME: { secret: <Secret>, key: <key> } -> one variable by secretKeyRef; wins over envFromSecret
 securityContext:
   runAsNonRoot: true
   runAsUser: 10001

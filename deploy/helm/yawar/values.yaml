@@ -14,6 +14,20 @@ global:
   image:
     registry: ""          # <account>.dkr.ecr.<region>.amazonaws.com
     tag: ""               # commit SHA
+  # Where the services find PostgreSQL (ADR-050). In global so the service subcharts can use it in their env templates.
+  # Default: the in-cluster Service "postgres". RDS: values-rds.yaml sets postgres.enabled=false and host=<endpoint>.
+  # Passwords are never values: they live in the Secrets (postgres-secrets, postgres-services, <service>-secrets).
+  database:
+    host: postgres
+    port: 5432
+    sslMode: ""           # sslmode of JDBC and libpq; "require" for RDS (rds.force_ssl=1); "" = driver default
+    # Names of the databases the chart builds URLs for (the same value feeds the RDS bootstrap Job). Keycloak's name is
+    # not here: its pod and the Job both read KEYCLOAK_DB_NAME of the Secret postgres-secrets.
+    names: { donors: donors_db, appointments: appointments_db, n8n: n8n }
+    # PostgreSQL major version of the server in RDS mode: the same number as engine_major_version of the Terraform module
+    # rds (node-deploy.sh sets it from the output). The RDS Job and make db-backup / db-restore use postgres:<this>-alpine,
+    # so psql and pg_dump are never older than the server. The in-cluster StatefulSet keeps using postgres.image.
+    engineMajor: "16"
 
 # ---- Services (shared chart yawar-service; env values are templates) ----
 config-server:
@@ -134,7 +148,8 @@ ms-appointments:
 
 # ---- Infrastructure (single instance each, in the cluster) ----
 postgres:
-  image: postgres:16-alpine
+  enabled: true           # false: PostgreSQL runs outside the cluster (RDS, values-rds.yaml); see global.database
+  image: postgres:16-alpine     # the in-cluster StatefulSet only (RDS mode: global.database.engineMajor)
   storage: 2Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }
@@ -176,6 +191,7 @@ n8n:                      # automation demo (YAW-218) at <publicUrl>/n8n/, login
   adminEmail: staff@yawar.lab   # recipient when smtpSecret is empty; empty = the sender address
   mailFrom: n8n@yawar.lab       # sender when smtpSecret is empty
   smtpSecret: ""                # Secret with MAIL_* (server, account, recipient: create-secrets.sh); empty = Mailpit
+  database: sqlite              # sqlite (volume) | postgres (database n8n of global.database, Secret postgres-services)
   deployId: ""                  # set by node-deploy.sh on every deployment; a new value restarts n8n
   resources:
     requests: { cpu: 100m, memory: 512Mi }   # about 500 MiB when idle

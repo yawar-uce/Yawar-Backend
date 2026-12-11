@@ -13,6 +13,10 @@
 #                          cluster generates one once. A value different from the cluster's stops the script.
 #        DONORS_KEYCLOAK_CLIENT_SECRET   secret of the Keycloak client ms-donors (GitHub secret of the environment),
 #                          letters and digits; without it (kind) the cluster's is kept or one is generated.
+#        RDS_MASTER_SECRET_ARN   (RDS, ADR-050) Secrets Manager secret of the master login of the instance, read with the
+#                          credentials of the node; or RDS_MASTER_PASSWORD_PARAMETER (SSM SecureString) and
+#                          RDS_MASTER_USERNAME in the fallback mode. Stored in the Secret rds-master, replaced on every run
+#                          (RDS rotates its password); only the Job rds-bootstrap reads it. Without them nothing is created.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -66,6 +70,11 @@ upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
+# Roles of ms-appointments and n8n on PostgreSQL (RDS mode, ADR-050): a Secret of their own, because postgres-secrets of an
+# existing cluster is never changed. In RDS mode the ms-appointments pod reads its login from this Secret (secretEnv of
+# values-rds.yaml), the same one the Job rds-bootstrap uses, whatever ms-appointments-secrets holds.
+appointments_db=$(keep postgres-services APPOINTMENTS_DB_PASSWORD "$(random)")
+n8n_db=$(keep postgres-services N8N_DB_PASSWORD "$(random)")
 rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
 redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
 config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
@@ -106,8 +115,24 @@ fi
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
   KEYCLOAK_DB_NAME keycloak KEYCLOAK_DB_USER keycloak KEYCLOAK_DB_PASSWORD "$keycloak_db"
+create postgres-services APPOINTMENTS_DB_NAME appointments_db APPOINTMENTS_DB_USER appointments_app \
+  APPOINTMENTS_DB_PASSWORD "$appointments_db" N8N_DB_NAME n8n N8N_DB_USER n8n_app N8N_DB_PASSWORD "$n8n_db"
 create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
 create redis-secrets REDIS_PASSWORD "$redis"
+# RDS (ADR-050): the master login for the Job rds-bootstrap. It never leaves the node and is not printed.
+if [ -n "${RDS_MASTER_SECRET_ARN:-}" ] || [ -n "${RDS_MASTER_PASSWORD_PARAMETER:-}" ]; then
+  if [ -n "${RDS_MASTER_SECRET_ARN:-}" ]; then
+    login=$(aws secretsmanager get-secret-value --secret-id "$RDS_MASTER_SECRET_ARN" --query SecretString --output text)
+    rds_user=$(printf '%s' "$login" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["username"], end="")')
+    rds_password=$(printf '%s' "$login" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["password"], end="")')
+    unset login
+  else
+    rds_user=${RDS_MASTER_USERNAME:?RDS_MASTER_USERNAME is required with RDS_MASTER_PASSWORD_PARAMETER}
+    rds_password=$(aws ssm get-parameter --name "$RDS_MASTER_PASSWORD_PARAMETER" --with-decryption --query Parameter.Value --output text)
+  fi
+  upsert rds-master username "$rds_user" password "$rds_password"
+  unset rds_user rds_password
+fi
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
 create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
 
