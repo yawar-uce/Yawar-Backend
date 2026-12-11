@@ -39,6 +39,12 @@ class MqttIngestConfig {
         return channel;
     }
 
+    /** Not part of readiness: a Kafka outage must not take the pod out of the Service (see application.yml). */
+    @Bean
+    IngestHealthIndicator ingestHealthIndicator(MqttReadingHandler handler) {
+        return new IngestHealthIndicator(handler);
+    }
+
     @Bean
     Mqttv5PahoMessageDrivenChannelAdapter mqttReadingsAdapter(MqttProperties p, MessageChannel mqttReadingsChannel) {
         MqttConnectionOptions options = new MqttConnectionOptions();

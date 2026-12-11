@@ -182,4 +182,4 @@ yawar:
       connection-timeout: 5s
       publish-retry-initial: 500ms  # while Kafka does not answer the handler holds the message and retries: 0.5 s, doubling
       publish-retry-max: 10s        # up to 10 s between attempts (back-pressure, see MqttReadingHandler)
-      receive-maximum: 100         # unacknowledged messages the broker may send: the backpressure window
+      receive-maximum: 10           # unacknowledged messages the broker may send: the backpressure window (see MqttProperties)
