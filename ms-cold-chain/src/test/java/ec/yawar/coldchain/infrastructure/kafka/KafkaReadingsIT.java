@@ -12,6 +12,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import ec.yawar.coldchain.application.RawReading;
+import ec.yawar.coldchain.application.ReadingMetrics;
 import ec.yawar.coldchain.application.ReadingProcessing;
 import ec.yawar.coldchain.application.ReadingStream;
 import java.nio.charset.StandardCharsets;
@@ -67,17 +68,21 @@ class KafkaReadingsIT {
         registry.add("yawar.coldchain.kafka.consumer-enabled", () -> "true");
     }
 
-    @Import({KafkaConfig.class, KafkaReadingStream.class, ReadingsListener.class})
+    @Import({KafkaConfig.class, KafkaReadingStream.class, ReadingsListener.class, ReadingMetrics.class})
     @ImportAutoConfiguration(KafkaAutoConfiguration.class)
     static class Context {
+        @org.springframework.context.annotation.Bean
+        io.micrometer.core.instrument.MeterRegistry meterRegistry() {
+            return new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        }
     }
 
     @MockitoBean ReadingProcessing processing;
     @Autowired ReadingStream stream;
     @Autowired KafkaTemplate<String, byte[]> template;
 
-    private static boolean isReading(RawReading reading, UUID fridge, byte[] payload) {
-        return reading.fridgeId().equals(fridge) && Arrays.equals(reading.payload(), payload);
+    private static boolean isReading(List<RawReading> batch, UUID fridge, byte[] payload) {
+        return batch.stream().anyMatch(r -> r.fridgeId().equals(fridge) && Arrays.equals(r.payload(), payload));
     }
 
     @Test
@@ -109,7 +114,7 @@ class KafkaReadingsIT {
 
         stream.publish(new RawReading(fridge, payload));
 
-        verify(processing, timeout(20_000)).process(argThat(reading -> isReading(reading, fridge, payload)));
+        verify(processing, timeout(20_000)).process(argThat(batch -> isReading(batch, fridge, payload)));
     }
 
     @Test
@@ -117,11 +122,11 @@ class KafkaReadingsIT {
         UUID fridge = UUID.randomUUID();
         byte[] payload = "retry-me".getBytes(StandardCharsets.UTF_8);
         doThrow(new IllegalStateException("database down")).doNothing().when(processing)
-                .process(argThat(reading -> isReading(reading, fridge, payload)));
+                .process(argThat(batch -> isReading(batch, fridge, payload)));
 
         stream.publish(new RawReading(fridge, payload));
 
-        verify(processing, timeout(30_000).times(2)).process(argThat(reading -> isReading(reading, fridge, payload)));
+        verify(processing, timeout(30_000).times(2)).process(argThat(batch -> isReading(batch, fridge, payload)));
     }
 
     @Test
@@ -133,8 +138,8 @@ class KafkaReadingsIT {
         template.send(new ProducerRecord<>(TOPIC, "not-a-fridge", "poison".getBytes(StandardCharsets.UTF_8))).get();
         stream.publish(new RawReading(fridge, payload));
 
-        verify(processing, timeout(20_000)).process(argThat(reading -> isReading(reading, fridge, payload)));
+        verify(processing, timeout(20_000)).process(argThat(batch -> isReading(batch, fridge, payload)));
         verify(processing, after(1_000).times(1)).process(any());
-        verify(processing, never()).process(argThat(reading -> new String(reading.payload()).equals("poison")));
+        verify(processing, never()).process(argThat(batch -> batch.stream().anyMatch(r -> new String(r.payload()).equals("poison"))));
     }
 }

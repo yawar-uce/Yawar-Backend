@@ -75,4 +75,10 @@ class ReadingLimitsTest {
         assertThatThrownBy(() -> new ReadingLimits(0, 5, Duration.ofSeconds(-1), Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void unknownFridgePolicyKeepsOnlyWhenStoring() {
+        assertThat(UnknownFridgePolicy.STORE.keeps()).isTrue();
+        assertThat(UnknownFridgePolicy.DROP.keeps()).isFalse();
+    }
 }

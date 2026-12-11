@@ -74,6 +74,7 @@ spring:
       properties:
         metadata.max.age.ms: 30000   # a topic created late (Kafka was down at startup) is found within 30 s
     listener:
+      type: batch                   # up to max-poll-records per transaction, one multi-row insert
       ack-mode: manual
       concurrency: ${KAFKA_CONSUMER_CONCURRENCY:1}   # up to 6, the partitions of the topic
     admin:
@@ -155,6 +156,10 @@ yawar:
       max-temperature: 60
       max-future: 5m                # clock skew of a sensor ahead of this service
       max-age: 7d                   # the replay window: as long as the Kafka retention
+      # Readings of unregistered sensors: DROP (the default: the sensors share one broker account, so anyone holding it
+      # could otherwise fill the table with invented fridges) or STORE (dev and the simulator, where a fridge may be
+      # registered after its first readings). Always counted.
+      unknown-fridge: ${COLDCHAIN_UNKNOWN_FRIDGE:DROP}
     kafka:
       name: coldchain.readings      # key = fridgeId
       partitions: 6

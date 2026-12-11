@@ -1,6 +1,7 @@
 package ec.yawar.coldchain.infrastructure.config;
 
 import ec.yawar.coldchain.domain.ReadingLimits;
+import ec.yawar.coldchain.domain.UnknownFridgePolicy;
 import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -19,5 +20,10 @@ class ReadingsConfig {
     @Bean
     ReadingLimits readingLimits(ReadingsProperties p) {
         return new ReadingLimits(p.minTemperature(), p.maxTemperature(), p.maxFuture(), p.maxAge());
+    }
+
+    @Bean
+    UnknownFridgePolicy unknownFridgePolicy(ReadingsProperties p) {
+        return p.unknownFridge();
     }
 }
