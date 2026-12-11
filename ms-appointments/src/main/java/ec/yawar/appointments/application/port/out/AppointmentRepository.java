@@ -94,6 +94,16 @@ public interface AppointmentRepository {
     /** Inserts the donation row; {@code donation.appointmentId()} and the key are unique. */
     void insertDonation(Donation donation, String idempotencyKey);
 
+    /**
+     * Marks up to {@code limit} BOOKED appointments whose local date is before today (database clock, America/Guayaquil)
+     * as NO_SHOW, raising their version: {@code FOR UPDATE SKIP LOCKED} picks them, so a row that a donor, intake or a
+     * point close holds is left for the next run, and the status is checked again under the lock. The slot counter is
+     * not touched (the place stays taken, like for a donor who came) and nothing is published.
+     *
+     * @return how many rows changed; fewer than {@code limit} means no more were free to take
+     */
+    int markPastBookedAsNoShow(int limit);
+
     /** The local date of the latest donation recorded here for the donor (the local minimum-interval check). */
     Optional<LocalDate> lastDonationDate(DonorId donorId);
 

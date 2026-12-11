@@ -174,6 +174,17 @@ class JdbcAppointmentRepository implements AppointmentRepository {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public int markPastBookedAsNoShow(int limit) {
+        return jdbc.sql("WITH batch AS (SELECT id FROM appointment WHERE status = 'BOOKED' "
+                        + "AND date < (now() AT TIME ZONE 'America/Guayaquil')::date "
+                        + "ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED) "
+                        + "UPDATE appointment a SET status = 'NO_SHOW', version = a.version + 1, updated_at = now() "
+                        + "FROM batch WHERE a.id = batch.id AND a.status = 'BOOKED'")
+                .param(limit).update();
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<LocalDate> lastDonationDate(DonorId donorId) {
         // An aggregate always returns one row, null when the donor has no donation.

@@ -183,6 +183,9 @@ abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
         return jdbc.sql("SELECT donor_id FROM eligibility WHERE user_id = ?").param(userId).query(UUID.class).single();
     }
 
+    /** Gives every directly written slot its own start (the point and start time are unique). */
+    private static final java.util.concurrent.atomic.AtomicLong MICROS = new java.util.concurrent.atomic.AtomicLong();
+
     private static final String LATER_TODAY = "now() + LEAST(interval '2 hours', "
             + "((date_trunc('day', now() AT TIME ZONE 'America/Guayaquil') + interval '1 day') "
             + "AT TIME ZONE 'America/Guayaquil' - now()) / 2)";
@@ -198,7 +201,7 @@ abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
         UUID slot = UUID.randomUUID();
         UUID id = UUID.randomUUID();
         String when = (startedSlot ? "now()" : LATER_TODAY) + " + " + dayOffset + " * interval '1 day' - "
-                + System.nanoTime() % 1_000_000 + " * interval '1 microsecond'";
+                + MICROS.incrementAndGet() + " * interval '1 microsecond'";
         boolean cancelled = status.equals("CANCELLED");
         jdbc.sql("INSERT INTO slot (id, point_id, starts_at, capacity, booked) SELECT ?, ?, " + when + ", 1, ?")
                 .params(slot, pointId, cancelled ? 0 : 1).update();
@@ -208,6 +211,25 @@ abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
                         + "FROM slot s, eligibility e WHERE s.id = ? AND e.user_id = ?")
                 .params(id, status, cancelled ? "DONOR" : null, key(), slot, userId).update();
         return id;
+    }
+
+    /**
+     * A COMPLETED appointment of the donor on a past local date with its donation, as an earlier intake left them:
+     * what this service's own donation table holds about the donor's last donation.
+     */
+    protected void insertCompletedDonation(UUID pointId, String userId, LocalDate date) {
+        UUID slot = UUID.randomUUID();
+        UUID appointment = UUID.randomUUID();
+        jdbc.sql("INSERT INTO slot (id, point_id, starts_at, capacity, booked) VALUES (?, ?, ?::timestamptz, 1, 1)")
+                .params(slot, pointId, date + "T15:00:00Z").update();
+        jdbc.sql("INSERT INTO appointment (id, donor_id, slot_id, point_id, starts_at, date, status, idempotency_key, "
+                        + "version) SELECT ?, e.donor_id, s.id, s.point_id, s.starts_at, ?, 'COMPLETED', ?, 1 "
+                        + "FROM slot s, eligibility e WHERE s.id = ? AND e.user_id = ?")
+                .params(appointment, date, key(), slot, userId).update();
+        jdbc.sql("INSERT INTO donation (id, appointment_id, donor_id, point_id, donated_at, date, recorded_by, "
+                        + "idempotency_key) SELECT ?, ?, donor_id, point_id, starts_at, ?, 'staff-old', ? "
+                        + "FROM appointment WHERE id = ?")
+                .params(UUID.randomUUID(), appointment, date, key(), appointment).update();
     }
 
     protected UUID appointmentToday(UUID pointId, String userId) {

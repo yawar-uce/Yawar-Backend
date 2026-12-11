@@ -2,9 +2,13 @@ package ec.yawar.appointments.interfaces.rest;
 
 import ec.yawar.appointments.application.AppointmentFacade;
 import ec.yawar.appointments.application.AppointmentView;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import ec.yawar.appointments.application.ListIntakeAppointmentsUseCase;
 import ec.yawar.appointments.application.RecordDonationUseCase;
 import ec.yawar.appointments.domain.AppointmentId;
+import ec.yawar.appointments.domain.AppointmentStatus;
 import ec.yawar.appointments.domain.Donation;
+import ec.yawar.appointments.domain.PointId;
 import ec.yawar.appointments.domain.SlotId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -18,6 +22,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
@@ -59,10 +65,13 @@ class AppointmentController {
 
     private final AppointmentFacade appointments;
     private final RecordDonationUseCase intake;
+    private final ListIntakeAppointmentsUseCase intakeList;
 
-    AppointmentController(AppointmentFacade appointments, RecordDonationUseCase intake) {
+    AppointmentController(AppointmentFacade appointments, RecordDonationUseCase intake,
+            ListIntakeAppointmentsUseCase intakeList) {
         this.appointments = appointments;
         this.intake = intake;
+        this.intakeList = intakeList;
     }
 
     /** The recorded donation: identifiers and the instant only. No clinical data, no staff identity. */
@@ -195,6 +204,64 @@ class AppointmentController {
     ResponseEntity<Void> cancel(Authentication authentication, @PathVariable UUID id) {
         appointments.cancel(authentication.getName(), new AppointmentId(id));
         return ResponseEntity.noContent().build();
+    }
+
+    /** One line of the intake list: ids, start, status and two flags. No name and no contact data of the donor. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(name = "IntakeAppointmentResponse", description = "An appointment on the intake list of a point and day")
+    record IntakeAppointmentResponse(UUID appointmentId, UUID donorId,
+            @Schema(description = "Start of the slot (UTC instant), kept on the appointment itself") Instant startsAt,
+            @Schema(allowableValues = {"BOOKED", "COMPLETED", "NO_SHOW"},
+                    description = "CANCELLED appointments are never listed") AppointmentStatus status,
+            @Schema(description = "False also when the donor's profile has not reached this service yet") boolean profileComplete,
+            @Schema(description = "Whether the donor may donate today: the eligibility projection says so and this "
+                    + "service holds no donation of the donor within the minimum interval, the same rules as "
+                    + "recording the donation") boolean eligibleToday,
+            @Schema(description = "The donation, once recorded (status COMPLETED)", nullable = true) UUID donationId) {
+
+        static IntakeAppointmentResponse from(ListIntakeAppointmentsUseCase.Item i) {
+            return new IntakeAppointmentResponse(i.appointmentId().value(), i.donorId().value(), i.startsAt(),
+                    i.status(), i.profileComplete(), i.eligibleToday(), i.donationId());
+        }
+    }
+
+    @Schema(name = "IntakePageResponse", description = "One page of the intake list, by start time")
+    record IntakePageResponse(List<IntakeAppointmentResponse> items, int page, int size,
+            @Schema(description = "True when a next page exists") boolean hasNext) {
+    }
+
+    @GetMapping
+    @Operation(operationId = "listIntakeAppointments", summary = "The appointments of a point and day (role recruitment)",
+            description = "Every appointment of the point on that local date (America/Guayaquil) except the CANCELLED "
+                    + "ones, by start time, at most 50 per page. The date must be today by the database clock, the "
+                    + "day before or the day after, else 400. Each line has: ids, start, status, whether the donor profile is "
+                    + "complete, whether the donor may donate today and the donation once recorded. It carries no names "
+                    + "and no contact data.")
+    @ApiResponse(responseCode = "200", description = "One page of appointments",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = IntakePageResponse.class)))
+    @ApiResponse(responseCode = "400", description = "`invalid-request`: `pointId` or `date` missing or malformed, `date` "
+            + "more than one day from today (database clock; field `date`), or page or size out of range",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token does not have the recruitment role; empty body",
+            content = @Content)
+    @ApiResponse(responseCode = "404", description = "`point-not-found`: no such point",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    IntakePageResponse listForIntake(
+            @Parameter(description = "The donation point", required = true) @RequestParam(required = false) UUID pointId,
+            @Parameter(description = "Local date, ISO yyyy-MM-dd: today (database clock) or one day either side", required = true) @RequestParam(required = false) LocalDate date,
+            @Parameter(description = "Page number, from 0") @RequestParam(defaultValue = "0") @Min(0) @Max(10000) int page,
+            @Parameter(description = "Appointments per page, 1 to 50") @RequestParam(defaultValue = "20") @Min(1) @Max(AppointmentFacade.MAX_PAGE_SIZE) int size) {
+        if (pointId == null || date == null) {
+            ProblemDetail problem = ProblemExceptionHandler.invalidRequest();
+            problem.setProperty("fields", java.util.stream.Stream.of(pointId == null ? "pointId" : null,
+                    date == null ? "date" : null).filter(java.util.Objects::nonNull).toList());
+            throw new ErrorResponseException(HttpStatus.BAD_REQUEST, problem, null);
+        }
+        ListIntakeAppointmentsUseCase.Page result = intakeList.list(new PointId(pointId), date, page, size);
+        return new IntakePageResponse(result.items().stream().map(IntakeAppointmentResponse::from).toList(),
+                result.page(), result.size(), result.hasNext());
     }
 
     @PostMapping("/{id}/donation")

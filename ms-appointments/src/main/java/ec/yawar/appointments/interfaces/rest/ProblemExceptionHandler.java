@@ -2,6 +2,7 @@ package ec.yawar.appointments.interfaces.rest;
 
 import ec.yawar.appointments.application.AppointmentNotFoundException;
 import ec.yawar.appointments.application.BusyTryAgainException;
+import ec.yawar.appointments.application.IntakeDateOutOfRangeException;
 import ec.yawar.appointments.application.InvalidPointException;
 import ec.yawar.appointments.application.PointNotFoundException;
 import ec.yawar.appointments.application.SlotNotFoundException;
@@ -192,6 +193,14 @@ class ProblemExceptionHandler {
                 .map(r -> r.getMethodParameter().getParameterName()).distinct().sorted().toList();
         ProblemDetail problem = invalidRequest();
         problem.setProperty("fields", parameters);
+        return problem;
+    }
+
+    /** The date of the intake list is out of its range: a parameter problem like a malformed date, so 400. */
+    @ExceptionHandler(IntakeDateOutOfRangeException.class)
+    ProblemDetail intakeDateOutOfRange(IntakeDateOutOfRangeException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setProperty("fields", List.of("date"));
         return problem;
     }
 
