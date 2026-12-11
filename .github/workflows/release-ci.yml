@@ -224,7 +224,13 @@ jobs:
 
       - name: Build the service images
         if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' }}
-        run: .github/scripts/build-stack-images.sh
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh
+
+      # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
+      # are not built here are pulled with retries, so that `up --no-build` finds them.
+      - name: Pull the images of the stack
+        if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' }}
+        run: .github/scripts/retry.sh 5 15 $COMPOSE --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack (config-server, Eureka, API Gateway, ms-donors, PostgreSQL, RabbitMQ, Redis, Keycloak)
         if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' }}
@@ -250,7 +256,7 @@ jobs:
 
       - name: Pull k6
         if: ${{ matrix.kind == 'load' }}
-        run: make load-pull
+        run: .github/scripts/retry.sh 5 15 make load-pull
 
       # k6 writes one JUnit test case per threshold with the value it measured (load-tests/lib/summary.js).
       - name: Load test (k6, gate profile with up to 50 users)
