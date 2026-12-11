@@ -13,10 +13,6 @@
 #                          cluster generates one once. A value different from the cluster's stops the script.
 #        DONORS_KEYCLOAK_CLIENT_SECRET   secret of the Keycloak client ms-donors (GitHub secret of the environment),
 #                          letters and digits; without it (kind) the cluster's is kept or one is generated.
-#        RDS_MASTER_SECRET_ARN   (RDS, ADR-050) Secrets Manager secret of the master login of the instance, read with the
-#                          credentials of the node; or RDS_MASTER_PASSWORD_PARAMETER (SSM SecureString) and
-#                          RDS_MASTER_USERNAME in the fallback mode. Stored in the Secret rds-master, replaced on every run
-#                          (RDS rotates its password); only the Job rds-bootstrap reads it. Without them nothing is created.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -119,20 +115,8 @@ create postgres-services APPOINTMENTS_DB_NAME appointments_db APPOINTMENTS_DB_US
   APPOINTMENTS_DB_PASSWORD "$appointments_db" N8N_DB_NAME n8n N8N_DB_USER n8n_app N8N_DB_PASSWORD "$n8n_db"
 create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
 create redis-secrets REDIS_PASSWORD "$redis"
-# RDS (ADR-050): the master login for the Job rds-bootstrap. It never leaves the node and is not printed.
-if [ -n "${RDS_MASTER_SECRET_ARN:-}" ] || [ -n "${RDS_MASTER_PASSWORD_PARAMETER:-}" ]; then
-  if [ -n "${RDS_MASTER_SECRET_ARN:-}" ]; then
-    login=$(aws secretsmanager get-secret-value --secret-id "$RDS_MASTER_SECRET_ARN" --query SecretString --output text)
-    rds_user=$(printf '%s' "$login" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["username"], end="")')
-    rds_password=$(printf '%s' "$login" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["password"], end="")')
-    unset login
-  else
-    rds_user=${RDS_MASTER_USERNAME:?RDS_MASTER_USERNAME is required with RDS_MASTER_PASSWORD_PARAMETER}
-    rds_password=$(aws ssm get-parameter --name "$RDS_MASTER_PASSWORD_PARAMETER" --with-decryption --query Parameter.Value --output text)
-  fi
-  upsert rds-master username "$rds_user" password "$rds_password"
-  unset rds_user rds_password
-fi
+# The Secret rds-master (RDS master login) is not made here: rds_refresh_master_secret in deploy/aws/node-lib.sh does it at
+# every deployment in RDS mode and at every db backup and restore, because RDS rotates that password.
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
 create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
 

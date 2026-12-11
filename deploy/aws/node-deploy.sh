@@ -7,7 +7,7 @@
 #                        not restarted; IMAGE_TAG stays the default of the others
 #      RDS_ADDRESS       (RDS, ADR-050) endpoint of the instance: installs with values-rds.yaml (no in-cluster PostgreSQL);
 #                        RDS_MASTER_SECRET_ARN or RDS_MASTER_PASSWORD_PARAMETER + RDS_MASTER_USERNAME give the master login
-#                        to create-secrets.sh (required with RDS_ADDRESS: the deployment stops without one of them).
+#                        to rds_refresh_master_secret (node-lib.sh; required with RDS_ADDRESS: the deployment stops without one of them).
 #                        Empty: PostgreSQL stays in the cluster, but a release that already runs on RDS refuses the
 #                        deployment (rds_deploy_guard in node-lib.sh) unless RDS_ALLOW_LEAVE_RDS=yes.
 #      RDS_ENGINE_MAJOR  PostgreSQL major version of the instance (Terraform output): the image tag of the Job and of the tools
@@ -47,6 +47,7 @@ for name in CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N
   export "$name=$value"
 done
 "$SRC_DIR/deploy/helm/yawar/create-secrets.sh" "$ENVIRONMENT" "$NS"
+if [ -n "${RDS_ADDRESS:-}" ]; then rds_refresh_master_secret; fi # the master login for the Job rds-bootstrap
 unset input CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD DONORS_BLOOD_TYPE_KEY DONORS_KEYCLOAK_CLIENT_SECRET
 
 values=$([ "$ENVIRONMENT" = production ] && echo prod || echo qa)

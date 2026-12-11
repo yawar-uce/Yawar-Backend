@@ -3,7 +3,9 @@
 # workflows and the Keycloak administrator into one archive, encrypts it with the passphrase of an SSM SecureString and
 # uploads it to the private bucket (YAW-245). Only encrypted data leaves the node; no data is printed.
 #
-# Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR
+# Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
+#      DB_MODE (in-cluster | rds, default in-cluster: with rds the dumps are made by a Pod inside the cluster against the
+#      RDS endpoint, one pg_dump -Fc per database; the instance is private and pg_dumpall does not work on RDS)
 set -euo pipefail
 export PATH=$PATH:/snap/bin
 : "${ENVIRONMENT:?}" "${BUCKET:?}" "${OBJECT:?}" "${PASSPHRASE_PARAMETER:?}"
@@ -11,16 +13,16 @@ export PATH=$PATH:/snap/bin
 . "${SRC_DIR:-/opt/yawar/src}/deploy/aws/node-lib.sh"
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'db_tools_stop; rm -rf "$work"' EXIT
+db_tools_start
 mkdir -m 700 "$work/gnupg" "$work/data" "$work/data/db"
 
-# The superuser of the cluster, from the environment of the PostgreSQL container.
-pg() { # <command using $POSTGRES_USER>, stdin passed through
-  kubectl -n "$NS" exec -i postgres-0 -c postgres -- sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"
-}
+# The superuser of the cluster (in-cluster) or the master user of RDS, from the environment of the container.
+pg() { pg_exec "$1"; } # <command using $POSTGRES_USER>, stdin passed through
 
 # shellcheck disable=SC2016 # expanded inside the container
-databases=$(pg 'psql -U "$POSTGRES_USER" -d postgres -tAc "select datname from pg_database where not datistemplate and datname <> '\''postgres'\'' order by 1"' </dev/null)
+databases=$(pg 'psql -U "$POSTGRES_USER" -d postgres -tAc "select datname from pg_database where not datistemplate and datname <> '\''postgres'\'' order by 1"' </dev/null |
+  { grep -vx rdsadmin || true; }) # rdsadmin is the internal database of RDS
 [ -n "$databases" ] || { echo "no database found" >&2; exit 1; }
 
 : >"$work/data/rows.tsv"

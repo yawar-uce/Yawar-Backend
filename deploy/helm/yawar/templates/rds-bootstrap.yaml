@@ -2,7 +2,7 @@
 # One database and one owner role per service on RDS (ADR-050), created from inside the cluster before the services
 # start: Terraform cannot reach a private instance and must not hold the service passwords. Helm hook, so it runs on
 # every install and upgrade (idempotent) and before the Deployments; its ConfigMap is a hook too, created first.
-# Reads: Secret rds-master (username, password: made on the node from Secrets Manager by create-secrets.sh),
+# Reads: Secret rds-master (username, password: refreshed on the node from Secrets Manager by node-lib.sh),
 # postgres-secrets (donors and keycloak) and postgres-services (appointments and n8n, optional).
 apiVersion: v1
 kind: ConfigMap
