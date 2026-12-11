@@ -14,6 +14,12 @@ ms-donors:
   resources: { requests: { cpu: 50m } }
 ms-appointments:
   resources: { requests: { cpu: 50m } }
+ms-cold-chain:            # the cold chain is off by default (YAW-241); these only apply once it is enabled
+  resources: { requests: { cpu: 50m } }
+timescaledb:
+  resources: { requests: { cpu: 50m } }
+kafka:
+  resources: { requests: { cpu: 50m } }
 postgres:
   resources: { requests: { cpu: 50m } }
 rabbitmq:
