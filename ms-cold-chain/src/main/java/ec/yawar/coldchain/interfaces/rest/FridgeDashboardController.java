@@ -1,10 +1,13 @@
 package ec.yawar.coldchain.interfaces.rest;
 
+import ec.yawar.coldchain.application.FridgeDashboard.ExcursionItem;
+import ec.yawar.coldchain.application.FridgeDashboard.ExcursionPage;
 import ec.yawar.coldchain.application.FridgeDashboard.FridgePage;
 import ec.yawar.coldchain.application.FridgeDashboard.FridgeSummary;
 import ec.yawar.coldchain.application.FridgeDashboard.Overview;
 import ec.yawar.coldchain.application.FridgeDashboardUseCase;
 import ec.yawar.coldchain.domain.Component;
+import ec.yawar.coldchain.domain.ExcursionStatus;
 import ec.yawar.coldchain.domain.Fridge;
 import ec.yawar.coldchain.domain.FridgeStatus;
 import io.swagger.v3.oas.annotations.Operation;
@@ -119,6 +122,36 @@ class FridgeDashboardController {
         }
     }
 
+    @Schema(name = "ExcursionItem", description = "One excursion of a fridge")
+    record ExcursionItemResponse(UUID id, ExcursionStatus status,
+            @Schema(description = "First out-of-range reading of the run (sensor time, UTC)") Instant startedAt,
+            @Schema(description = "First reading back in range after it; null while it is open") Instant endedAt,
+            @Schema(description = "True once it lasted the allowed time and the units were quarantined (RF-30)")
+            boolean exceededAllowedTime,
+            @Schema(description = "When it exceeded the allowed time; null while it has not") Instant exceededAt,
+            @Schema(description = "From the start to the end, or to the time of the response while it is open")
+            long durationSeconds) {
+
+        static ExcursionItemResponse of(ExcursionItem e) {
+            return new ExcursionItemResponse(e.id(), e.status(), e.startedAt(), e.endedAt(), e.exceededAllowedTime(),
+                    e.exceededAt(), e.durationSeconds());
+        }
+    }
+
+    @Schema(name = "ExcursionPage", description = "One page of the excursions of a fridge, newest first")
+    record ExcursionPageResponse(UUID fridgeId,
+            @Schema(description = "Start of the period, inclusive (UTC)") Instant from,
+            @Schema(description = "End of the period, exclusive (UTC)") Instant to,
+            List<ExcursionItemResponse> items, @Schema(description = "Page number, from 0") int page,
+            @Schema(description = "Items per page") int size,
+            @Schema(description = "All excursions of the period that match the filter") long total) {
+
+        static ExcursionPageResponse of(UUID fridgeId, FridgeDashboardUseCase.Period period, ExcursionPage p) {
+            return new ExcursionPageResponse(fridgeId, period.from(), period.to(),
+                    p.items().stream().map(ExcursionItemResponse::of).toList(), p.page(), p.size(), p.total());
+        }
+    }
+
     @GetMapping
     @Operation(operationId = "listFridges", summary = "The fridges with status, last reading and open excursion "
             + "(role logistics)",
@@ -172,5 +205,35 @@ class FridgeDashboardController {
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
     FridgeDashboardItem getFridge(@PathVariable UUID id) {
         return FridgeDashboardItem.of(dashboard.detail(id));
+    }
+
+    @GetMapping("/{id}/excursions")
+    @Operation(operationId = "listFridgeExcursions", summary = "The excursions of a fridge over a period (role logistics)",
+            description = "Newest first, at most 50 per page. Those that started in `[from, to)`, optionally only `OPEN` "
+                    + "or `CLOSED`. Without `to` the period ends now, without `from` it starts 30 days before `to`; it "
+                    + "is at most 366 days. An excursion that started before `from` and is still open is not in the "
+                    + "period: use the open excursion of the fridge for that.")
+    @ApiResponse(responseCode = "200", description = "One page of excursions",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ExcursionPageResponse.class)))
+    @ApiResponse(responseCode = "400", description = "`invalid-request`: the id is not a UUID, a parameter is malformed "
+            + "or out of range, `status` is unknown, `from` is not before `to`, or the period is longer than 366 days",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token does not have the logistics role; empty body",
+            content = @Content)
+    @ApiResponse(responseCode = "404", description = "`fridge-not-found`: no such fridge",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    ExcursionPageResponse listFridgeExcursions(@PathVariable UUID id,
+            @Parameter(description = "Start of the period, inclusive (ISO-8601 instant); default: 30 days before `to`")
+            @RequestParam(required = false) Instant from,
+            @Parameter(description = "End of the period, exclusive (ISO-8601 instant); default: now")
+            @RequestParam(required = false) Instant to,
+            @Parameter(description = "Only the excursions in this state") @RequestParam(required = false) ExcursionStatus status,
+            @Parameter(description = "Page number, from 0") @RequestParam(defaultValue = "0") @Min(0) @Max(10000) int page,
+            @Parameter(description = "Excursions per page, 1 to 50") @RequestParam(defaultValue = "20") @Min(1) @Max(FridgeDashboardUseCase.MAX_PAGE_SIZE) int size) {
+        FridgeDashboardUseCase.Period period = dashboard.period(from, to);
+        return ExcursionPageResponse.of(id, period,
+                dashboard.excursions(id, status, period.from(), period.to(), page, size));
     }
 }

@@ -1,5 +1,6 @@
 package ec.yawar.coldchain.application;
 
+import ec.yawar.coldchain.domain.ExcursionStatus;
 import ec.yawar.coldchain.domain.Fridge;
 import ec.yawar.coldchain.domain.FridgeStatus;
 import java.time.Duration;
@@ -21,6 +22,13 @@ public interface FridgeDashboard {
     Optional<FridgeSummary> find(UUID id, Freshness freshness);
 
     Overview overview(Freshness freshness);
+
+    /**
+     * The excursions of one fridge that started in {@code [from, to)}, newest first, optionally only with one status.
+     * Index-backed ({@code ix_excursion_fridge_started}); it never reads the readings.
+     */
+    ExcursionPage excursions(UUID fridgeId, ExcursionStatus status, Instant from, Instant to, int page, int size,
+            Instant now);
 
     /**
      * The moment the dashboard is asked and how old the last reading may be to count as "reporting": a fridge is silent
@@ -47,6 +55,18 @@ public interface FridgeDashboard {
      */
     record FridgeSummary(Fridge fridge, Instant createdAt, FridgeStatus status, boolean silent, LastReading lastReading,
             OpenExcursion openExcursion) {
+    }
+
+    /**
+     * @param endedAt         null while it is open
+     * @param exceededAt      when it exceeded the allowed time (units quarantined), null while it has not
+     * @param durationSeconds from the start to the end, or to the time of the query while it is open
+     */
+    record ExcursionItem(UUID id, ExcursionStatus status, Instant startedAt, Instant endedAt,
+            boolean exceededAllowedTime, Instant exceededAt, long durationSeconds) {
+    }
+
+    record ExcursionPage(List<ExcursionItem> items, int page, int size, long total) {
     }
 
     record FridgePage(List<FridgeSummary> items, int page, int size, long total) {

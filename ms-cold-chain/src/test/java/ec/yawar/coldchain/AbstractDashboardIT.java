@@ -2,7 +2,6 @@ package ec.yawar.coldchain;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
-import ec.yawar.coldchain.application.FridgeDashboard;
 import ec.yawar.coldchain.application.RawReading;
 import ec.yawar.coldchain.application.ReadingProcessing;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +21,6 @@ abstract class AbstractDashboardIT extends AbstractFridgeApiIT {
     static final String PREFIX = "0dash-";
 
     @Autowired protected ReadingProcessing processing;
-    @Autowired protected FridgeDashboard dashboardPort;
 
     /** A red-cell fridge (2 to 6 degrees) registered by logistics. */
     protected UUID dashFridge(String name) throws Exception {

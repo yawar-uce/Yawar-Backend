@@ -43,7 +43,8 @@ class DashboardConfig {
      */
     static final Map<String, List<String>> NULLABLE = Map.of(
             "FridgeDashboardItem", List.of("lastReading", "openExcursion"),
-            "OpenExcursion", List.of("exceededAt"));
+            "OpenExcursion", List.of("exceededAt"),
+            "ExcursionItem", List.of("endedAt", "exceededAt"));
 
     @Bean
     OpenApiCustomizer nullableFields() {

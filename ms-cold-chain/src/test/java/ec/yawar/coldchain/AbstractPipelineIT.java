@@ -3,6 +3,7 @@ package ec.yawar.coldchain;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ec.yawar.coldchain.application.ExcursionEvents;
+import ec.yawar.coldchain.application.FridgeDashboard;
 import ec.yawar.coldchain.application.ReadingStore;
 import ec.yawar.coldchain.application.ReadingStream;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -114,6 +115,7 @@ public abstract class AbstractPipelineIT {
     @MockitoSpyBean ReadingStream readingStream;
     /** Declared here, not in a subclass: a different set of spies would start a second Spring context on the same brokers. */
     @MockitoSpyBean protected ExcursionEvents excursionEvents;
+    @MockitoSpyBean protected FridgeDashboard dashboardPort;
     @Autowired protected JdbcClient jdbc;
     @Autowired protected MeterRegistry meters;
     @Autowired protected Mqttv5PahoMessageDrivenChannelAdapter mqttAdapter;

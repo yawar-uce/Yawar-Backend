@@ -29,7 +29,7 @@ class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         // The dashboard (YAW-244): the list, the summary, one fridge and (below) its excursions.
                         .requestMatchers(HttpMethod.GET, "/api/v1/fridges", "/api/v1/fridges/summary",
-                                "/api/v1/fridges/*", "/api/v1/fridges/*/readings")
+                                "/api/v1/fridges/*", "/api/v1/fridges/*/readings", "/api/v1/fridges/*/excursions")
                         .hasRole("logistics")
                         .requestMatchers(HttpMethod.POST, "/api/v1/fridges").hasRole("logistics")
                         .anyRequest().denyAll())

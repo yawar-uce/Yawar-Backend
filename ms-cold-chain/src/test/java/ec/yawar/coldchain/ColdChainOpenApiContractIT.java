@@ -54,7 +54,8 @@ class ColdChainOpenApiContractIT extends AbstractDashboardIT {
     void contract_dashboard_isDocumentedWithStatusesAndErrors() {
         JsonNode spec = ContractFiles.read(ContractFiles.OPENAPI);
 
-        for (String path : java.util.List.of("/api/v1/fridges", "/api/v1/fridges/summary", "/api/v1/fridges/{id}")) {
+        for (String path : java.util.List.of("/api/v1/fridges", "/api/v1/fridges/summary", "/api/v1/fridges/{id}",
+                "/api/v1/fridges/{id}/excursions")) {
             JsonNode get = spec.at("/paths/" + path.replace("/", "~1") + "/get");
             assertThat(get.isMissingNode()).as("GET " + path).isFalse();
             assertThat(get.at("/responses/401").isMissingNode()).as("401 of " + path).isFalse();
@@ -67,6 +68,12 @@ class ColdChainOpenApiContractIT extends AbstractDashboardIT {
         spec.at("/components/schemas/FridgeDashboardItem/properties/status/enum").forEach(n -> statuses.add(n.asString()));
         assertThat(statuses).containsExactly("IN_RANGE", "EXCURSION", "NO_DATA");
         assertThat(spec.at("/components/schemas/FridgeOverview/properties/byStatus").isMissingNode()).isFalse();
+        assertThat(spec.at("/paths/~1api~1v1~1fridges~1{id}~1excursions/get/responses/404").isMissingNode()).isFalse();
+        assertThat(spec.at("/paths/~1api~1v1~1fridges~1{id}~1excursions/get/responses/400/content/application~1problem+json")
+                .isMissingNode()).isFalse();
+        java.util.List<String> excursionStates = new java.util.ArrayList<>();
+        spec.at("/components/schemas/ExcursionItem/properties/status/enum").forEach(n -> excursionStates.add(n.asString()));
+        assertThat(excursionStates).containsExactly("OPEN", "CLOSED");
     }
 
     /**
@@ -97,6 +104,12 @@ class ColdChainOpenApiContractIT extends AbstractDashboardIT {
         assertThat(errors(spec, "FridgeDashboardItem", silent)).as("fridge without readings").isEmpty();
         assertThat(errors(spec, "FridgeDashboardItem", open)).as("fridge with an open excursion").isEmpty();
         assertThat(errors(spec, "FridgePage", page)).as("page of fridges").isEmpty();
+        // The history of the fridge with the open excursion: endedAt and exceededAt are null.
+        JsonNode history = ContractFiles.YAML.readTree(getAs("/api/v1/fridges/" + hot + "/excursions", "logistics")
+                .andReturn().getResponse().getContentAsString());
+        assertThat(history.at("/items/0/endedAt").isNull()).isTrue();
+        assertThat(history.at("/items/0/exceededAt").isNull()).isTrue();
+        assertThat(errors(spec, "ExcursionPage", history)).as("history with an open excursion").isEmpty();
         // And the check is live: a last reading of the wrong type is rejected.
         ObjectNode broken = (ObjectNode) silent.deepCopy();
         broken.put("lastReading", 5);

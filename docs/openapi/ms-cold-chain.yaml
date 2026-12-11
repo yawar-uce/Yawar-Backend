@@ -20,6 +20,74 @@ components:
           format: double
           type: number
       type: object
+    ExcursionItem:
+      description: One excursion of a fridge
+      properties:
+        durationSeconds:
+          description: "From the start to the end, or to the time of the response\
+            \ while it is open"
+          format: int64
+          type: integer
+        endedAt:
+          description: First reading back in range after it; null while it is open
+          format: date-time
+          type:
+          - string
+          - "null"
+        exceededAllowedTime:
+          description: True once it lasted the allowed time and the units were quarantined
+            (RF-30)
+          type: boolean
+        exceededAt:
+          description: When it exceeded the allowed time; null while it has not
+          format: date-time
+          type:
+          - string
+          - "null"
+        id:
+          format: uuid
+          type: string
+        startedAt:
+          description: "First out-of-range reading of the run (sensor time, UTC)"
+          format: date-time
+          type: string
+        status:
+          enum:
+          - OPEN
+          - CLOSED
+          type: string
+      type: object
+    ExcursionPage:
+      description: "One page of the excursions of a fridge, newest first"
+      properties:
+        fridgeId:
+          format: uuid
+          type: string
+        from:
+          description: "Start of the period, inclusive (UTC)"
+          format: date-time
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/ExcursionItem"
+          type: array
+        page:
+          description: "Page number, from 0"
+          format: int32
+          type: integer
+        size:
+          description: Items per page
+          format: int32
+          type: integer
+        to:
+          description: "End of the period, exclusive (UTC)"
+          format: date-time
+          type: string
+        total:
+          description: All excursions of the period that match the filter
+          format: int64
+          type: integer
+      type: object
     FridgeDashboardItem:
       description: "A fridge as the dashboard shows it: range, status, last reading\
         \ and open excursion"
@@ -535,6 +603,93 @@ paths:
                 $ref: "#/components/schemas/Problem"
           description: "`fridge-not-found`: no such fridge"
       summary: "One fridge with status, last reading and open excursion (role logistics)"
+      tags:
+      - Dashboard
+  /api/v1/fridges/{id}/excursions:
+    get:
+      description: "Newest first, at most 50 per page. Those that started in `[from,\
+        \ to)`, optionally only `OPEN` or `CLOSED`. Without `to` the period ends now,\
+        \ without `from` it starts 30 days before `to`; it is at most 366 days. An\
+        \ excursion that started before `from` and is still open is not in the period:\
+        \ use the open excursion of the fridge for that."
+      operationId: listFridgeExcursions
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      - description: "Start of the period, inclusive (ISO-8601 instant); default:\
+          \ 30 days before `to`"
+        in: query
+        name: from
+        required: false
+        schema:
+          format: date-time
+          type: string
+      - description: "End of the period, exclusive (ISO-8601 instant); default: now"
+        in: query
+        name: to
+        required: false
+        schema:
+          format: date-time
+          type: string
+      - description: Only the excursions in this state
+        in: query
+        name: status
+        required: false
+        schema:
+          enum:
+          - OPEN
+          - CLOSED
+          type: string
+      - description: "Page number, from 0"
+        in: query
+        name: page
+        required: false
+        schema:
+          default: 0
+          format: int32
+          maximum: 10000
+          minimum: 0
+          type: integer
+      - description: "Excursions per page, 1 to 50"
+        in: query
+        name: size
+        required: false
+        schema:
+          default: 20
+          format: int32
+          maximum: 50
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExcursionPage"
+          description: One page of excursions
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`invalid-request`: the id is not a UUID, a parameter is malformed\
+            \ or out of range, `status` is unknown, `from` is not before `to`, or\
+            \ the period is longer than 366 days"
+        "401":
+          description: "Missing or invalid token; empty body, WWW-Authenticate header"
+        "403":
+          description: The token does not have the logistics role; empty body
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`fridge-not-found`: no such fridge"
+      summary: The excursions of a fridge over a period (role logistics)
       tags:
       - Dashboard
   /api/v1/fridges/{id}/readings:

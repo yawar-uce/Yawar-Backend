@@ -3,6 +3,7 @@ package ec.yawar.coldchain.interfaces.rest;
 import ec.yawar.coldchain.application.FridgeErrors.DuplicateFridgeException;
 import ec.yawar.coldchain.application.FridgeErrors.FridgeNotFoundException;
 import ec.yawar.coldchain.application.FridgeErrors.IdempotencyKeyReusedException;
+import ec.yawar.coldchain.application.FridgeErrors.InvalidExcursionsQueryException;
 import ec.yawar.coldchain.application.FridgeReadingsUseCase.InvalidReadingsQueryException;
 import ec.yawar.coldchain.domain.InvalidFridgeException;
 import java.net.URI;
@@ -56,6 +57,14 @@ class ProblemExceptionHandler {
     /** The period or the resolution asked for is not allowed: a problem of the request parameters. */
     @ExceptionHandler(InvalidReadingsQueryException.class)
     ProblemDetail invalidQuery(InvalidReadingsQueryException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setProperty("fields", List.of(e.field()));
+        return problem;
+    }
+
+    /** The period of the excursion history is not allowed: a problem of the request parameters. */
+    @ExceptionHandler(InvalidExcursionsQueryException.class)
+    ProblemDetail invalidExcursionsQuery(InvalidExcursionsQueryException e) {
         ProblemDetail problem = invalidRequest();
         problem.setProperty("fields", List.of(e.field()));
         return problem;

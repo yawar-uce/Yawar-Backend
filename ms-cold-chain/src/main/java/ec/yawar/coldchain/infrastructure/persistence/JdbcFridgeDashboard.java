@@ -2,6 +2,7 @@ package ec.yawar.coldchain.infrastructure.persistence;
 
 import ec.yawar.coldchain.application.FridgeDashboard;
 import ec.yawar.coldchain.domain.Component;
+import ec.yawar.coldchain.domain.ExcursionStatus;
 import ec.yawar.coldchain.domain.Fridge;
 import ec.yawar.coldchain.domain.FridgeStatus;
 import ec.yawar.coldchain.domain.TemperatureRange;
@@ -114,6 +115,36 @@ class JdbcFridgeDashboard implements FridgeDashboard {
                         rs.getLong("excursion"), rs.getLong("no_data"), rs.getLong("silent"),
                         rs.getLong("open_excursions"), rs.getLong("open_exceeded"), rs.getLong("started_recent")))
                 .single();
+    }
+
+    /** Like {@link #list}: the use case opens the REPEATABLE READ snapshot of the total and the page, this joins it. */
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ExcursionPage excursions(UUID fridgeId, ExcursionStatus status, Instant from, Instant to, int page, int size,
+            Instant now) {
+        String where = "FROM excursion WHERE fridge_id = :fridge AND started_at >= :from AND started_at < :to"
+                + (status == null ? "" : " AND status = :status");
+        var count = jdbc.sql("SELECT count(*) " + where).param("fridge", fridgeId).param("from", Timestamp.from(from))
+                .param("to", Timestamp.from(to));
+        var rows = jdbc.sql("SELECT id, status, started_at, ended_at, exceeded_at " + where
+                + " ORDER BY started_at DESC, id LIMIT :size OFFSET :offset").param("fridge", fridgeId)
+                .param("from", Timestamp.from(from)).param("to", Timestamp.from(to)).param("size", size)
+                .param("offset", (long) page * size);
+        if (status != null) {
+            count = count.param("status", status.name());
+            rows = rows.param("status", status.name());
+        }
+        long total = count.query(Long.class).single();
+        List<ExcursionItem> items = rows.query((rs, n) -> {
+            Instant started = rs.getTimestamp("started_at").toInstant();
+            Timestamp ended = rs.getTimestamp("ended_at");
+            Timestamp exceeded = rs.getTimestamp("exceeded_at");
+            Instant until = ended == null ? now : ended.toInstant();
+            return new ExcursionItem(rs.getObject("id", UUID.class), ExcursionStatus.valueOf(rs.getString("status")),
+                    started, ended == null ? null : ended.toInstant(), exceeded != null,
+                    exceeded == null ? null : exceeded.toInstant(), Math.max(0, Duration.between(started, until).toSeconds()));
+        }).list();
+        return new ExcursionPage(items, page, size, total);
     }
 
     private static FridgeSummary summary(ResultSet rs, Instant now) throws SQLException {

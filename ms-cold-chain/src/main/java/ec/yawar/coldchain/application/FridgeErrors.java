@@ -13,6 +13,20 @@ public final class FridgeErrors {
         }
     }
 
+    /** The period or the filter asked for in the excursion history is not allowed: a problem of the request. */
+    public static class InvalidExcursionsQueryException extends RuntimeException {
+        private final String field;
+
+        public InvalidExcursionsQueryException(String field) {
+            super("invalid excursions query: " + field);
+            this.field = field;
+        }
+
+        public String field() {
+            return field;
+        }
+    }
+
     /** Another fridge of the same location already has that label. */
     public static class DuplicateFridgeException extends RuntimeException {
         public DuplicateFridgeException() {
