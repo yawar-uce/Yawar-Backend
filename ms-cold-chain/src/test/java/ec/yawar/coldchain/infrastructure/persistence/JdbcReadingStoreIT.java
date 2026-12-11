@@ -3,6 +3,7 @@ package ec.yawar.coldchain.infrastructure.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ec.yawar.coldchain.domain.Reading;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.awaitility.Awaitility;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,12 @@ class JdbcReadingStoreIT {
     static void migrate() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(TIMESCALE.getJdbcUrl(),
                 TIMESCALE.getUsername(), TIMESCALE.getPassword());
+        // The image restarts PostgreSQL after its init scripts: wait until the published port really accepts.
+        Awaitility.await().atMost(Duration.ofSeconds(30)).ignoreExceptions().until(() -> {
+            try (var connection = dataSource.getConnection()) {
+                return connection.isValid(2);
+            }
+        });
         Flyway.configure().dataSource(dataSource)
                 .locations("classpath:db/yawar-platform", "classpath:db/migration").load().migrate();
         jdbc = new JdbcTemplate(dataSource);
@@ -132,8 +140,8 @@ class JdbcReadingStoreIT {
     void registeredFridgesAreTheOnesInTheFridgeTable() {
         UUID known = UUID.randomUUID();
         UUID unknown = UUID.randomUUID();
-        jdbc.update("INSERT INTO fridge (id, location_id, component, temp_min, temp_max) "
-                + "VALUES (?, ?, 'plasma', -40, -18)", known, UUID.randomUUID());
+        jdbc.update("INSERT INTO fridge (id, label, location_id, component, temp_min, temp_max) "
+                + "VALUES (?, 'store it', ?, 'PLASMA', -40, -18)", known, UUID.randomUUID());
 
         assertThat(store.registeredFridges(List.of(known, unknown))).isEqualTo(Set.of(known));
     }
