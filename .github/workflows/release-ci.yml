@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 env:
-  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+  MAVEN_ARGS: -s ${{ github.workspace }}/.mvn/ci-settings.xml -Daether.connector.http.retryHandler.count=6
 
 concurrency:
   group: release-ci-${{ github.event.pull_request.number || inputs.pr }}

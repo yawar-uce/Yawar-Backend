@@ -15,7 +15,7 @@ permissions:
 # Maven Central answers 429 to busy runner addresses, mostly on a run without a warm ~/.m2 (a PR to qa or production
 # builds every module): 6 retries per download instead of 3, 5 s longer each time (the Dockerfiles do the same).
 env:
-  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+  MAVEN_ARGS: -s ${{ github.workspace }}/.mvn/ci-settings.xml -Daether.connector.http.retryHandler.count=6
 
 concurrency:
   group: deploy-${{ github.ref_name }}
