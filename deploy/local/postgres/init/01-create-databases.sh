@@ -17,4 +17,10 @@ SQL
 }
 
 create_db "$DONORS_DB_NAME" "$DONORS_DB_USER" "$DONORS_DB_PASSWORD"
+# ms-appointments (YAW-237). Skipped without a password: an .env or a Secret created before it has none.
+if [ -n "${APPOINTMENTS_DB_PASSWORD:-}" ]; then
+  create_db "${APPOINTMENTS_DB_NAME:-appointments_db}" "${APPOINTMENTS_DB_USER:-appointments_app}" "$APPOINTMENTS_DB_PASSWORD"
+else
+  echo "appointments_db skipped: APPOINTMENTS_DB_PASSWORD is not set"
+fi
 create_db "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"
