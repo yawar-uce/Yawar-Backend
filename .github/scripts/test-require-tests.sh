@@ -85,5 +85,23 @@ eq "stress.yml: it runs the profile that was chosen and applies no infrastructur
 eq "no workflow or ruleset requires the stress workflow" 0 \
   "$(grep -rlE 'stress\.yml' "$scripts/../workflows/ci.yml" "$scripts/../workflows/release-ci.yml" "$scripts/../workflows/branch-guard.yml" "$scripts/../rulesets" 2>/dev/null | wc -l)"
 
+# --- retry.sh: what comes from outside the runner is tried again ---
+retry=$scripts/retry.sh
+echo 0 >"$tmp/count"
+flaky() { n=$(($(cat "$tmp/count") + 1)); echo "$n" >"$tmp/count"; [ "$n" -ge 3 ]; }
+export -f flaky
+export tmp
+ok "retry.sh: a command that fails twice and then works passes" "$retry" 5 0 bash -c flaky
+eq "retry.sh: it stopped at the first success" 3 "$(cat "$tmp/count")"
+echo 0 >"$tmp/count"
+no "retry.sh: a command that never works fails after the attempts" "$retry" 2 0 bash -c 'n=$(($(cat "$tmp/count") + 1)); echo $n >"$tmp/count"; false'
+eq "retry.sh: it tried exactly the attempts it was given" 2 "$(cat "$tmp/count")"
+eq "retry.sh: it exits with the code of the last attempt" 7 "$("$retry" 2 0 bash -c 'exit 7' >/dev/null 2>&1; echo $?)"
+no "retry.sh: without a command it fails" "$retry" 3 0
+ci=$scripts/../workflows/ci.yml
+eq "ci.yml and release-ci.yml pull the images of the stack with retries" "2 1" \
+  "$(count '.github/scripts/retry.sh 5 15 docker compose' <"$ci") $(count '.github/scripts/retry.sh 5 15 $COMPOSE' <"$rel")"
+eq "ci.yml and release-ci.yml pull k6 with retries" "1 1" "$(count 'retry.sh 5 15 make load-pull' <"$ci") $(count 'retry.sh 5 15 make load-pull' <"$rel")"
+
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "A test job of a part is never green without tests."

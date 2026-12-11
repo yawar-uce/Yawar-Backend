@@ -499,6 +499,14 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/build-stack-images.sh
 
+      # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
+      # are not built here are pulled with retries, so that `up --no-build` finds them.
+      - name: Pull the images of the stack
+        if: ${{ env.RUN == 'true' }}
+        run: |
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+            --profile platform pull --quiet postgres rabbitmq redis keycloak
+
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
         run: |
@@ -593,6 +601,14 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/build-stack-images.sh
 
+      # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
+      # are not built here are pulled with retries, so that `up --no-build` finds them.
+      - name: Pull the images of the stack
+        if: ${{ env.RUN == 'true' }}
+        run: |
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+            --profile platform pull --quiet postgres rabbitmq redis keycloak
+
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
         run: |
@@ -607,7 +623,7 @@ jobs:
       # Outside the 3-minute limit of the test.
       - name: Pull k6
         if: ${{ env.RUN == 'true' }}
-        run: make load-pull
+        run: .github/scripts/retry.sh 5 15 make load-pull
 
       # Users, warm-up (up to 150 s), one minute of load and clean-up.
       - name: Smoke load test (k6)
