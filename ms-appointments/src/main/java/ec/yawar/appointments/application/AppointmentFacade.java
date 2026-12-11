@@ -14,8 +14,9 @@ import org.springframework.stereotype.Service;
 /**
  * What the donor-facing REST API calls (HU-03): {@link BookingService} for the three writes and the read repository
  * for the views. The caller is always the Keycloak subject; the donor is found through the local eligibility
- * projection, never by asking ms-donors (C-02, C-05). Not yet here (next branch): outbox events of booked and
- * cancelled appointments, the eligibility consumer and the cancellation of appointments of a closed point (RN-04).
+ * projection, never by asking ms-donors (C-02, C-05). The events of booked and cancelled appointments are published
+ * by {@link BookingService} through the outbox. Not yet here (next branches): the eligibility consumer and the
+ * cancellation of appointments of a closed point (RN-04).
  *
  * <p>The write operations return the view read after the transaction committed, so the response carries the point
  * name and address and the committed version (the ETag). A concurrent change between the commit and that read is

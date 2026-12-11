@@ -1,5 +1,7 @@
 package ec.yawar.appointments.application;
 
+import ec.yawar.appointments.application.port.out.AppointmentEvents;
+import ec.yawar.appointments.application.port.out.AppointmentEvents.Placement;
 import ec.yawar.appointments.application.port.out.AppointmentRepository;
 import ec.yawar.appointments.application.port.out.AppointmentRepository.DuplicateIdempotencyKeyException;
 import ec.yawar.appointments.application.port.out.AppointmentRepository.StaleAppointmentVersionException;
@@ -62,6 +64,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * conditional UPDATE of the slot uses; the service {@link Clock} is used for local dates (eligibility). Marking such
  * BOOKED appointments as NO_SHOW is done by the intake task (YAW-240), not here.
  *
+ * <p>Every real change publishes its event through {@link AppointmentEvents} (transactional outbox) in the same
+ * transaction: booked, cancelled, or for a reschedule cancelled(RESCHEDULED) and booked (no order between the two,
+ * same aggregate version). A replay of a booking, a repeated cancel and a reschedule to the current slot change
+ * nothing and publish nothing; a rolled back attempt (a retry, a lost race) publishes nothing either, because its
+ * outbox rows roll back with it.
+ *
  * <p><b>Do not call this service inside another transaction.</b> Each attempt is {@code REQUIRES_NEW}, so a caller
  * that holds a transaction would hold two pool connections at once (and could exhaust the pool under load). Callers
  * run it outside any transaction and do their other writes afterwards.
@@ -76,6 +84,7 @@ public class BookingService {
     private final AppointmentRepository appointments;
     private final SlotRepository slots;
     private final SlotReservation reservation;
+    private final AppointmentEvents events;
     private final TransactionFailureClassifier failures;
     private final Clock clock;
     private final EligibilitySpecification eligibilityRule = new EligibilitySpecification();
@@ -84,20 +93,21 @@ public class BookingService {
     @Autowired
     public BookingService(PlatformTransactionManager transactionManager, EligibilityRepository eligibilities,
             AppointmentRepository appointments, SlotRepository slots, SlotReservation reservation,
-            TransactionFailureClassifier failures, Clock clock, MeterRegistry meters) {
-        this(requiresNew(transactionManager), eligibilities, appointments, slots, reservation, failures, clock,
-                meters);
+            AppointmentEvents events, TransactionFailureClassifier failures, Clock clock, MeterRegistry meters) {
+        this(requiresNew(transactionManager), eligibilities, appointments, slots, reservation, events, failures,
+                clock, meters);
     }
 
     /** For tests that replace the transaction handling. */
     BookingService(TransactionOperations tx, EligibilityRepository eligibilities, AppointmentRepository appointments,
-            SlotRepository slots, SlotReservation reservation, TransactionFailureClassifier failures, Clock clock,
-            MeterRegistry meters) {
+            SlotRepository slots, SlotReservation reservation, AppointmentEvents events,
+            TransactionFailureClassifier failures, Clock clock, MeterRegistry meters) {
         this.tx = tx;
         this.eligibilities = eligibilities;
         this.appointments = appointments;
         this.slots = slots;
         this.reservation = reservation;
+        this.events = events;
         this.failures = failures;
         this.clock = clock;
         this.retries = Counter.builder("yawar.appointments.tx.retries")
@@ -169,7 +179,9 @@ public class BookingService {
                 return appointment;
             }
             releaseOrFail(appointment.getSlotId());
-            return appointments.update(appointment);
+            Appointment cancelled = appointments.update(appointment);
+            events.cancelled(cancelled);
+            return cancelled;
         });
     }
 
@@ -205,10 +217,13 @@ public class BookingService {
                     Appointment.localDateOf(clock.instant()));
             // Both slots (and their points) are locked in a fixed order before any of them changes.
             reservation.lockInOrder(List.of(appointment.getSlotId(), target.id()));
+            Placement before = Placement.of(appointment);
             Optional<SlotId> left = appointment.reschedule(target, now);
             take(target);
             releaseOrFail(left.orElseThrow());
-            return appointments.update(appointment);
+            Appointment moved = appointments.update(appointment);
+            events.rescheduled(before, moved);
+            return moved;
         });
     }
 
@@ -228,6 +243,7 @@ public class BookingService {
         Appointment appointment = Appointment.book(eligibility.donorId(), slot);
         // A unique violation here (RN-02) leaves the transaction unusable; it rolls back, giving the place back.
         appointments.insert(appointment, idempotencyKey);
+        events.booked(appointment);
         return appointment;
     }
 

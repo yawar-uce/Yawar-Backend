@@ -1,0 +1,215 @@
+asyncapi: 3.1.0
+info:
+  title: ms-appointments events
+  version: 0.1.0
+  description: |
+    Domain events published by ms-appointments through the transactional outbox (yawar-platform) to the RabbitMQ
+    topic exchange `yawar.events` (YAW-DOC-07 §8, ADR-048). Every message is wrapped in the Yawar envelope; the
+    `payload` field carries only identifiers and the local date of the slot. **No personal data** (name, email,
+    phone, blood type, Keycloak user id) ever travels in an event (LOPDP).
+
+    Routing keys follow `<context>.<entity>.<fact>`. Changes to a published message are additive only; an
+    incompatible change creates `schemaVersion: 2` next to the old one.
+
+    Delivery is at-least-once with NO ordering guarantee between events: consumers deduplicate by `eventId` (inbox)
+    and must not rely on arrival order.
+
+    A reschedule is one transaction that writes two rows: `appointment.cancelled` with reason `RESCHEDULED` for the
+    place that was left (its `slotId`) and `appointment.booked` for the same `appointmentId` in its new place (the
+    new `slotId`). Both carry the same `aggregateVersion`; they may arrive in either order, apart or more than once,
+    and are correlated by `appointmentId` and `slotId`. Contract rule for consumers: a `cancelled` with reason
+    `RESCHEDULED` never changes the state of the appointment (it only frees the slot it names); for an equal
+    `aggregateVersion`, `booked` wins. A replay of a booking (same Idempotency-Key), a repeated cancel and a
+    reschedule to the current slot publish nothing.
+  x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  appointmentBooked:
+    address: appointments.appointment.booked
+    description: A donor booked a place in a slot, or an appointment moved into a new slot (see the reschedule pair).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      AppointmentBooked:
+        $ref: '#/components/messages/AppointmentBooked'
+  appointmentCancelled:
+    address: appointments.appointment.cancelled
+    description: >-
+      A place was given back: the donor cancelled (`DONOR`), the donation point was closed (`POINT_CLOSED`) or the
+      appointment moved to another slot (`RESCHEDULED`, published in the same transaction as an `appointment.booked`
+      of the same appointment). The slot, point and date are those of the place that was freed. There is no
+      ordering guarantee between events (at-least-once delivery, deduplicate by `eventId`): correlate the pair of a
+      move by `appointmentId` and `slotId`; the cancellation names the freed slot and the booking names the new one,
+      and both carry the same `aggregateVersion`. A `cancelled` with reason `RESCHEDULED` never changes the state of
+      the appointment (it only frees the named slot); for an equal `aggregateVersion`, `booked` wins.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      AppointmentCancelled:
+        $ref: '#/components/messages/AppointmentCancelled'
+operations:
+  publishAppointmentBooked:
+    action: send
+    summary: Publish AppointmentBooked (consumers ms-notifications, ms-analytics)
+    channel:
+      $ref: '#/channels/appointmentBooked'
+    messages:
+      - $ref: '#/channels/appointmentBooked/messages/AppointmentBooked'
+  publishAppointmentCancelled:
+    action: send
+    summary: Publish AppointmentCancelled (consumers ms-notifications, ms-analytics)
+    channel:
+      $ref: '#/channels/appointmentCancelled'
+    messages:
+      - $ref: '#/channels/appointmentCancelled/messages/AppointmentCancelled'
+components:
+  messages:
+    AppointmentBooked:
+      name: AppointmentBooked
+      title: Appointment booked
+      summary: A place of a slot was taken for a donor.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.appointment.booked
+              payload:
+                $ref: '#/components/schemas/AppointmentBooked'
+    AppointmentCancelled:
+      name: AppointmentCancelled
+      title: Appointment cancelled
+      summary: A place of a slot was given back.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.appointment.cancelled
+              payload:
+                $ref: '#/components/schemas/AppointmentCancelled'
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id; consumers deduplicate with it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the event.
+        aggregateId:
+          type: string
+          description: Id of the aggregate that produced the event (the appointment id).
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: >-
+            Version of the appointment after the change (0 for a new booking). Both messages of a reschedule carry the
+            same, new version.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type: [string, 'null']
+          description: Id of the message or request that caused this one.
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          const: ms-appointments
+        payload:
+          type: object
+    AppointmentBooked:
+      type: object
+      description: Payload of appointments.appointment.booked. Identifiers and the local date only.
+      additionalProperties: false
+      required: [appointmentId, donorId, slotId, pointId, date]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of the slot, the day RN-02 counts.
+    AppointmentCancelled:
+      type: object
+      description: >-
+        Payload of appointments.appointment.cancelled. Slot, point and date are those of the place that was freed
+        (for RESCHEDULED, the place the appointment left).
+      additionalProperties: false
+      required: [appointmentId, donorId, slotId, pointId, date, reason]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of the freed slot.
+        reason:
+          $ref: '#/components/schemas/CancelReason'
+    CancelReason:
+      type: string
+      enum: [DONOR, POINT_CLOSED, RESCHEDULED]
+      description: >-
+        Why the place was given back. RESCHEDULED is only the reason of the event; the appointment itself stays
+        BOOKED in its new slot.

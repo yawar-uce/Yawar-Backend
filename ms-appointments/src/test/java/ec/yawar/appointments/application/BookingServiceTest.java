@@ -10,8 +10,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import ec.yawar.appointments.application.port.out.AppointmentEvents;
 import ec.yawar.appointments.application.port.out.AppointmentRepository;
 import ec.yawar.appointments.application.port.out.EligibilityRepository;
 import ec.yawar.appointments.application.port.out.SlotRepository;
@@ -60,6 +63,7 @@ class BookingServiceTest {
     private final AppointmentRepository appointments = mock(AppointmentRepository.class);
     private final SlotRepository slots = mock(SlotRepository.class);
     private final SlotReservation reservation = mock(SlotReservation.class);
+    private final AppointmentEvents events = mock(AppointmentEvents.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final DonorId donor = new DonorId(UUID.randomUUID());
     private final Slot slot = Slot.open(new SlotId(UUID.randomUUID()), PointId.newId(),
@@ -69,7 +73,7 @@ class BookingServiceTest {
     @BeforeEach
     void setUp() {
         service = new BookingService(TransactionOperations.withoutTransaction(), eligibilities, appointments, slots,
-                reservation, new PostgresFailureClassifier(), CLOCK, meters);
+                reservation, events, new PostgresFailureClassifier(), CLOCK, meters);
         when(eligibilities.findByUserId("u")).thenReturn(Optional.of(new Eligibility(donor, "u", true, null, true, 1)));
         when(appointments.findByIdempotencyKey(any(), any())).thenReturn(Optional.empty());
         when(reservation.reserve(slot.id())).thenReturn(SlotReservation.Outcome.RESERVED);
@@ -177,7 +181,7 @@ class BookingServiceTest {
     void aSlotThatHasNotStartedAccordingToTheDatabaseClockCanBeCancelledEvenIfTheServiceClockIsLater() {
         Clock later = Clock.fixed(slot.startsAt().plusSeconds(86400), ZoneOffset.UTC);
         BookingService lateService = new BookingService(TransactionOperations.withoutTransaction(), eligibilities,
-                appointments, slots, reservation, new PostgresFailureClassifier(), later, meters);
+                appointments, slots, reservation, events, new PostgresFailureClassifier(), later, meters);
         Appointment booked = Appointment.book(donor, slot);
         when(appointments.findOwnedForUpdate(booked.getId(), donor)).thenReturn(Optional.of(booked));
         when(reservation.release(slot.id())).thenReturn(true);
@@ -275,6 +279,93 @@ class BookingServiceTest {
         assertThatThrownBy(() -> service.book("u", slot.id(), "k")).isInstanceOf(AlreadyBookedException.class);
     }
 
+    // --- events: one per real change, after the change, never for a replay or a failure -----------------------
+
+    @Test
+    void aNewBookingAnnouncesBookedAfterTheInsert() {
+        when(slots.findById(slot.id())).thenReturn(Optional.of(slot));
+
+        Appointment booked = service.book("u", slot.id(), "k");
+
+        InOrder order = inOrder(appointments, events);
+        order.verify(appointments).insert(booked, "k");
+        order.verify(events).booked(booked);
+        verifyNoMoreInteractions(events);
+    }
+
+    @Test
+    void aReplayOfTheKeyAnnouncesNothing() {
+        Appointment stored = Appointment.book(donor, slot);
+        when(appointments.findByIdempotencyKey(donor, "k")).thenReturn(Optional.of(stored));
+
+        service.book("u", slot.id(), "k");
+
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void aBookingThatLostTheRaceOrWasRefusedAnnouncesNothing() {
+        Appointment stored = Appointment.book(donor, slot);
+        when(slots.findById(slot.id())).thenReturn(Optional.of(slot));
+        when(appointments.findByIdempotencyKey(donor, "k")).thenReturn(Optional.empty(), Optional.of(stored));
+        doThrow(new AlreadyBookedException(donor)).when(appointments).insert(any(), any());
+        service.book("u", slot.id(), "k");
+
+        when(reservation.reserve(slot.id())).thenReturn(SlotReservation.Outcome.SLOT_FULL);
+        assertThatThrownBy(() -> service.book("u", slot.id(), "other-key"))
+                .isInstanceOf(ec.yawar.appointments.domain.SlotFullException.class);
+
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void cancellingAnnouncesTheCancelledAppointmentOnceAndARepeatAnnouncesNothing() {
+        Appointment booked = Appointment.book(donor, slot);
+        Appointment written = Appointment.restore(booked.getId(), donor, slot.id(), slot.pointId(), slot.startsAt(),
+                AppointmentStatus.CANCELLED, CancelReason.DONOR, 1);
+        when(appointments.findOwnedForUpdate(booked.getId(), donor)).thenReturn(Optional.of(booked));
+        when(reservation.release(slot.id())).thenReturn(true);
+        when(appointments.update(booked)).thenReturn(written);
+
+        service.cancel("u", booked.getId());
+        service.cancel("u", booked.getId());
+
+        verify(events, times(1)).cancelled(written);
+        verifyNoMoreInteractions(events);
+    }
+
+    @Test
+    void reschedulingAnnouncesTheMoveWithTheOldPlaceAndTheNewAppointment() {
+        Slot target = Slot.open(new SlotId(UUID.randomUUID()), PointId.newId(), slot.startsAt().plusSeconds(86400), 2);
+        Appointment booked = Appointment.book(donor, slot);
+        Appointment written = Appointment.restore(booked.getId(), donor, target.id(), target.pointId(),
+                target.startsAt(), AppointmentStatus.BOOKED, null, 1);
+        when(appointments.findOwnedForUpdate(booked.getId(), donor)).thenReturn(Optional.of(booked));
+        when(slots.findById(target.id())).thenReturn(Optional.of(target));
+        when(eligibilities.findByDonorId(donor))
+                .thenReturn(Optional.of(new Eligibility(donor, "u", true, null, true, 1)));
+        when(reservation.reserve(target.id())).thenReturn(SlotReservation.Outcome.RESERVED);
+        when(reservation.release(slot.id())).thenReturn(true);
+        when(appointments.update(booked)).thenReturn(written);
+
+        service.reschedule("u", booked.getId(), target.id(), 0);
+
+        verify(events).rescheduled(new AppointmentEvents.Placement(slot.id(), slot.pointId(),
+                Appointment.localDateOf(slot.startsAt())), written);
+        verifyNoMoreInteractions(events);
+    }
+
+    @Test
+    void reschedulingToTheCurrentSlotAnnouncesNothing() {
+        Appointment booked = Appointment.book(donor, slot);
+        when(appointments.findOwnedForUpdate(booked.getId(), donor)).thenReturn(Optional.of(booked));
+        when(slots.findById(slot.id())).thenReturn(Optional.of(slot));
+
+        service.reschedule("u", booked.getId(), slot.id(), 0);
+
+        verifyNoInteractions(events);
+    }
+
     @Test
     void anUnknownCallerCannotTellAnotherDonorsAppointmentFromAMissingOne() {
         when(eligibilities.findByUserId("stranger")).thenReturn(Optional.empty());
@@ -303,7 +394,7 @@ class BookingServiceTest {
         PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         BookingService real = new BookingService(manager, eligibilities, appointments, slots, reservation,
-                new PostgresFailureClassifier(), CLOCK, meters);
+                events, new PostgresFailureClassifier(), CLOCK, meters);
         when(slots.findById(slot.id())).thenReturn(Optional.of(slot));
 
         real.book("u", slot.id(), "k");
