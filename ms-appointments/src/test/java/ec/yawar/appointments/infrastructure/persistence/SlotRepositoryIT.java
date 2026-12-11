@@ -169,4 +169,22 @@ class SlotRepositoryIT extends AbstractPersistenceIT {
                 .params(s.pointId().value(), s.startsAt().atOffset(java.time.ZoneOffset.UTC)).query(Integer.class)
                 .single();
     }
+
+    @Test
+    void findFreeForPointsGroupsFreeSlotsOfSeveralPointsInOneQuery() {
+        DonationPoint other = points.save(fixedPoint("B"));
+        Slot a1 = slot(0, 2);
+        Slot a2 = slot(1, 1);
+        Slot aOutside = slot(30, 2);
+        Slot b1 = Slot.open(new SlotId(UUID.randomUUID()), other.getId(), T0, 2);
+        Slot bFull = Slot.open(new SlotId(UUID.randomUUID()), other.getId(), T0.plusSeconds(3600), 1);
+        slots.saveAllIfAbsent(List.of(a1, a2, aOutside, b1, bFull));
+        jdbc.sql("UPDATE slot SET booked = 1 WHERE id = ?").param(bFull.id().value()).update();
+
+        var byPoint = slots.findFreeForPoints(List.of(point.getId(), other.getId()), T0, T0.plusSeconds(3600L * 24));
+
+        assertThat(byPoint.get(point.getId())).extracting(Slot::id).containsExactly(a1.id(), a2.id());
+        assertThat(byPoint.get(other.getId())).extracting(Slot::id).containsExactly(b1.id());
+        assertThat(slots.findFreeForPoints(List.of(), T0, T0.plusSeconds(3600L * 24))).isEmpty();
+    }
 }

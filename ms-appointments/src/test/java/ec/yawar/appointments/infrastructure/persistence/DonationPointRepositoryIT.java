@@ -99,4 +99,19 @@ class DonationPointRepositoryIT extends AbstractPersistenceIT {
                 .doesNotContain(drive.getId());
         assertThat(closedFixed.getStatus()).isEqualTo(PointStatus.CLOSED);
     }
+
+    @Test
+    void findOpenForBookingPagesByNameThenId() {
+        for (String name : List.of("C", "A", "B", "D")) {
+            points.save(fixedPoint(name));
+        }
+        DonationPoint closed = fixedPoint("A0");
+        closed.close();
+        points.save(closed);
+        Instant at = Instant.parse("2027-06-01T12:00:00Z");
+
+        assertThat(points.findOpenForBooking(at, 3, 0)).extracting(DonationPoint::getName).containsExactly("A", "B", "C");
+        assertThat(points.findOpenForBooking(at, 3, 3)).extracting(DonationPoint::getName).containsExactly("D");
+        assertThat(points.findOpenForBooking(at, 3, 6)).isEmpty();
+    }
 }

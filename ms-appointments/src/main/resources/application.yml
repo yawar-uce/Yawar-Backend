@@ -115,3 +115,8 @@ yawar:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter.
       timeout: 1500ms
+  appointments:
+    slots:
+      horizon-days: 14        # days of slots generated ahead (job, create and edit of a point)
+    points:
+      list-days: 7            # days of free slots shown with each point

@@ -23,6 +23,12 @@ public interface DonationPointRepository {
      */
     List<DonationPoint> findOpenForBooking(Instant at);
 
+    /**
+     * One page of {@link #findOpenForBooking(Instant)}, ordered by name then id. The caller asks for one row more than
+     * the page size to know whether a next page exists.
+     */
+    List<DonationPoint> findOpenForBooking(Instant at, int limit, long offset);
+
     /** Ids of the points {@link #findOpenForBooking} would return, so callers can load and fail point by point. */
     List<PointId> findOpenForBookingIds(Instant at);
 

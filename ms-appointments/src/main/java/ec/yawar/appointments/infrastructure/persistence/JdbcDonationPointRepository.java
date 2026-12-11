@@ -78,6 +78,15 @@ class JdbcDonationPointRepository implements DonationPointRepository {
 
     @Override
     @Transactional(readOnly = true)
+    public List<DonationPoint> findOpenForBooking(Instant at, int limit, long offset) {
+        List<PointRow> rows = jdbc.sql("SELECT " + COLUMNS + " FROM donation_point WHERE " + OPEN_FOR_BOOKING
+                        + " ORDER BY name, id LIMIT ? OFFSET ?")
+                .params(at.atOffset(ZoneOffset.UTC), limit, offset).query((rs, n) -> row(rs)).list();
+        return assemble(rows);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<PointId> findOpenForBookingIds(Instant at) {
         return jdbc.sql("SELECT id FROM donation_point WHERE " + OPEN_FOR_BOOKING + " ORDER BY name, id")
                 .param(at.atOffset(ZoneOffset.UTC))

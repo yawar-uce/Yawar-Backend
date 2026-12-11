@@ -6,11 +6,18 @@ import ec.yawar.appointments.domain.SlotId;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 public interface SlotRepository {
 
     /** Slots of the point with free places and {@code from <= startsAt < to}, ordered by start. */
     List<Slot> findFree(PointId pointId, Instant from, Instant to);
+
+    /**
+     * Free slots of several points in one query (no N+1 when listing), ordered by start inside each point. A point
+     * without free slots has no entry.
+     */
+    Map<PointId, List<Slot>> findFreeForPoints(Collection<PointId> pointIds, Instant from, Instant to);
 
     /**
      * Inserts the slots that do not exist yet, keyed by UNIQUE(point_id, starts_at); existing slots (and their

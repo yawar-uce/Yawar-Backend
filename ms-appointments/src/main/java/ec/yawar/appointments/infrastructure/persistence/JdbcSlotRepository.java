@@ -9,8 +9,11 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -45,6 +48,27 @@ class JdbcSlotRepository implements SlotRepository {
                         rs.getObject("starts_at", OffsetDateTime.class).toInstant(), rs.getInt("capacity"),
                         rs.getInt("booked"), rs.getLong("version")))
                 .list();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<PointId, List<Slot>> findFreeForPoints(Collection<PointId> pointIds, Instant from, Instant to) {
+        if (pointIds.isEmpty()) {
+            return Map.of();
+        }
+        String ids = pointIds.stream().map(id -> id.value().toString()).collect(Collectors.joining(",", "{", "}"));
+        Map<PointId, List<Slot>> byPoint = new LinkedHashMap<>();
+        jdbc.sql("SELECT id, point_id, starts_at, capacity, booked, version FROM slot "
+                        + "WHERE point_id = ANY (?::uuid[]) AND starts_at >= ? AND starts_at < ? AND booked < capacity "
+                        + "ORDER BY point_id, starts_at")
+                .params(ids, utc(from), utc(to))
+                .query((rs, n) -> new Slot(new SlotId(rs.getObject("id", UUID.class)),
+                        new PointId(rs.getObject("point_id", UUID.class)),
+                        rs.getObject("starts_at", OffsetDateTime.class).toInstant(), rs.getInt("capacity"),
+                        rs.getInt("booked"), rs.getLong("version")))
+                .list()
+                .forEach(slot -> byPoint.computeIfAbsent(slot.pointId(), k -> new ArrayList<>()).add(slot));
+        return byPoint;
     }
 
     @Override
