@@ -98,6 +98,17 @@ yawar:
       wait-in-open-state: 30s
       half-open-calls: 3
       time-limit: 2s
+      # Bulkhead per route AND per gateway replica: calls in flight before the next one is rejected at once (503 +
+      # Retry-After, circuit untouched). It never waits (bulkhead-max-wait must stay 0: the reactive bulkhead would block
+      # the Netty event loop). max-concurrent-calls is only the memory guard for a route without its own limit; each
+      # service has its own, sized as service replicas x Hikari pool (10) x 2.5 = 2 x 10 x 2.5 = 50 (README). Every value
+      # can be overridden per environment through its environment variable. A name below that is not a route id stops
+      # the startup. Without any of this Spring Cloud applies a hidden limit of 25.
+      max-concurrent-calls: ${GATEWAY_BULKHEAD_DEFAULT:200}
+      max-concurrent-calls-by-service:
+        ms-donors: ${GATEWAY_BULKHEAD_MS_DONORS:50}
+        ms-appointments: ${GATEWAY_BULKHEAD_MS_APPOINTMENTS:50}
+      bulkhead-retry-after: 1s
 
 logging:
   level:

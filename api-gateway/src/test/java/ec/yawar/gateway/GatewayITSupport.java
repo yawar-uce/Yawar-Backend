@@ -53,7 +53,9 @@ public abstract class GatewayITSupport {
     protected WebTestClient client;
 
     private static WireMockServer start() {
-        WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+        // Async responses: a delayed stub must not hold one of the 10 Jetty threads (tests with 100 slow requests).
+        WireMockServer server = new WireMockServer(
+                WireMockConfiguration.options().dynamicPort().asynchronousResponseEnabled(true));
         server.start();
         return server;
     }
