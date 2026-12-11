@@ -26,8 +26,17 @@ class JdbcEligibilityStore implements EligibilityStore {
 
     @Override
     public Optional<Stored> find(DonorId donor) {
+        return read(donor, "");
+    }
+
+    @Override
+    public Optional<Stored> lock(DonorId donor) {
+        return read(donor, " FOR NO KEY UPDATE");
+    }
+
+    private Optional<Stored> read(DonorId donor, String lock) {
         return jdbc.sql("SELECT user_id, anonymized_at IS NOT NULL AS anonymized, sex, eligible, next_eligible_date, "
-                        + "profile_complete, version FROM donor WHERE id = ?")
+                        + "profile_complete, version FROM donor WHERE id = ?" + lock)
                 .param(donor.value())
                 .query((rs, n) -> {
                     String sex = rs.getString("sex");
@@ -40,6 +49,18 @@ class JdbcEligibilityStore implements EligibilityStore {
                             rs.getBoolean("profile_complete"), rs.getLong("version"));
                 })
                 .optional();
+    }
+
+    @Override
+    public void recordDonation(DonorId donor, LocalDate date, UUID donationId) {
+        // The latest date wins and keeps its own donation id; an older donation changes nothing.
+        jdbc.sql("INSERT INTO last_donation (donor_id, donation_date, donation_id) VALUES (?, ?, ?) "
+                        + "ON CONFLICT (donor_id) DO UPDATE SET "
+                        + "donation_id = CASE WHEN EXCLUDED.donation_date > last_donation.donation_date "
+                        + "THEN EXCLUDED.donation_id ELSE last_donation.donation_id END, "
+                        + "donation_date = GREATEST(last_donation.donation_date, EXCLUDED.donation_date)")
+                .params(donor.value(), date, donationId)
+                .update();
     }
 
     @Override

@@ -19,8 +19,14 @@ info:
     Delivery is at-least-once with NO ordering guarantee between events: consumers deduplicate by `eventId` (inbox)
     and keep, per donor, the event with the highest `aggregateVersion`.
 
-    `ms-donors` also consumes `DonationRecorded` (ms-appointments) through the inbox; it is documented in the
-    contract of the producer.
+    `ms-donors` also consumes `DonationRecorded` (`appointments.donation.recorded`, ms-appointments, YAW-43) on the
+    quorum queue `donors.donations` (retry queue `donors.donations.retry` with 30 s TTL, dead-letter queue
+    `donors.donations.dlq` after 5 attempts) through the idempotent inbox; the message is defined in the contract of
+    the producer, docs/asyncapi/ms-appointments.yaml. In the transaction of the inbox insert it locks the donor,
+    keeps the latest donation date (two donations commute), recomputes the eligibility (RN-01) and, only when that
+    changed, increments the donor version and publishes `donors.eligibility.changed`; a donation that changes nothing,
+    and the donation of an anonymized donor, publish nothing. A message that does not fit the contract, names an
+    unknown donor or is dated after tomorrow is moved to the dead-letter queue at once, without retries.
   x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
 servers:
   rabbitmq:
