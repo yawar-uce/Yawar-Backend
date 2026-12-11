@@ -56,8 +56,8 @@ die() { echo "::error::$*" >&2; exit 1; }
 groups() {
   printf '%s\t%s\t%s\t%s\t%s\n' \
     1 ci none 'CI' '.github/' \
-    2 maven none 'root Maven, docs and load-tests' '. .mvn/ docs/ load-tests/' \
-    3 terraform terraform 'Terraform, local and kind' 'infra/ deploy/aws/ deploy/local/ deploy/kind/' \
+    2 maven none 'root Maven, docs, load-tests, local and kind' '. .mvn/ docs/ load-tests/ deploy/local/ deploy/kind/' \
+    3 terraform terraform 'Terraform' 'infra/ deploy/aws/' \
     4 gateway none 'api-gateway' 'api-gateway/' \
     5 services none 'config-server, discovery-service and e2e-tests' 'config-server/ discovery-service/ e2e-tests/' \
     6 n8n none 'n8n and AD' 'deploy/n8n/ deploy/ad/' \
