@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1   # every cached Spring context keeps a pool: do not hold idle connections for nothing
+  cloud:
+    config:
+      enabled: false
+    bus:
+      enabled: false
+eureka:
+  client:
+    enabled: false
