@@ -12,7 +12,7 @@ permissions:
 # Maven Central answers 429 to busy runner addresses, mostly on a run without a warm ~/.m2 (a PR to qa or production
 # builds every module): 6 retries per download instead of 3, 5 s longer each time (the Dockerfiles do the same).
 env:
-  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6
+  MAVEN_ARGS: -s ${{ github.workspace }}/.mvn/ci-settings.xml -Daether.connector.http.retryHandler.count=6
 
 # A new push to a pull request cancels its previous run; runs on dev, qa and production are never cancelled
 # (every commit there must end with a ci/images result, because images and release tags point at its SHA).
@@ -497,7 +497,15 @@ jobs:
 
       - name: Build the service images
         if: ${{ env.RUN == 'true' }}
-        run: .github/scripts/build-stack-images.sh
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh
+
+      # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
+      # are not built here are pulled with retries, so that `up --no-build` finds them.
+      - name: Pull the images of the stack
+        if: ${{ env.RUN == 'true' }}
+        run: |
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
@@ -591,7 +599,15 @@ jobs:
 
       - name: Build the service images
         if: ${{ env.RUN == 'true' }}
-        run: .github/scripts/build-stack-images.sh
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh
+
+      # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
+      # are not built here are pulled with retries, so that `up --no-build` finds them.
+      - name: Pull the images of the stack
+        if: ${{ env.RUN == 'true' }}
+        run: |
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
@@ -607,7 +623,7 @@ jobs:
       # Outside the 3-minute limit of the test.
       - name: Pull k6
         if: ${{ env.RUN == 'true' }}
-        run: make load-pull
+        run: .github/scripts/retry.sh 5 15 make load-pull
 
       # Users, warm-up (up to 150 s), one minute of load and clean-up.
       - name: Smoke load test (k6)

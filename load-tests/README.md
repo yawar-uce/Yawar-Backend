@@ -24,10 +24,12 @@ k6 runs from a pinned Docker image with the host network. Reports: `load-tests/r
 `constant-arrival-rate`): requests start at that rate whatever the latency, and the ones k6 could not start for lack of
 a free user are `dropped_iterations`. They answer "does the infrastructure hold N requests per minute?".
 
-The qa deployment ([deploy.yml](../.github/workflows/deploy.yml)) runs `gate`, which blocks, then `load`,
-`stress`, which are only reported. `rpm1k` and `rpm10k` are manual (they take about 12 minutes): run them against qa
-with `make load PROFILE=rpm1k ENV_FILE=deploy/local/qa.env` (qa is the light single-node tier: `rpm10k` shows its
-limit). 200 and 304 count as success; 429 and 5xx are errors. A failed token
+The qa deployment ([deploy.yml](../.github/workflows/deploy.yml)) only runs `gate`, which blocks. `load`, `stress`,
+`rpm1k` and `rpm10k` are manual and apart from the deployment: the workflow
+[stress.yml](../.github/workflows/stress.yml) (Actions > stress > Run workflow, from the branch `qa`, choose the
+profile) runs one against qa and keeps its report as the artifact `qa-stress-<profile>`; nothing requires it. It can
+also be run with `make load PROFILE=rpm1k ENV_FILE=deploy/local/qa.env` (qa is the light single-node tier:
+`rpm10k` shows its limit). 200 and 304 count as success; 429 and 5xx are errors. A failed token
 refresh or a failed cleanup also fails the run.
 
 ## Users and safety

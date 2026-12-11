@@ -78,7 +78,7 @@ mk deploy/aws 10
 mk deploy/local 5
 mk deploy/kind 8
 mk api-gateway 53 pom
-mk config-server 14 pom
+mk config-server 12 pom
 mk discovery-service 12 pom
 mk e2e-tests 11 pom
 mk deploy/n8n 7
@@ -93,7 +93,7 @@ git switch -q production
 export FAKE_QA_RUN=4242
 
 total=$(git diff --name-only qa production | wc -l)
-eq "qa has 448 files that production lacks (the deleted one included)" 448 "$total"
+eq "qa has 446 files that production lacks (the deleted one included)" 446 "$total"
 
 staged() { git diff --cached --name-only | paste -sd, -; }
 size() { git diff --cached --name-only | wc -l; }
@@ -102,7 +102,7 @@ size() { git diff --cached --name-only | wc -l; }
 count_out=$("$parts" count)
 list_out=$("$parts" list)
 eq "447 files make 10 parts" 10 "$(wc -l <<<"$list_out")"
-eq "the sizes add up to every file" 448 "$(awk -F'\t' '{s += $2} END {print s}' <<<"$list_out")"
+eq "the sizes add up to every file" 446 "$(awk -F'\t' '{s += $2} END {print s}' <<<"$list_out")"
 eq "every part has 40 to 50 files" 0 "$(awk -F'\t' '$2 < 40 || $2 > 50' <<<"$list_out" | wc -l)"
 eq "no part is planned over 50" 0 "$(awk -F'\t' '$2 > 50' <<<"$list_out" | wc -l)"
 eq "the table says how many files each part has" 10 "$(grep -cE '^[0-9]+ of 10 +[45][0-9] ' <<<"$count_out")"
@@ -132,8 +132,8 @@ eq "the parts carry only files that qa and production differ in" 0 "$(comm -13 "
 last_files=$(comm -23 "$tmp/diff" "$tmp/all-sorted" | wc -l)
 eq "the last part is what is left" "$(awk -F'\t' '$1 == 10 {print $2}' <<<"$list_out")" "$last_files"
 eq "all the CI is in part 1" "$(grep -c '^\.github/' "$tmp/diff") 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat "$tmp"/part-[2-9] | grep -c '^\.github/' || true)"
-eq "Terraform is complete in the one part that deploys it" "44 44" \
-  "$(grep -cE '^(infra|deploy/aws)/' "$tmp/part-3") $(cat "$tmp"/part-[1-9] | grep -cE '^(infra|deploy/aws)/')"
+eq "Terraform is complete in the one part that deploys it" "34 34" \
+  "$(grep -c '^infra/' "$tmp/part-3") $(cat "$tmp"/part-[1-9] | grep -c '^infra/')"
 eq "local and kind are verified before Terraform is applied" 13 \
   "$(cat "$tmp"/part-[1-2] | grep -cE '^deploy/(local|kind)/')"
 eq "ms-donors does not start before the platform part" 0 "$(cat "$tmp"/part-[1-7] | grep -c '^ms-donors/' || true)"
@@ -310,9 +310,9 @@ eq "a tagged commit is not tagged twice" "" "$(FAKE_PR_REFS='qa 5' "$parts" rele
 git tag -d v1.0.0 >/dev/null
 
 # What a qa run must have unchanged to verify a deployment.
-eq "Terraform is verified with its whole group" "infra/,deploy/aws/" "$("$parts" verify-paths terraform | paste -sd, -)"
+eq "Terraform is verified with its whole group" "infra/" "$("$parts" verify-paths terraform | paste -sd, -)"
 eq "the platform is verified with the code of its services and the chart" \
-  "api-gateway,config-server,discovery-service,yawar-platform,deploy/helm/,deploy/keycloak/" "$("$parts" verify-paths platform | paste -sd, -)"
+  "api-gateway,config-server,discovery-service,yawar-platform,deploy/aws/,deploy/helm/,deploy/keycloak/" "$("$parts" verify-paths platform | paste -sd, -)"
 eq "a part is verified with its own files" ":(literal)api-gateway/f1.txt,:(literal)api-gateway/f2.txt" \
   "$(FAKE_PR_FILES=$'api-gateway/f1.txt\napi-gateway/f2.txt' "$parts" verify-paths verify 7 | paste -sd, -)"
 

@@ -71,5 +71,41 @@ eq "release-ci.yml: the Maven reports are copied for unit, functional and e2e" "
 eq "release-ci.yml: the load report is the k6 one, with a case per threshold" 1 "$(count 'cp load-tests/results/junit.xml reports/load-junit.xml' <"$rel")"
 eq "release-ci.yml: load runs the gate profile" 1 "$(count 'make load PROFILE=gate' <"$rel")"
 
+# --- the stress tests are apart from the deployment ---
+dep=$scripts/../workflows/deploy.yml
+str=$scripts/../workflows/stress.yml
+eq "deploy.yml: only the 50-user load gate runs in the deployment" "1 0 0" \
+  "$(count 'make load PROFILE=gate' <"$dep") $(count 'PROFILE=stress' <"$dep") $(count 'PROFILE=load' <"$dep")"
+eq "stress.yml: it only runs by hand, from qa" "1 0 1" \
+  "$(count 'workflow_dispatch:' <"$str") $(grep -cE '^  (push|pull_request|schedule|workflow_run):' "$str" || true) $(count "if: \${{ github.ref_name == 'qa' }}" <"$str")"
+eq "stress.yml: it refuses to start while a deployment to qa runs, and pauses and resumes the notifications" "1 1 1" \
+  "$(count 'No deployment is running' <"$str") $(count 'ACTION=pause' <"$str") $(count 'ACTION=resume' <"$str")"
+eq "stress.yml: it runs the profile that was chosen and applies no infrastructure" "1 0" \
+  "$(count 'make load PROFILE="$PROFILE"' <"$str") $(count 'tf apply' <"$str")"
+eq "no workflow or ruleset requires the stress workflow" 0 \
+  "$(grep -rlE 'stress\.yml' "$scripts/../workflows/ci.yml" "$scripts/../workflows/release-ci.yml" "$scripts/../workflows/branch-guard.yml" "$scripts/../rulesets" 2>/dev/null | wc -l)"
+
+# --- retry.sh: what comes from outside the runner is tried again ---
+retry=$scripts/retry.sh
+echo 0 >"$tmp/count"
+flaky() { n=$(($(cat "$tmp/count") + 1)); echo "$n" >"$tmp/count"; [ "$n" -ge 3 ]; }
+export -f flaky
+export tmp
+ok "retry.sh: a command that fails twice and then works passes" "$retry" 5 0 bash -c flaky
+eq "retry.sh: it stopped at the first success" 3 "$(cat "$tmp/count")"
+echo 0 >"$tmp/count"
+no "retry.sh: a command that never works fails after the attempts" "$retry" 2 0 bash -c 'n=$(($(cat "$tmp/count") + 1)); echo $n >"$tmp/count"; false'
+eq "retry.sh: it tried exactly the attempts it was given" 2 "$(cat "$tmp/count")"
+eq "retry.sh: it exits with the code of the last attempt" 7 "$("$retry" 2 0 bash -c 'exit 7' >/dev/null 2>&1; echo $?)"
+no "retry.sh: without a command it fails" "$retry" 3 0
+ci=$scripts/../workflows/ci.yml
+eq "ci.yml and release-ci.yml pull the images of the stack with retries" "2 1" \
+  "$(count '.github/scripts/retry.sh 5 15 docker compose' <"$ci") $(count '.github/scripts/retry.sh 5 15 $COMPOSE' <"$rel")"
+eq "ci.yml and release-ci.yml pull the config job of Keycloak and build the images with retries" "2 1 2 1" \
+  "$(count 'keycloak keycloak-config' <"$ci") $(count 'keycloak keycloak-config' <"$rel") $(count 'retry.sh 3 30 .github/scripts/build-stack-images.sh' <"$ci") $(count 'retry.sh 3 30 .github/scripts/build-stack-images.sh' <"$rel")"
+eq "test-db-backup.sh pulls its PostgreSQL image with retries" 1 \
+  "$(count 'retry.sh" 5 15 docker pull --quiet postgres:16-alpine' <"$scripts/test-db-backup.sh")"
+eq "ci.yml and release-ci.yml pull k6 with retries" "1 1" "$(count 'retry.sh 5 15 make load-pull' <"$ci") $(count 'retry.sh 5 15 make load-pull' <"$rel")"
+
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "A test job of a part is never green without tests."
