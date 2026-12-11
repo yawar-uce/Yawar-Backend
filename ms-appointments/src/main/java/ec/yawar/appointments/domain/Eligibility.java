@@ -6,9 +6,10 @@ import java.util.Objects;
 /**
  * Read model of a donor's eligibility, fed only by {@code EligibilityChanged} events of ms-donors (C-05); this
  * service never asks ms-donors. {@code userId} is the Keycloak subject, the link between a token and a donor; it is
- * null only on a stored row whose subject moved to another donor (that donor cannot book until a newer event of its
- * own brings a subject again), and an incoming event always carries one. {@code nextEligibleDate} is a local date
- * (America/Guayaquil) and may be null; {@link EligibilitySpecification} defines what both fields mean together.
+ * null on a stored row whose subject moved to another donor (that donor cannot book until a newer event of its own
+ * brings a subject again) and on the event of an anonymized donor, which carries none (nobody can book as that
+ * donor). {@code nextEligibleDate} is a local date (America/Guayaquil) and may be null;
+ * {@link EligibilitySpecification} defines what both fields mean together.
  * The aggregate version of the source orders the events: an older or equal one never replaces a stored row.
  */
 public record Eligibility(DonorId donorId, String userId, boolean eligible, LocalDate nextEligibleDate,

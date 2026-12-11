@@ -35,8 +35,9 @@ import tools.jackson.databind.JsonNode;
  * the free capacity the way a donor sees it, a runner that starts requests at the same instant, and the invariant that
  * is checked after every test.
  *
- * <p>The eligibility rows are inserted directly into the database: the event consumer that fills this projection from
- * ms-donors does not exist yet (ADR-048, next branch), so a test plays the part of that consumer.
+ * <p>The eligibility rows are inserted directly into the database, as the event consumer would write them: the consumer
+ * that fills this projection from ms-donors is covered by EligibilityConsumerIT, and a direct insert keeps these
+ * tests about booking only.
  */
 abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
 

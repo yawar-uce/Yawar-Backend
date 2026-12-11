@@ -27,14 +27,17 @@ class JdbcEligibilityRepository implements EligibilityRepository {
     @Override
     @Transactional
     public boolean upsertIfNewer(Eligibility e) {
-        Objects.requireNonNull(e.userId(), "an incoming eligibility event always carries the Keycloak subject");
+        Objects.requireNonNull(e, "eligibility");
         // The subject moves with the event: another donor's row that holds it loses it first, in this transaction,
         // but only when this event will be applied (an ignored old event must not take a subject away). Two events
         // racing for one subject may still collide on UNIQUE(user_id); the loser fails, is redelivered and then
-        // clears the winner's row, so nothing stays in the dead-letter queue.
-        jdbc.sql("UPDATE eligibility SET user_id = NULL WHERE user_id = ? AND donor_id <> ? AND NOT EXISTS "
-                        + "(SELECT 1 FROM eligibility own WHERE own.donor_id = ? AND own.aggregate_version >= ?)")
-                .params(e.userId(), e.donorId().value(), e.donorId().value(), e.aggregateVersion()).update();
+        // clears the winner's row, so nothing stays in the dead-letter queue. An event without a subject (the donor
+        // was anonymized) takes none away: the donor's own row just loses its subject below.
+        if (e.userId() != null) {
+            jdbc.sql("UPDATE eligibility SET user_id = NULL WHERE user_id = ? AND donor_id <> ? AND NOT EXISTS "
+                            + "(SELECT 1 FROM eligibility own WHERE own.donor_id = ? AND own.aggregate_version >= ?)")
+                    .params(e.userId(), e.donorId().value(), e.donorId().value(), e.aggregateVersion()).update();
+        }
         // One statement: the WHERE of DO UPDATE runs under the row lock, so concurrent and redelivered events cannot
         // move the stored version backwards.
         return jdbc.sql("INSERT INTO eligibility (donor_id, user_id, eligible, next_date, profile_complete, "

@@ -50,7 +50,8 @@ class EligibilityRepositoryIT extends AbstractPersistenceIT {
         assertThat(eligibilities.findByDonorId(new DonorId(UUID.randomUUID()))).isEmpty();
     }
 
-    // The Keycloak subject moved to another donor: the event is applied (no dead-letter queue) and the old row loses it.
+    // The Keycloak subject moved to another donor: the event is applied (no dead-letter queue) and the old row loses
+    // it.
     @Test
     void aSubjectMovingToAnotherDonorIsAppliedAndClearedFromTheOldRow() {
         DonorId first = new DonorId(UUID.randomUUID());
@@ -87,6 +88,31 @@ class EligibilityRepositoryIT extends AbstractPersistenceIT {
                 .isEqualTo(owner));
         assertThat(eligibilities.findByUserId("sub-5")).hasValueSatisfying(e -> assertThat(e.donorId())
                 .isEqualTo(other));
+    }
+
+    // The event of an anonymized donor has no subject: it is applied, the donor's row loses its subject, nobody else's.
+    @Test
+    void anEventWithoutASubjectClearsTheDonorsSubjectAndTakesNobodyElsesAway() {
+        DonorId anonymized = new DonorId(UUID.randomUUID());
+        DonorId other = new DonorId(UUID.randomUUID());
+        eligibilities.upsertIfNewer(row(anonymized, "sub-7", true, null, 1));
+        eligibilities.upsertIfNewer(row(other, "sub-8", true, null, 1));
+
+        assertThat(eligibilities.upsertIfNewer(row(anonymized, null, false, null, 2))).isTrue();
+
+        assertThat(eligibilities.findByUserId("sub-7")).isEmpty();
+        assertThat(eligibilities.findByDonorId(anonymized)).hasValueSatisfying(e -> {
+            assertThat(e.userId()).isNull();
+            assertThat(e.eligible()).isFalse();
+            assertThat(e.aggregateVersion()).isEqualTo(2);
+        });
+        assertThat(eligibilities.findByUserId("sub-8")).hasValueSatisfying(e -> assertThat(e.donorId())
+                .isEqualTo(other));
+        // An older event without a subject changes nothing, and a new donor may arrive without one.
+        assertThat(eligibilities.upsertIfNewer(row(anonymized, null, true, null, 1))).isFalse();
+        DonorId fresh = new DonorId(UUID.randomUUID());
+        assertThat(eligibilities.upsertIfNewer(row(fresh, null, true, null, 1))).isTrue();
+        assertThat(eligibilities.findByDonorId(fresh)).hasValueSatisfying(e -> assertThat(e.userId()).isNull());
     }
 
     @Test
