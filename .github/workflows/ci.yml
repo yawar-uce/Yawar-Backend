@@ -497,7 +497,7 @@ jobs:
 
       - name: Build the service images
         if: ${{ env.RUN == 'true' }}
-        run: .github/scripts/build-stack-images.sh
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh
 
       # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
       # are not built here are pulled with retries, so that `up --no-build` finds them.
@@ -505,7 +505,7 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: |
           .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
-            --profile platform pull --quiet postgres rabbitmq redis keycloak
+            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
@@ -599,7 +599,7 @@ jobs:
 
       - name: Build the service images
         if: ${{ env.RUN == 'true' }}
-        run: .github/scripts/build-stack-images.sh
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh
 
       # Docker Hub answers 504 to the token request of a runner now and then (and 429 to the busy ones): the images that
       # are not built here are pulled with retries, so that `up --no-build` finds them.
@@ -607,7 +607,7 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: |
           .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
-            --profile platform pull --quiet postgres rabbitmq redis keycloak
+            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
