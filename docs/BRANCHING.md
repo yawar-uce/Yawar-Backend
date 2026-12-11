@@ -28,8 +28,8 @@ and cut in parts of about the same size (planned up to 48 files, so that a small
 | Order | Group | Files |
 |---|---|---|
 | 1 | CI: workflows and scripts | `.github/` |
-| 2 | root Maven, docs and load-tests | root files, `.mvn/`, `docs/`, `load-tests/` |
-| 3 | Terraform, local and kind | `infra/`, `deploy/aws/`, `deploy/local/`, `deploy/kind/` |
+| 2 | root Maven, docs, load-tests, local and kind | root files, `.mvn/`, `docs/`, `load-tests/`, `deploy/local/`, `deploy/kind/` |
+| 3 | Terraform | `infra/`, `deploy/aws/` (all of it in one part, with nothing of other groups) |
 | 4 | api-gateway | `api-gateway/` |
 | 5 | config-server, discovery-service and e2e-tests | their folders |
 | 6 | n8n and AD | `deploy/n8n/`, `deploy/ad/` |
@@ -45,9 +45,9 @@ with their number of files, what each one deploys and its contents:
 
 ```
 part   files  deploys   contents
-1 of 10     45  verifies  CI + root Maven, docs and load-tests
+2 of 10     40  verifies  CI + root Maven, docs, load-tests, local and kind
 ...
-3 of 10     45  terraform Terraform, local and kind + api-gateway
+3 of 10     44  terraform Terraform
 ...
 8 of 10     44  platform  Helm and Keycloak + ms-donors
 10 of 10    44  full + tag ms-donors
