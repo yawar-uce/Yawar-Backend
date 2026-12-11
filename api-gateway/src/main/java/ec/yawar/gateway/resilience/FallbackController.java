@@ -35,6 +35,12 @@ class FallbackController {
         return unavailable(exchange, "The appointments service is temporarily unavailable. Try again shortly.");
     }
 
+    /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
+    @RequestMapping("/fallback/ms-cold-chain")
+    Mono<Void> msColdChain(ServerWebExchange exchange) {
+        return unavailable(exchange, "The cold chain service is temporarily unavailable. Try again shortly.");
+    }
+
     private Mono<Void> unavailable(ServerWebExchange exchange, String detail) {
         Object cause = exchange.getAttribute(ServerWebExchangeUtils.CIRCUITBREAKER_EXECUTION_EXCEPTION_ATTR);
         // The route is full (bulkhead): the service is fine, the gateway sheds load. A short Retry-After, because

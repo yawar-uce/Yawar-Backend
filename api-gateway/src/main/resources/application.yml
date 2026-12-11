@@ -58,6 +58,18 @@ spring:
                     name: ms-appointments
                     fallbackUri: forward:/fallback/ms-appointments
                     statusCodes: 502,503,504
+            # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
+            # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
+            - id: ms-cold-chain
+              uri: lb://ms-cold-chain
+              predicates:
+                - Path=/api/v1/fridges/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-cold-chain
+                    fallbackUri: forward:/fallback/ms-cold-chain
+                    statusCodes: 502,503,504
   reactor:
     context-propagation: auto             # correlationId from the Reactor context to the MDC
   data:
