@@ -4,7 +4,7 @@ mock_provider "aws" {
     defaults = { insecure_value = "ami-0123456789abcdef0" }
   }
   mock_data "aws_availability_zones" {
-    defaults = { names = ["us-east-1a"] }
+    defaults = { names = ["us-east-1a", "us-east-1b"] }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -51,5 +51,36 @@ run "qa_with_a_domain" {
   assert {
     condition     = output.public_url == "https://qa.yawar.example.org" && output.public_ips == "203.0.113.10"
     error_message = "qa uses the domain of PUBLIC_HOST and its A record points to the node address"
+  }
+}
+
+run "rds_is_off_by_default" {
+  command = apply
+  assert {
+    condition     = length(module.rds) == 0 && output.rds_address == null && output.rds_master_user_secret_arn == null && output.rds_engine_major_version == null
+    error_message = "without rds_enabled nothing of RDS is created (the plan of today does not change)"
+  }
+}
+
+run "rds_in_qa" {
+  command = apply
+  variables {
+    rds_enabled = true
+  }
+  assert {
+    condition     = length(module.rds) == 1 && length(module.rds[0].subnet_ids) == 2
+    error_message = "RDS has two data subnets"
+  }
+  assert {
+    condition     = module.rds[0].multi_az == false && module.rds[0].backup_retention_period == 1
+    error_message = "qa is single zone by default with one day of backups"
+  }
+  assert {
+    condition     = module.rds[0].deletion_protection == false && module.rds[0].skip_final_snapshot == true && module.rds[0].final_snapshot_identifier == null
+    error_message = "qa has no deletion protection and no final snapshot: turning rds_enabled off deletes the data (ADR-050)"
+  }
+  assert {
+    condition     = module.rds[0].identifier == "yawar-qa-postgres"
+    error_message = "the qa instance is named yawar-qa-postgres"
   }
 }

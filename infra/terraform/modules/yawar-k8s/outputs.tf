@@ -48,3 +48,12 @@ output "private_subnet_ids" {
 output "public_ips" {
   value = concat([aws_eip.this.public_ip], aws_eip.lb_extra[*].public_ip)
 }
+
+output "vpc_id" {
+  value = aws_vpc.this.id
+}
+
+# The only source allowed to reach PostgreSQL on RDS (modules/rds).
+output "nodes_security_group_id" {
+  value = aws_security_group.nodes.id
+}

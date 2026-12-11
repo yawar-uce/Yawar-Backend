@@ -93,3 +93,46 @@ run "nightly_stop_can_be_turned_on" {
     error_message = "the Lambda only stops production"
   }
 }
+
+run "rds_is_off_by_default" {
+  command = apply
+  assert {
+    condition     = length(module.rds) == 0 && output.rds_address == null && output.rds_engine_major_version == null
+    error_message = "without rds_enabled nothing of RDS is created (the plan of today does not change)"
+  }
+}
+
+run "rds_in_production" {
+  command = apply
+  variables {
+    rds_enabled = true
+  }
+  assert {
+    condition     = length(module.rds) == 1 && module.rds[0].identifier == "yawar-production-postgres" && length(module.rds[0].subnet_ids) == 2
+    error_message = "production RDS with two data subnets"
+  }
+  assert {
+    condition     = module.rds[0].multi_az == true && module.rds[0].deletion_protection == true
+    error_message = "production defaults reach the module: Multi-AZ and deletion protection"
+  }
+  assert {
+    condition     = module.rds[0].skip_final_snapshot == false && startswith(module.rds[0].final_snapshot_identifier, "yawar-production-postgres-final-") && module.rds[0].backup_retention_period == 7
+    error_message = "production defaults reach the module: a final snapshot with a unique name and 7 days of backups"
+  }
+  assert {
+    condition     = output.rds_engine_major_version == "16"
+    error_message = "the major version is published for the deployment"
+  }
+}
+
+run "rds_multi_az_can_be_refused_by_the_lab" {
+  command = plan
+  variables {
+    rds_enabled  = true
+    rds_multi_az = false
+  }
+  assert {
+    condition     = module.rds[0].multi_az == false
+    error_message = "multi_az is overridable and the override reaches the module"
+  }
+}

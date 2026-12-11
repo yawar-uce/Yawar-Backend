@@ -6,6 +6,7 @@ laptop; locally only `make tf-check` (no credentials, nothing is created).
 | Path | Content |
 |---|---|
 | `modules/yawar-k8s` | VPC per environment: qa one public subnet; production public and private subnets in two zones with the bastion as NAT (YAW-228). Security groups, EC2 nodes, Elastic IP, optional network load balancer, ECR repositories `yawar/*` |
+| `modules/rds` | RDS PostgreSQL 16 (YAW-103, ADR-050), off by default: two private data subnets, security group open only to the nodes, encrypted, automated backups, [README](modules/rds/README.md) |
 | `envs/qa` (account A) | one `t3.large`: single-node Kubernetes |
 | `envs/production` (account B) | three `t3.large` (one control plane, two workers), `t3.micro` bastion, network load balancer (TCP 80/443, PROXY protocol) on the workers |
 | `bootstrap-state.sh` | creates the S3 state bucket `yawar-tfstate-<env>-<account>` if missing |
@@ -26,6 +27,7 @@ when ready; log: `/var/log/yawar-bootstrap.log`.
 | `key_name` | `vockey`, the key pair of the lab |
 | `downloads_bucket` (required) | name printed by `bootstrap-downloads.sh` |
 | `public_host` | production: domain with a DNS A record to `public_ip` (GitHub variable `PUBLIC_HOST`); empty: `sslip.io` |
+| `rds_enabled` | `false` (default): no RDS. `true`: the instance and its network; also `rds_instance_class`, `rds_multi_az` (production default `true`, set `false` if the lab refuses), `rds_backup_retention_days`, `rds_deletion_protection`, `rds_skip_final_snapshot`, `rds_logical_replication`, `rds_manage_master_user_password` |
 | `nightly_stop` | production: `false`; `true` creates the Lambda and EventBridge rule that stop the instances at 00:00 (Ecuador) |
 
 ## Run (by CI)
@@ -36,7 +38,7 @@ export TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh qa)
 TF_VAR_admin_cidr=<ip>/32 terraform -chdir=infra/terraform/envs/qa apply
 ```
 Outputs: `public_ip`, `public_url` (`https://yawar-<env>-<ip>.sslip.io`), `control_plane_instance_id` (SSM),
-`node_instance_ids`, `bastion_public_ip`, `ecr_registry`, `downloads_bucket`.
+`node_instance_ids`, `bastion_public_ip`, `ecr_registry`, `downloads_bucket`, and with `rds_enabled`: `rds_address`, `rds_port`, `rds_master_username`, `rds_master_user_secret_arn`, `rds_master_password_parameter`.
 
 ## Behaviour to know
 - No `aws_s3_bucket*` resources: the provider reads the Object Lock configuration, which AWS Academy denies
@@ -47,6 +49,8 @@ Outputs: `public_ip`, `public_url` (`https://yawar-<env>-<ip>.sslip.io`), `contr
 - A changed bootstrap script or a newer Ubuntu image does not replace a running node (its disk holds the data). To
   rebuild one on purpose: `terraform apply -replace='module.cluster.aws_instance.node[0]'`, which deletes that data;
   rebuilding any production node means rebuilding the cluster (the join token lasts 24 hours).
+- Turning `rds_enabled` off in qa deletes the instance and its data **without a final snapshot** (`rds_skip_final_snapshot` is true there): run `make db-backup DB_MODE=rds ENV=qa` first. Production keeps deletion protection and a final snapshot.
+- RDS (when enabled) adds about 0.017 USD per hour for `db.t3.micro` (qa) and 0.034 for `db.t3.small` (production), doubled with Multi-AZ, plus 0.115 USD per GB-month of gp3 and backup storage above the instance size. Stop the instance at the end of a lab session (AWS restarts it after 7 days).
 - Cost estimate (list prices, us-east-1): qa about 0.09 USD per running hour. Production about 0.31 USD per hour
   (3 `t3.large` 0.25, bastion 0.01, load balancer 0.03, 5 public IPv4 addresses 0.025) plus 0.34 USD per day of
   disks: about 7.90 USD per day (240 per month) without the nightly stop, so the 50 USD credit of a lab account lasts
