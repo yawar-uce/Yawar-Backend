@@ -149,6 +149,12 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-backup.sh
 
+      - name: RDS mode of backup and restore, master login refresh, restore prompt (fake kubectl and aws)
+        run: .github/scripts/test-db-rds-mode.sh
+
+      - name: RDS mode is sticky and needs a master login (fake kubectl)
+        run: .github/scripts/test-rds-deploy-guard.sh
+
       - name: Secret scan with gitleaks
         if: ${{ env.RUN == 'true' }}
         env:
