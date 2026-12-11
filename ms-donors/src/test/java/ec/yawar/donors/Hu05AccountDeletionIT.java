@@ -566,8 +566,8 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
         consent(sub, true).andExpect(status().isOk());
         confirm(donor, "A-");
         mvc.perform(post(ME + "/blood-type-correction").with(donorToken(sub))).andExpect(status().isAccepted());
-        jdbc.sql("INSERT INTO last_donation (donor_id, donation_date, aggregate_version) "
-                + "VALUES (?, DATE '2026-06-01', 1)").param(id()).update();
+        jdbc.sql("INSERT INTO last_donation (donor_id, donation_date, donation_id) "
+                + "VALUES (?, DATE '2026-06-01', ?)").params(id(), UUID.randomUUID()).update();
     }
 
     private List<Map<String, Object>> auditTrail() {

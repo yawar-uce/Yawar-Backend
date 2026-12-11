@@ -114,6 +114,16 @@ yawar:
   donors:
     # Email domains of the accounts the tests create: DonorRegistered marks them (testAccount), n8n skips them.
     test-email-domains: example.test
+    eligibility:
+      # RN-01: minimum interval between two donations, ISO-8601 periods in months (ADR-052). A donor whose sex is
+      # unknown gets the longer one. Time only: there are no clinical criteria (RF-11).
+      min-interval:
+        male: ${DONORS_MIN_INTERVAL_MALE:P3M}
+        female: ${DONORS_MIN_INTERVAL_FEMALE:P4M}
+      # Release of ended deferrals and backfill of unpublished snapshots, local time (America/Guayaquil). "-" = off.
+      # Off until the snapshots have publication points: the job marks a donor as published, so it must not run
+      # before the events exist. The next change of this series enables it hourly ("0 0 * * * *").
+      job-cron: "-"
     blood-type:
       # Health data, encrypted at rest (RNF-02). Only from the environment (Kubernetes Secret ms-donors-secrets,
       # deploy/local/.env): changing it makes the stored values unreadable.
