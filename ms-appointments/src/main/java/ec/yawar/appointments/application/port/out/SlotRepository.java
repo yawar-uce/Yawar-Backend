@@ -7,8 +7,12 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 public interface SlotRepository {
+
+    /** One slot by id (plain read, no lock). Point, start time and capacity of a slot never change once created. */
+    Optional<Slot> findById(SlotId id);
 
     /** Slots of the point with free places and {@code from <= startsAt < to}, ordered by start. */
     List<Slot> findFree(PointId pointId, Instant from, Instant to);

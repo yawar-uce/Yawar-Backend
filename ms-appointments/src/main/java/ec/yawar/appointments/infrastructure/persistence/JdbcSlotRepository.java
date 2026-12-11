@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -34,6 +35,18 @@ class JdbcSlotRepository implements SlotRepository {
     JdbcSlotRepository(JdbcClient jdbc, JdbcTemplate template) {
         this.jdbc = jdbc;
         this.template = template;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Slot> findById(SlotId id) {
+        return jdbc.sql("SELECT id, point_id, starts_at, capacity, booked, version FROM slot WHERE id = ?")
+                .param(id.value())
+                .query((rs, n) -> new Slot(new SlotId(rs.getObject("id", UUID.class)),
+                        new PointId(rs.getObject("point_id", UUID.class)),
+                        rs.getObject("starts_at", OffsetDateTime.class).toInstant(), rs.getInt("capacity"),
+                        rs.getInt("booked"), rs.getLong("version")))
+                .optional();
     }
 
     @Override
