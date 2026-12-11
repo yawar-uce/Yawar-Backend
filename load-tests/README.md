@@ -41,6 +41,74 @@ left by a killed run. The donor rows stay in `donors_db` (`make reset` removes t
 The script uses admin rights, so it only accepts the realms `yawar-dev` and `yawar-qa` and a Keycloak on
 `localhost`/`127.0.0.1` (`LOAD_ALLOW_REMOTE_KEYCLOAK=true` allows another host, over HTTPS only).
 
+## ms-appointments (YAW-239)
+Four scripts drive ms-appointments through the gateway (`/api/v1/donation-points`, `/api/v1/appointments`). They share
+`lib/yawar.js` (test data, tokens), `lib/mix.js` (the traffic) and `lib/report.js` (the report), and use their own client
+`yawar-load-appts` and users `load-appt-*@example.test`, so they never delete what `donors-me.js` created.
+
+```bash
+make load-appointments                 # 100 donors, 1 min ramp + 5 min: list points, list slots, book + cancel
+make load-appointments-stress          # 50, 100, 200, 300, 400 donors, 2 min each: where does it break?
+make load-appointments-spike           # 20 donors, jump to 300 for 2 min, back to 20 for 2 min
+make load-appointments-last-place      # 100 donors race for the one place of a slot
+make load-appointments SHORT=true      # smoke size of every script; VUS=<n> and DURATION=<30s|5m> change the size
+make load-appointments-clean           # remove what a killed run left (users, client, open load-point-* points)
+```
+**One appointments run at a time per realm.** The temporary client has a fixed id (`yawar-load-appts`) and the users a
+fixed prefix, and `setup()` first deletes any client and user of that name, so a second run (or `make
+load-appointments-clean`) started in the same realm while one is running would delete its client and users. There is
+no per-run suffix on purpose: it would make a killed run's leftovers impossible to find. CI runs the scripts one after
+the other.
+`BASE_URL` (or `GATEWAY_URL`) is the gateway, `KEYCLOAK_URL`/`REALM` and the admin credentials come from
+`deploy/local/.env` exactly as for `make load`. Reports: `load-tests/results/appointments-<name>.md` and `.json`.
+
+| Script | Traffic | Passes when |
+|---|---|---|
+| `appointments-load.js` | per donor: 35 % list points, 30 % list the slots of the point, 35 % book + cancel; 1.2 s between requests | p95 <= 2 s (booking too), errors < 1 %, checks > 99 %. SHORT: 10 donors, 30 s, the same limits |
+| `appointments-stress.js` | the same, in 5 stages up to `VUS` (default 400); every request tagged `stage=sN` | p95 < 2 s and errors < 1 % over the run. The report lists each stage and names the **breaking point**: the first stage with p95 >= 2 s or errors >= 1 %. A stress run that finds it ends with a failed threshold (exit code 99): that is the finding |
+| `appointments-spike.js` | 20 donors, jump to `VUS` (300) in 10 s for 2 min, back to 20 for 2 min; requests tagged `phase` | baseline and recovery p95 < 2 s and errors < 1 %; spike p95 < 2 s and errors < 5 % |
+| `appointments-last-place.js` | `VUS` (100) donors, one request each, released at the same instant, for the only place of a slot | exactly 1 x 201 and no double booking; every other answer is either 409 slot-full or the 503 of the gateway's bulkhead with `Retry-After` (counted and reported separately, together `VUS` - 1); zero other statuses and zero other 5xx; every request sent; afterwards the slot is no longer offered. Exact counts: one double booking fails the run. `RACE_URL=http://localhost:8082` sends only the race straight to the service (the report then says so instead of "the gateway"), where only 201 and 409 are possible (see the known finding below) |
+
+**The 2 s limit.** The gateway cuts every call at 2 s (RNF-05, time limiter) and answers 503, which these scripts count as
+an error. So latency above 2 s is enforced as errors (stress and spike: the error limits), and the p95 limit of 2 s
+only has to hold for the answers that do arrive; there is no p95 limit above the gateway's cut.
+
+**Setup cost.** The gateway limits a user to 60 requests/minute, so every virtual user is its own donor (as in
+`donors-me.js`). `setup()` creates the client, one staff user (role `recruitment`, creates the donation points) and the
+donors through the Keycloak admin API, registers each donor in ms-donors (first `GET /donors/me`) and waits until its
+eligibility has reached ms-appointments over RabbitMQ, proven by booking and cancelling a place of a probe slot. That takes
+about 0.3 s of Keycloak work per donor: 10 to 20 s for the SHORT sizes, 40 s for 100 donors, 2 to 3 minutes for 300 to
+400. `teardown()` closes the points and deletes the client and the users (also after failed thresholds). A killed run
+leaves them: the next run's `setup()` deletes the client and the users (page by page until none remain) but **not** the
+points, which stay ACTIVE and listed; `make load-appointments-clean` removes all of it. The donor rows stay in `donors_db` and the closed points and cancelled appointments in
+`appointments_db` (`make reset` removes them). 429 counts as an error, like 5xx; 409 and 503 are expected only where
+the script says so (the race expects 409 slot-full or the bulkhead's 503, nothing else).
+
+The gateway's circuit breaker of `ms-appointments` opens on 50 % of 502/503/504 or timeouts (2 s) in 20 calls, so a
+stress run that overloads the service shows first as slow answers, then as 503 from the breaker for 30 s.
+
+**Known finding: the gateway allows 25 concurrent calls per route.** The reactive Resilience4j factory of the gateway
+wraps every route in a semaphore bulkhead with the library default of 25 concurrent calls (metric
+`resilience4j_bulkhead_max_allowed_concurrent_calls` = 25 for `ms-donors` and `ms-appointments`; `ResilienceConfig`
+configures only the breaker and the time limiter). The 26th simultaneous request is rejected, which the breaker counts as
+a failure: 100 donors firing at the same instant get 25 answers and then 503 `/fallback/...` (10 rejections open the
+breaker, the rest answer `Retry-After: 30`). This is not specific to booking: the same happens with 100 simultaneous
+`GET /donors/me`. `appointments-last-place.js` with 100 donors therefore **fails through the gateway** (and passes with
+`RACE_URL=http://localhost:8082`, straight to the service: 1 x 201, 99 x 409, no 5xx), while the SHORT size (20 donors)
+and the paced scripts, which keep few requests in flight, pass. With a bulkhead of 500 concurrent calls the race through
+the gateway passes too. Until the gateway is fixed, run the race with `VUS=20` through the gateway.
+
+**Clean-up after a killed run.** `make load-appointments-clean` (script `appointments-clean.js`, one iteration, no load):
+deletes the temporary client and every `load-appt-*@example.test` user in pages of 100 until none remain, creates its
+own temporary client and staff user (role recruitment), closes every ACTIVE point named `load-point-*` (all pages of
+`GET /donation-points`) with that user and deletes the staff user and the client again. It only touches those two
+prefixes. Against qa: `make load-appointments-clean ENV_FILE=deploy/local/qa.env` (with
+`LOAD_ALLOW_REMOTE_KEYCLOAK=true` if the qa Keycloak is not on localhost, over HTTPS; the admin guard of the other
+scripts applies). Never while another appointments run uses the realm. The closed points and their cancelled
+appointments stay in `appointments_db`.
+
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
-the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate.
+the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
+the four ms-appointments scripts in SHORT size (`make load-appointments* SHORT=true`, about 4 minutes) and adds their
+reports to the same summary and artifact.
