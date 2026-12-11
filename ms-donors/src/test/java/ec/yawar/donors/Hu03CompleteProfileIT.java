@@ -119,8 +119,10 @@ class Hu03CompleteProfileIT extends AbstractDonorsIT {
     }
 
     private List<String> events(UUID sub) {
-        return jdbc.sql("SELECT event_type FROM outbox WHERE aggregate_id = "
-                        + "(SELECT id::text FROM donor WHERE user_id = ?) ORDER BY aggregate_version")
+        // The eligibility snapshots have their own tests (EligibilityPublicationIT).
+        return jdbc.sql("SELECT event_type FROM outbox WHERE event_type <> 'donors.eligibility.changed' "
+                        + "AND aggregate_id = (SELECT id::text FROM donor WHERE user_id = ?) "
+                        + "ORDER BY aggregate_version")
                 .param(sub).query(String.class).list();
     }
 }

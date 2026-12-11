@@ -332,6 +332,38 @@ class Hu05AccountDeletionIT extends AbstractDonorsIT {
     }
 
     @Test
+    void theDeletionPublishesTheFinalEligibilitySnapshotWithoutTheAccountAndScrubsTheEarlierOnes() throws Exception {
+        save(sub, "0", """
+                {"birthDate":"1996-03-14","sex":"FEMALE"}""");
+        consent(sub, true).andExpect(status().isOk());
+        assertThat(jdbc.sql("SELECT payload ->> 'userId' FROM outbox WHERE aggregate_id = ? "
+                + "AND event_type = 'donors.eligibility.changed' ORDER BY aggregate_version")
+                .param(donor).query(String.class).list()).containsExactly(sub.toString(), sub.toString());
+
+        long finalVersion = deleteAndReturnVersion();
+
+        var snapshots = jdbc.sql("SELECT aggregate_version, payload::text AS payload FROM outbox WHERE aggregate_id = ? "
+                        + "AND event_type = 'donors.eligibility.changed' ORDER BY aggregate_version")
+                .param(donor).query().listOfRows();
+        // The sign-up (0), the completed profile (1) and the deletion, which is the newest event of the donor: its
+        // version is above that of the revocations (the consent grant moved the version to 2, two revocations
+        // followed) and equals the stored one.
+        assertThat(snapshots).extracting(r -> r.get("aggregate_version")).containsExactly(0L, 1L, finalVersion);
+        assertThat(finalVersion).isEqualTo(5);
+        var last = snapshots.getLast();
+        assertThat(JsonPath.<Boolean>read((String) last.get("payload"), "$.eligible")).isFalse();
+        assertThat(JsonPath.<Boolean>read((String) last.get("payload"), "$.profileComplete")).isFalse();
+        assertThat(JsonPath.<Object>read((String) last.get("payload"), "$.userId")).isNull();
+        assertThat(JsonPath.<Object>read((String) last.get("payload"), "$.nextEligibleDate")).isNull();
+        assertThat(JsonPath.<String>read((String) last.get("payload"), "$.donorId")).isEqualTo(donor);
+        // The earlier snapshots named the account: not any more, in the table nor in what the relay sends from now on.
+        assertThat(count("outbox", "payload::text LIKE ?", "%" + sub + "%")).isZero();
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.eligibility.changed' "
+                + "AND payload ->> 'userId' IS NOT NULL", donor)).isZero();
+        assertThat(count("donor", "id = ? AND eligible = false AND next_eligible_date IS NULL", id())).isEqualTo(1);
+    }
+
+    @Test
     void repeatingTheDeletionDeletesNothingMoreAndMovesTheCutoffForward() throws Exception {
         deleteAccount(token(sub, email), email).andExpect(status().isNoContent());
         long version = version();

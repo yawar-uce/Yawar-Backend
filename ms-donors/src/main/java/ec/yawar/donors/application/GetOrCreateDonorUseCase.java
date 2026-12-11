@@ -36,16 +36,18 @@ public class GetOrCreateDonorUseCase {
     private final Clock clock;
     private final String policyVersion;
     private final AccountDeletion deletion;
+    private final EligibilityService eligibility;
 
     public GetOrCreateDonorUseCase(DonorRepository donors, ConsentRepository consents, Outbox outbox, Clock clock,
                                    @Value("${yawar.privacy.policy-version:2026-1}") String policyVersion,
-                                   AccountDeletion deletion) {
+                                   AccountDeletion deletion, EligibilityService eligibility) {
         this.donors = donors;
         this.consents = consents;
         this.outbox = outbox;
         this.clock = clock;
         this.policyVersion = policyVersion;
         this.deletion = deletion;
+        this.eligibility = eligibility;
     }
 
     /** @param signedInAt the {@code auth_time} of the token, may be null; a refreshed token keeps it */
@@ -75,6 +77,8 @@ public class GetOrCreateDonorUseCase {
             consents.insert(donor.id(), consent);
             outbox.append(OutboxMessage.event(EVENT_TYPE, "donor", donor.id().toString(), donor.version(),
                     DonorRegistered.of(donor, source, consent, testAccount)));
+            // First snapshot of the eligibility, at version 0: ms-appointments can map the token to the donor.
+            eligibility.publish(donor.id());
             return new DonorProfile(donor, List.of(consent));
         }
         // Lost the race: the winner's transaction has committed by now (ON CONFLICT waited for it).

@@ -91,8 +91,10 @@ class Hu05ConsentsIT extends AbstractDonorsIT {
                         .value(containsInAnyOrder("DATA_PROCESSING", "COMMUNICATIONS")));
         change("COMMUNICATIONS", true).andExpect(header().string(HttpHeaders.ETAG, "\"1\""));
 
-        // Only the DonorRegistered of the sign-up.
-        assertThat(count("outbox", "aggregate_id = ?", donor)).isEqualTo(1);
+        // Only what the sign-up wrote: the DonorRegistered and the first eligibility snapshot.
+        assertThat(count("outbox", "aggregate_id = ?", donor)).isEqualTo(2);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type IN ('donors.donor.registered', "
+                + "'donors.eligibility.changed')", donor)).isEqualTo(2);
         assertThat(count("consent", "donor_id = ?", UUID.fromString(donor))).isEqualTo(2);
     }
 

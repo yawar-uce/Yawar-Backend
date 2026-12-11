@@ -50,9 +50,9 @@ public class EligibilityPublicationJob {
         this.eligibility = eligibility;
     }
 
-    // "-" disables the trigger. It ships disabled with the model (YAW-43 part 1) and is enabled, hourly, together with
-    // the publication points; tests call run() themselves.
-    @Scheduled(cron = "${yawar.donors.eligibility.job-cron:-}", zone = "America/Guayaquil")
+    // "-" disables the trigger (tests call run() themselves). Hourly by default: enabled together with the
+    // publication points, after the model shipped with it off.
+    @Scheduled(cron = "${yawar.donors.eligibility.job-cron:0 0 * * * *}", zone = "America/Guayaquil")
     void scheduled() {
         try {
             Result result = run();
