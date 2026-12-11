@@ -6,3 +6,4 @@ Architecture Decision Records (Nygard format).
 |---|---|---|
 | [ADR-048](ADR-048-ms-appointments-booking.md) | ms-appointments booking model: conditional-UPDATE capacity, eligibility projection, donation recording | Proposed |
 | [ADR-049](ADR-049-ms-cold-chain-pipeline.md) | Cold chain pipeline: MQTT, Kafka, TimescaleDB, excursions via outbox, in-cluster TimescaleDB | Proposed |
+| [ADR-050](ADR-050-rds-postgresql.md) | Amazon RDS for PostgreSQL in QA and production, one database per service created by a Helm Job | Proposed |
