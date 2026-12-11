@@ -20,6 +20,15 @@ final class PointUseCaseFixtures {
     private PointUseCaseFixtures() {
     }
 
+    static PointData.ScheduleData mondays() {
+        return new PointData.ScheduleData(DayOfWeek.MONDAY, LocalTime.of(8, 0), LocalTime.of(12, 0), 30, 4);
+    }
+
+    static PointData fixedData() {
+        return new PointData(PointType.FIXED, "Cruz Roja Quito", "Av. Colombia", -0.2, -78.5, null, null,
+                List.of(mondays()));
+    }
+
     static DonationPoint fixedPoint() {
         return DonationPoint.create(PointType.FIXED, "Cruz Roja Quito", "Av. Colombia", new Location(-0.2, -78.5),
                 null, null, List.of(new PointSchedule(DayOfWeek.MONDAY, LocalTime.of(8, 0), LocalTime.of(12, 0), 30, 4)));
