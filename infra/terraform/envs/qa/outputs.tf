@@ -12,3 +12,5 @@ output "rds_port" { value = one(module.rds[*].port) }
 output "rds_master_username" { value = one(module.rds[*].master_username) }
 output "rds_master_user_secret_arn" { value = one(module.rds[*].master_user_secret_arn) }
 output "rds_master_password_parameter" { value = one(module.rds[*].master_password_parameter) }
+output "edge_api_url" { value = one(module.edge_api[*].invoke_url) }
+output "edge_api_access_log_group" { value = one(module.edge_api[*].access_log_group) }

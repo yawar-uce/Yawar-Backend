@@ -27,6 +27,12 @@ mock_provider "aws" {
   mock_resource "aws_lb_target_group" {
     defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/mock/1" }
   }
+  mock_resource "aws_lb_listener" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/net/mock/1/2" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/apigateway/yawar-production-edge" }
+  }
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:us-east-1:123456789012:function:mock" }
   }
@@ -134,5 +140,48 @@ run "rds_multi_az_can_be_refused_by_the_lab" {
   assert {
     condition     = module.rds[0].multi_az == false
     error_message = "multi_az is overridable and the override reaches the module"
+  }
+}
+
+run "edge_api_is_off_by_default" {
+  command = apply
+  assert {
+    condition     = length(module.edge_api) == 0 && output.edge_api_url == null && output.edge_api_access_log_group == null
+    error_message = "without edge_api_enabled nothing of the Edge API is created (the plan of today does not change)"
+  }
+}
+
+run "edge_api_in_production" {
+  command = apply
+  variables {
+    edge_api_enabled = true
+  }
+  assert {
+    condition     = length(module.edge_api) == 1 && module.edge_api[0].access_log_group == "/aws/apigateway/yawar-production-edge"
+    error_message = "the Edge API in front of the load balancer of production"
+  }
+  assert {
+    condition     = module.edge_api[0].jwt_issuer == "${output.public_url}/auth/realms/yawar-production" && module.edge_api[0].jwt_issuer == "https://yawar-production-203-0-113-10.sslip.io/auth/realms/yawar-production"
+    error_message = "the issuer is the public URL plus the realm of production (yawar-production), the value of KEYCLOAK_ISSUER_URI"
+  }
+  assert {
+    condition     = module.edge_api[0].upstream_host == "yawar-production-203-0-113-10.sslip.io" && module.edge_api[0].upstream_host == trimprefix(output.public_url, "https://")
+    error_message = "the certificate of the load balancer is checked against the public host"
+  }
+  assert {
+    condition     = length(module.edge_api[0].integration_request_parameters) == 1 && module.edge_api[0].integration_request_parameters["overwrite:header.host"] == "yawar-production-203-0-113-10.sslip.io"
+    error_message = "by default the Host header sent to ingress-nginx is the public host"
+  }
+}
+
+run "edge_api_host_override_can_be_turned_off" {
+  command = apply
+  variables {
+    edge_api_enabled          = true
+    edge_override_host_header = false
+  }
+  assert {
+    condition     = length(module.edge_api[0].integration_request_parameters) == 0
+    error_message = "with edge_override_host_header = false nothing maps the Host header (host-less Ingress rule fallback)"
   }
 }

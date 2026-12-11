@@ -57,3 +57,13 @@ output "vpc_id" {
 output "nodes_security_group_id" {
   value = aws_security_group.nodes.id
 }
+
+# The Edge API (modules/edge-api) reaches the load balancer through a VPC Link. Empty without var.load_balancer (qa).
+output "nlb_listener_arns" {
+  description = "ARN of each TCP listener of the load balancer, by port (\"80\", \"443\")."
+  value       = { for port, listener in aws_lb_listener.web : port => listener.arn }
+}
+
+output "nlb_security_group_id" {
+  value = one(aws_security_group.nlb[*].id)
+}

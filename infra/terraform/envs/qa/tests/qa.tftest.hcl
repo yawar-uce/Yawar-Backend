@@ -84,3 +84,19 @@ run "rds_in_qa" {
     error_message = "the qa instance is named yawar-qa-postgres"
   }
 }
+
+run "edge_api_is_off_by_default" {
+  command = apply
+  assert {
+    condition     = length(module.edge_api) == 0 && output.edge_api_url == null
+    error_message = "without edge_api_enabled nothing of the Edge API is created (the plan of today does not change)"
+  }
+}
+
+run "edge_api_needs_a_load_balancer" {
+  command = plan
+  variables {
+    edge_api_enabled = true
+  }
+  expect_failures = [terraform_data.edge_api_needs_a_load_balancer]
+}
