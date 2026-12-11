@@ -4,7 +4,8 @@
 # pipefail) then marked every service "unchanged": qa kept running the images of 95feef6 (7 Dec) after #68-#88.
 #   1. between 95feef6 and 4e1f818 (real history) ms-donors changed: the script exits 0, lists it, and resolve builds it;
 #   2. in a throw-away repository where only api-gateway changed, resolve builds api-gateway and still reuses the others;
-#   3. changed-modules.sh exits 0 whatever its answer, in the three modes.
+#   3. changed-modules.sh exits 0 whatever its answer, in the four modes; --coldchain answers true for a change in the
+#      gateway and false for a docs-only commit.
 # Needs the full history (fetch-depth 0). AWS is faked.
 set -euo pipefail
 
@@ -113,10 +114,27 @@ has "removing the flag lists it again" ms-appointments "$("$scripts/build-images
 git checkout -q -- deploy/helm/yawar/values.yaml
 
 # --- 4. status 0 in every mode, with or without changes ---
-for mode in --maven --images --stack; do
+for mode in --maven --images --stack --coldchain; do
   eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
   eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
 done
+
+eq "changed-modules --coldchain is true when api-gateway changed" true "$("$scripts/changed-modules.sh" --coldchain "$first" "$second")"
+eq "changed-modules --coldchain is false for a docs-only commit" false "$("$scripts/changed-modules.sh" --coldchain "$second" "$third")"
+eq "changed-modules --coldchain is true when the base is unknown" true "$("$scripts/changed-modules.sh" --coldchain "" "$third")"
+
+# What --stack treats as shared, and the build files that define the targets of the job, start the cold-chain job too.
+for f in pom.xml mvnw mvnw.cmd .mvn/wrapper/maven-wrapper.properties yawar-platform/Lib.java Makefile build.mk; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --coldchain is true when $f changed" true "$("$scripts/changed-modules.sh" --coldchain HEAD~1 HEAD)"
+  eq "changed-modules --stack agrees for $f" true "$("$scripts/changed-modules.sh" --stack HEAD~1 HEAD)"
+done
+# A module the job does not exercise does not start it (the --stack answer is true there: it rebuilds every service).
+echo more >>ms-donors/Other.java
+git add -A && git commit -qm "only ms-donors"
+eq "changed-modules --coldchain is false when only ms-donors changed" false "$("$scripts/changed-modules.sh" --coldchain HEAD~1 HEAD)"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "Image reuse checks passed."

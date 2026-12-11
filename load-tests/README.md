@@ -250,3 +250,9 @@ Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with ran
 the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
 the four ms-appointments scripts in SHORT size (`make load-appointments* SHORT=true`, about 4 minutes) and adds their
 reports to the same summary and artifact.
+
+The cold-chain scripts run in their own job `coldchain` (also outside the `ci` gate), together with the cold-chain e2e tests:
+the platform without ms-appointments, the profile `coldchain`, Mailpit and n8n, then `make load-coldchain-ingest`,
+`load-coldchain`, `load-coldchain-spike` and `load-coldchain-stress` with `SHORT=true` (all four run even if one fails), and
+their reports go to the job summary and the artifact `coldchain-load-test-reports`. Estimate, not measured on a runner: 20 to
+30 minutes (image builds 5 to 8 with a cold cache, e2e 3, k6 about 8). The 14 containers used about 4 GB when measured locally.

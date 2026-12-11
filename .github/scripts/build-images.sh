@@ -3,8 +3,8 @@
 # Trivy (V-03).
 # A HIGH or CRITICAL vulnerability with a fix available fails the script.
 #
-# Build context: the repository root when the Dockerfile copies yawar-platform (COPY/ADD, any flags, e.g.
-# ms-donors), otherwise the module folder (e.g. config-server). Images are tagged yawar/<module>:<tag> (TAG, default: local); pushing to
+# Build context: the repository root when the Dockerfile copies yawar-platform or its own folder by name (COPY/ADD, any
+# flags, e.g. ms-donors, coldchain-simulator), otherwise the module folder (e.g. config-server). Images are tagged yawar/<module>:<tag> (TAG, default: local); pushing to
 # ECR is done by the CD workflow (YAW-16), not here.
 #
 # Usage: TAG=<sha> .github/scripts/build-images.sh [module ...]    (no arguments = every module)
@@ -67,7 +67,8 @@ for module in "${modules[@]}"; do
   dir=${elsewhere[$module]:-$module}
   dockerfile="$dir/Dockerfile"
   [ -f "$dockerfile" ] || { echo "::error::$dockerfile not found"; exit 2; }
-  if grep -qE '^(COPY|ADD)( --[^ ]+)* (\./)?yawar-platform' "$dockerfile"; then context=.; else context=$dir; fi
+  # The simulator does not use yawar-platform but copies "coldchain-simulator/pom.xml": its context is the root too.
+  if grep -qE "^(COPY|ADD)( --[^ ]+)* (\./)?(yawar-platform|$module)/" "$dockerfile"; then context=.; else context=$dir; fi
   image="yawar/$module:$TAG"
 
   echo "::group::build $image (context: $context)"
