@@ -5,3 +5,4 @@ Architecture Decision Records (Nygard format).
 | ADR | Title | Status |
 |---|---|---|
 | [ADR-048](ADR-048-ms-appointments-booking.md) | ms-appointments booking model: conditional-UPDATE capacity, eligibility projection, donation recording | Proposed |
+| [ADR-049](ADR-049-ms-cold-chain-pipeline.md) | Cold chain pipeline: MQTT, Kafka, TimescaleDB, excursions via outbox, in-cluster TimescaleDB | Proposed |
