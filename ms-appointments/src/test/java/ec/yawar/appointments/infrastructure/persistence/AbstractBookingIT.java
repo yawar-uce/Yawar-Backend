@@ -124,6 +124,10 @@ abstract class AbstractBookingIT extends AbstractPersistenceIT {
                 .param(s.id().value()).query(Long.class).single();
     }
 
+    boolean retired(Slot s) {
+        return jdbc.sql("SELECT retired FROM slot WHERE id = ?").param(s.id().value()).query(Boolean.class).single();
+    }
+
     double retries() {
         return meters.counter("yawar.appointments.tx.retries").count();
     }

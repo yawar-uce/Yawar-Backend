@@ -12,7 +12,11 @@ public interface SlotReservation {
 
     enum Outcome {
         RESERVED,
-        /** No free place left (409 slot-full). */
+        /**
+         * No free place left (409 slot-full). Also the answer for a retired slot (kept by a point edit only for the
+         * appointments it already has, see {@code SlotRepository#syncRetiredFuture}): no new place is offered
+         * there, to a new booking or to a reschedule into it.
+         */
         SLOT_FULL,
         /** The point is closed (422 point-closed). */
         POINT_CLOSED,
@@ -23,8 +27,8 @@ public interface SlotReservation {
 
     /**
      * Takes one place: the point is read {@code FOR SHARE} (so a booking cannot commit after a close has started,
-     * RN-04) and then {@code UPDATE slot SET booked = booked + 1 ... WHERE booked < capacity AND starts_at > now()
-     * AND the point is ACTIVE}. When no row changes, a follow-up read tells why.
+     * RN-04) and then {@code UPDATE slot SET booked = booked + 1 ... WHERE booked < capacity AND NOT retired AND
+     * starts_at > now() AND the point is ACTIVE}. When no row changes, a follow-up read tells why.
      */
     Outcome reserve(SlotId slotId);
 

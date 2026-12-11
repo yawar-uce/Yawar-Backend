@@ -75,6 +75,8 @@ class UpdatePointUseCaseTest {
         order.verify(points).save(point);
         order.verify(slots).upsertFreeFuture(upserted.capture());
         order.verify(slots).deleteFreeFutureNotIn(eq(point.getId()), eq(NOW), kept.capture());
+        // Slots with bookings that the new schedule no longer produces are retired, with the same produced set.
+        order.verify(slots).syncRetiredFuture(point.getId(), NOW, kept.getValue());
         assertThat(upserted.getValue()).isNotEmpty().allMatch(s -> s.capacity() == 6);
         assertThat(kept.getValue()).containsExactlyInAnyOrderElementsOf(upserted.getValue().stream().map(Slot::id).toList());
         assertThat(view.point().getName()).isEqualTo("Cruz Roja Norte");
@@ -122,6 +124,7 @@ class UpdatePointUseCaseTest {
         assertThat(view.freeSlots()).isEmpty();
         verify(slots).upsertFreeFuture(List.of());
         verify(slots).deleteFreeFutureNotIn(point.getId(), NOW, List.of());
+        verify(slots).syncRetiredFuture(point.getId(), NOW, List.of()); // every slot with bookings is retired
     }
 
     private DonationPoint storedDrive() {

@@ -358,15 +358,13 @@ class PointsWriteApiIT extends AbstractAppointmentsIT {
         edited.put("schedules", daily("15:00", "16:00", 60, 6)); // 14:00 no longer produced, capacity 4 -> 6
         putAsStaff(point, edit(edited, null)).andExpect(status().isOk());
 
-        // The booked 14:00 slot of today survives untouched (capacity 4, 2 free); the free 14:00 ones are gone.
+        // The booked 14:00 slot of today survives untouched (capacity 4, 2 booked) but is retired: its two appointments
+        // are honoured, nobody new can take it, so it is not listed any more; the free 14:00 ones are gone.
         list(donor())
-                .andExpect(jsonPath("$.items[0].freeSlots", hasSize(8)))
-                .andExpect(jsonPath("$.items[0].freeSlots[0].startsAt").value(startsAt(TODAY, "14:00")))
-                .andExpect(jsonPath("$.items[0].freeSlots[0].capacity").value(4))
-                .andExpect(jsonPath("$.items[0].freeSlots[0].free").value(2))
-                .andExpect(jsonPath("$.items[0].freeSlots[1].startsAt").value(startsAt(TODAY, "15:00")))
-                .andExpect(jsonPath("$.items[0].freeSlots[1].capacity").value(6));
-        assertThat(jdbc.sql("SELECT count(*) FROM slot WHERE point_id = ? AND booked = 2").param(point.id())
-                .query(Long.class).single()).isEqualTo(1);
+                .andExpect(jsonPath("$.items[0].freeSlots", hasSize(7)))
+                .andExpect(jsonPath("$.items[0].freeSlots[0].startsAt").value(startsAt(TODAY, "15:00")))
+                .andExpect(jsonPath("$.items[0].freeSlots[0].capacity").value(6));
+        assertThat(jdbc.sql("SELECT count(*) FROM slot WHERE point_id = ? AND booked = 2 AND capacity = 4 AND retired")
+                .param(point.id()).query(Long.class).single()).isEqualTo(1);
     }
 }

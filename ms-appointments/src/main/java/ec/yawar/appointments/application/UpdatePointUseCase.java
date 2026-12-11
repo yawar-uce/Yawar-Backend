@@ -8,6 +8,7 @@ import ec.yawar.appointments.domain.PointClosedException;
 import ec.yawar.appointments.domain.PointId;
 import ec.yawar.appointments.domain.Slot;
 import ec.yawar.appointments.domain.SlotGenerator;
+import ec.yawar.appointments.domain.SlotId;
 import java.time.Clock;
 import java.util.List;
 import java.util.function.LongPredicate;
@@ -18,7 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Edits a point, or closes it ({@code close = true}, the PUT with status CLOSED), and regenerates its slots in the
  * same transaction (ADR-048, "Editing a point"): missing future slots are inserted, free ones follow the new
- * capacity, free ones the schedule no longer produces are deleted; slots with bookings stay as they are.
+ * capacity, free ones the schedule no longer produces are deleted; slots with bookings stay as they are. A slot with
+ * bookings that the schedule no longer produces is marked retired: its appointments are honoured, but nobody new can
+ * book or reschedule into it and it is not listed (and the mark is cleared if a later edit produces it again).
  *
  * <p>The version the caller read must be the current one (If-Match); the database checks it again on save. A closed
  * point cannot be edited, and closing it again changes nothing (idempotent, whatever the version sent). An edit
@@ -76,7 +79,9 @@ public class UpdatePointUseCase {
         // A closed point generates nothing, so every free future slot goes; the booked ones are kept (YAW-239).
         List<Slot> generated = generator.generate(saved, horizonDays);
         slots.upsertFreeFuture(generated);
-        slots.deleteFreeFutureNotIn(id, clock.instant(), generated.stream().map(Slot::id).toList());
+        List<SlotId> produced = generated.stream().map(Slot::id).toList();
+        slots.deleteFreeFutureNotIn(id, clock.instant(), produced);
+        slots.syncRetiredFuture(id, clock.instant(), produced);
         return window.view(saved);
     }
 }

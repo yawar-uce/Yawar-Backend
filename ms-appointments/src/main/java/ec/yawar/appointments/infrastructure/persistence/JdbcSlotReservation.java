@@ -43,7 +43,7 @@ class JdbcSlotReservation implements SlotReservation {
         jdbc.sql("SELECT 1 FROM donation_point WHERE id = ? FOR SHARE").param(pointId.get()).query(Integer.class)
                 .optional();
         int updated = jdbc.sql("UPDATE slot SET booked = booked + 1, version = version + 1 "
-                        + "WHERE id = ? AND booked < capacity AND starts_at > now() "
+                        + "WHERE id = ? AND booked < capacity AND NOT retired AND starts_at > now() "
                         + "AND EXISTS (SELECT 1 FROM donation_point p WHERE p.id = slot.point_id "
                         + "AND p.status = 'ACTIVE')")
                 .param(slotId.value()).update();
@@ -51,7 +51,7 @@ class JdbcSlotReservation implements SlotReservation {
             return Outcome.RESERVED;
         }
         return jdbc.sql("SELECT p.status = 'ACTIVE' AS point_active, s.starts_at <= now() AS started, "
-                        + "s.booked >= s.capacity AS full FROM slot s JOIN donation_point p ON p.id = s.point_id "
+                        + "(s.booked >= s.capacity OR s.retired) AS full FROM slot s JOIN donation_point p ON p.id = s.point_id "
                         + "WHERE s.id = ?")
                 .param(slotId.value())
                 .query((rs, n) -> new Diagnosis(rs.getBoolean("point_active"), rs.getBoolean("started"),
@@ -68,8 +68,9 @@ class JdbcSlotReservation implements SlotReservation {
         if (d.started()) {
             return Outcome.SLOT_IN_PAST;
         }
-        // Normally full. If a place was released between the UPDATE and this read, the answer is still true for the
-        // moment of the attempt: the caller may simply try again.
+        // Full, or retired by a point edit (no new place is offered there, so it answers as full). If a place was
+        // released between the UPDATE and this read, the answer is still true for the moment of the attempt: the
+        // caller may simply try again.
         return Outcome.SLOT_FULL;
     }
 

@@ -14,12 +14,15 @@ public interface SlotRepository {
     /** One slot by id (plain read, no lock). Point, start time and capacity of a slot never change once created. */
     Optional<Slot> findById(SlotId id);
 
-    /** Slots of the point with free places and {@code from <= startsAt < to}, ordered by start. */
+    /**
+     * Slots of the point with free places and {@code from <= startsAt < to}, ordered by start. Retired slots are not
+     * listed (see {@link #syncRetiredFuture}).
+     */
     List<Slot> findFree(PointId pointId, Instant from, Instant to);
 
     /**
      * Free slots of several points in one query (no N+1 when listing), ordered by start inside each point. A point
-     * without free slots has no entry.
+     * without free slots has no entry. Retired slots are not listed.
      */
     Map<PointId, List<Slot>> findFreeForPoints(Collection<PointId> pointIds, Instant from, Instant to);
 
@@ -49,4 +52,16 @@ public interface SlotRepository {
      * @return the number of slots deleted
      */
     int deleteFreeFutureNotIn(PointId pointId, Instant from, Collection<SlotId> keep);
+
+    /**
+     * Edit path, after {@link #deleteFreeFutureNotIn}: marks as retired every future slot of the point (starting at or
+     * after {@code from}, and never in the past of the database clock) that still has bookings and is not in
+     * {@code keep}, the set the new schedule produces; and clears the mark of a retired slot that is in {@code keep}
+     * again. A retired slot is not listed, takes no new place (booking or reschedule into it) and keeps honouring the
+     * appointments it already has: they can be cancelled or moved out. Runs in the caller's transaction, after the
+     * point row was updated, so a booking either committed before the edit (and is counted here) or waits for it.
+     *
+     * @return the number of slots whose mark changed
+     */
+    int syncRetiredFuture(PointId pointId, Instant from, Collection<SlotId> keep);
 }

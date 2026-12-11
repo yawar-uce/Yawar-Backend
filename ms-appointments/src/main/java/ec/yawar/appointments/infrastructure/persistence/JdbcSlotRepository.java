@@ -54,7 +54,7 @@ class JdbcSlotRepository implements SlotRepository {
     public List<Slot> findFree(PointId pointId, Instant from, Instant to) {
         return jdbc.sql("SELECT id, point_id, starts_at, capacity, booked, version FROM slot "
                         + "WHERE point_id = ? AND starts_at >= ? AND starts_at < ? AND booked < capacity "
-                        + "ORDER BY starts_at")
+                        + "AND NOT retired ORDER BY starts_at")
                 .params(pointId.value(), utc(from), utc(to))
                 .query((rs, n) -> new Slot(new SlotId(rs.getObject("id", UUID.class)),
                         new PointId(rs.getObject("point_id", UUID.class)),
@@ -73,7 +73,7 @@ class JdbcSlotRepository implements SlotRepository {
         Map<PointId, List<Slot>> byPoint = new LinkedHashMap<>();
         jdbc.sql("SELECT id, point_id, starts_at, capacity, booked, version FROM slot "
                         + "WHERE point_id = ANY (?::uuid[]) AND starts_at >= ? AND starts_at < ? AND booked < capacity "
-                        + "ORDER BY point_id, starts_at")
+                        + "AND NOT retired ORDER BY point_id, starts_at")
                 .params(ids, utc(from), utc(to))
                 .query((rs, n) -> new Slot(new SlotId(rs.getObject("id", UUID.class)),
                         new PointId(rs.getObject("point_id", UUID.class)),
@@ -110,6 +110,21 @@ class JdbcSlotRepository implements SlotRepository {
                         + "AND booked = 0 AND NOT (id = ANY (?::uuid[]))")
                 .params(pointId.value(), utc(from), keepIds)
                 .update();
+    }
+
+    @Override
+    @Transactional
+    public int syncRetiredFuture(PointId pointId, Instant from, Collection<SlotId> keep) {
+        String keepIds = keep.stream().map(id -> id.value().toString()).collect(Collectors.joining(",", "{", "}"));
+        // "Future" is enforced against the database clock too, whatever the caller passes as from.
+        int retired = jdbc.sql("UPDATE slot SET retired = true, version = version + 1 WHERE point_id = ? "
+                        + "AND starts_at >= GREATEST(?::timestamptz, now()) AND booked > 0 AND NOT retired "
+                        + "AND NOT (id = ANY (?::uuid[]))")
+                .params(pointId.value(), utc(from), keepIds).update();
+        int revived = jdbc.sql("UPDATE slot SET retired = false, version = version + 1 WHERE point_id = ? "
+                        + "AND starts_at >= GREATEST(?::timestamptz, now()) AND retired AND id = ANY (?::uuid[])")
+                .params(pointId.value(), utc(from), keepIds).update();
+        return retired + revived;
     }
 
     /** One batch; PostgreSQL reports the real row count of each statement, so the sum is the rows affected. */

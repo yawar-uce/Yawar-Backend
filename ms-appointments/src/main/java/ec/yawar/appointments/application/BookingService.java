@@ -126,7 +126,7 @@ public class BookingService {
      * @throws ec.yawar.appointments.domain.NotEligibleException the donor may not donate that day (422, with the date
      *         when one is known)
      * @throws SlotNotFoundException when the slot does not exist (404)
-     * @throws SlotFullException when no place is left (409)
+     * @throws SlotFullException when no place is left, or the slot was retired by a point edit (409)
      * @throws PointClosedException when the point is closed (422)
      * @throws SlotInPastException when the slot has started (422)
      * @throws IdempotencyKeyReusedException the key was used for a booking of another slot (422)
@@ -175,7 +175,8 @@ public class BookingService {
 
     /**
      * Moves the caller's appointment to another slot in one transaction: the old place is freed and the new one is
-     * taken, or nothing changes. The eligibility is checked again for the new date.
+     * taken, or nothing changes. The eligibility is checked again for the new date. A retired slot offers no place, so
+     * a move into it is refused with {@link SlotFullException}, like a full slot.
      *
      * @param expectedVersion the version the client read (If-Match)
      * @throws AppointmentNotFoundException when there is no such appointment of the caller (also for another donor's)
