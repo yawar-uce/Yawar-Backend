@@ -34,6 +34,13 @@ class SecurityConfig {
                         .hasAnyRole("recruitment", "administrator")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/donation-points/*")
                         .hasAnyRole("recruitment", "administrator")
+                        // Appointments (YAW-239): the donor's own; ownership is checked in the use cases (T01). Staff
+                        // roles get nothing here (the intake list comes with YAW-240).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/appointments").hasRole("donor")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments/me", "/api/v1/appointments/*")
+                        .hasRole("donor")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/appointments/*").hasRole("donor")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/appointments/*").hasRole("donor")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.
