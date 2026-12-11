@@ -1,8 +1,10 @@
 package ec.yawar.coldchain;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -39,5 +41,22 @@ abstract class AbstractFridgeApiIT extends AbstractPipelineIT {
 
     protected long fridgeRows() {
         return jdbc.sql("SELECT count(*) FROM fridge").query(Long.class).single();
+    }
+
+    static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
+
+    protected UUID fridge() throws Exception {
+        String created = register(key(), body("Readings " + UUID.randomUUID(), UUID.randomUUID(), "RED_CELLS", null),
+                "logistics").andReturn().getResponse().getContentAsString();
+        return UUID.fromString(created.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+    }
+
+    protected void seed(UUID fridge, Instant at, double temperature) {
+        jdbc.sql("INSERT INTO reading (sensor_id, ts, temperature) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+                .params(fridge, java.sql.Timestamp.from(at), temperature).update();
+    }
+
+    protected ResultActions readings(UUID fridge, String query, String role) throws Exception {
+        return mvc.perform(get("/api/v1/fridges/" + fridge + "/readings" + query).with(role(role)));
     }
 }

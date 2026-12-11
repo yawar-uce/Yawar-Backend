@@ -3,6 +3,7 @@ package ec.yawar.coldchain.interfaces.rest;
 import ec.yawar.coldchain.application.FridgeErrors.DuplicateFridgeException;
 import ec.yawar.coldchain.application.FridgeErrors.FridgeNotFoundException;
 import ec.yawar.coldchain.application.FridgeErrors.IdempotencyKeyReusedException;
+import ec.yawar.coldchain.application.FridgeReadingsUseCase.InvalidReadingsQueryException;
 import ec.yawar.coldchain.domain.InvalidFridgeException;
 import java.net.URI;
 import java.util.List;
@@ -49,6 +50,14 @@ class ProblemExceptionHandler {
         ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "invalid-fridge",
                 "Datos del refrigerador no válidos", "Los datos del refrigerador no cumplen las reglas de negocio.");
         problem.setProperty("reason", e.getMessage());
+        return problem;
+    }
+
+    /** The period or the resolution asked for is not allowed: a problem of the request parameters. */
+    @ExceptionHandler(InvalidReadingsQueryException.class)
+    ProblemDetail invalidQuery(InvalidReadingsQueryException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setProperty("fields", List.of(e.field()));
         return problem;
     }
 
