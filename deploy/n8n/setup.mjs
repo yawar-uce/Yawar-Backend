@@ -1,10 +1,18 @@
-// One-shot RabbitMQ setup for n8n (YAW-218), run before n8n by docker compose and by an init container: the queue of
-// the demo workflow bound to yawar.events, and a broker user that can only read that queue. Idempotent.
+// One-shot RabbitMQ setup for n8n (YAW-218, YAW-243), run before n8n by docker compose and by an init container: the
+// queue of each workflow bound to yawar.events, and a broker user that can only read those queues. Idempotent.
 //
 // Env: RABBITMQ_ADMIN_USER, RABBITMQ_ADMIN_PASSWORD, RABBITMQ_VHOST, N8N_RABBITMQ_PASSWORD
 //      RABBITMQ_API (default http://rabbitmq:15672), N8N_RABBITMQ_USER (default n8n)
-const QUEUE = 'n8n.donor-registered';
-const ROUTING_KEY = 'donors.donor.registered';
+const QUEUES = [
+  { name: 'n8n.donor-registered', routingKeys: ['donors.donor.registered'] },
+  // ms-cold-chain (ADR-049): the alert when a fridge goes out of range and the "resolved" one. A failed alert is nacked
+  // by the workflow (trigger mode "executionFinishesSuccessfully"); the broker redelivers it up to DELIVERY_LIMIT times
+  // and then moves it to <queue>.dlq for manual review. That is declared as a policy and not as queue arguments, so
+  // that a queue which already exists is not refused for having other arguments; the Helm chart declares the same.
+  { name: 'n8n.coldchain-alerts', routingKeys: ['coldchain.excursion.started', 'coldchain.excursion.closed'],
+    deadLetter: true },
+];
+const DELIVERY_LIMIT = 5;
 
 const env = (name, fallback) => {
   const value = process.env[name] || fallback;
@@ -40,9 +48,24 @@ for (let attempt = 1; ; attempt += 1) {
 
 // Same declaration as yawar-platform (durable topic exchange), so either side may create it first.
 await call('PUT', `exchanges/${vhost}/yawar.events`, { type: 'topic', durable: true });
-await call('PUT', `queues/${vhost}/${QUEUE}`, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
-await call('POST', `bindings/${vhost}/e/yawar.events/q/${QUEUE}`, { routing_key: ROUTING_KEY });
+for (const { name, routingKeys, deadLetter } of QUEUES) {
+  if (deadLetter) {
+    await call('PUT', `queues/${vhost}/${name}.dlq`, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
+    await call('PUT', `policies/${vhost}/${name.replaceAll('.', '-')}-delivery`, {
+      pattern: `^${name.replaceAll('.', '\\.')}$`,
+      'apply-to': 'queues',
+      priority: 0,
+      definition: { 'delivery-limit': DELIVERY_LIMIT, 'dead-letter-exchange': '', 'dead-letter-routing-key': `${name}.dlq` },
+    });
+  }
+  await call('PUT', `queues/${vhost}/${name}`, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
+  for (const routingKey of routingKeys) {
+    await call('POST', `bindings/${vhost}/e/yawar.events/q/${name}`, { routing_key: routingKey });
+  }
+  console.log(`queue ${name} bound to yawar.events (${routingKeys.join(', ')})`);
+}
 await call('PUT', `users/${encodeURIComponent(user)}`, { password, tags: '' });
+const readable = QUEUES.map(({ name }) => name.replaceAll('.', '\\.')).join('|');
 await call('PUT', `permissions/${vhost}/${encodeURIComponent(user)}`,
-  { configure: '^$', write: '^$', read: '^n8n\\.donor-registered$' });
-console.log(`queue ${QUEUE} bound to yawar.events (${ROUTING_KEY}); user ${user} may read it`);
+  { configure: '^$', write: '^$', read: `^(${readable})$` });
+console.log(`user ${user} may read those queues only`);
