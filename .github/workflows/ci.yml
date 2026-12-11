@@ -518,14 +518,17 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: make keycloak-import
 
-      # Waits (up to 150 s) until the gateway reaches ms-donors through Eureka before the first test.
+      # Waits (up to 150 s) until the gateway reaches ms-donors through Eureka before the first test. Runs every *E2E class:
+      # the donor profile and the gateway edge (YAW-47) and, through the same gateway and Keycloak users, the booking race
+      # and the donation at intake with the eligibility over RabbitMQ (YAW-239, YAW-240, YAW-43; about 45 s more). The
+      # intake class skips itself (an assumption, reported as skipped) when it is 23:40 or later in Ecuador (04:40 UTC).
       - name: End-to-end tests
         if: ${{ env.RUN == 'true' }}
         run: make e2e
 
       - name: Test summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
-        run: .github/scripts/test-summary.sh failsafe "End-to-end tests (REST Assured through the API Gateway)" >> "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/test-summary.sh failsafe "End-to-end tests (REST Assured through the API Gateway, donors and appointments)" >> "$GITHUB_STEP_SUMMARY"
 
       # Check run of the job on the pull request / commit: totals, failed and skipped tests by name.
       - name: Publish "e2e results"
@@ -563,12 +566,14 @@ jobs:
           fi
 
   # Load (YAW-48, V-05): k6 smoke (20 users x 1 min) on GET /api/v1/donors/me through the gateway, against its own
-  # copy of the e2e stack. Fails on p95 >= 3 s or errors >= 1 %. Reported on its own, not part of the gate.
+  # copy of the e2e stack, then the four ms-appointments scripts in SHORT size (YAW-239). Fails on p95 >= 3 s or
+  # errors >= 1 % (and on the race for the last place not ending in exactly one 201). Reported on its own, not part of
+  # the gate.
   load:
     name: load (k6)
     needs: [scope, changes]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       checks: write            # the "load (k6) results" check (dorny/test-reporter)
@@ -631,12 +636,30 @@ jobs:
         timeout-minutes: 5
         run: make load PROFILE=smoke
 
+      # YAW-239: the four ms-appointments scripts in SHORT size (about 4 minutes in all: 10 to 40 donors each, created and
+      # registered in setup, race for the last place 10 s, load 1 min, spike 80 s, stress 80 s). All four run even when one
+      # fails; the step fails if any did. Their thresholds are the ones of the scripts: p95, error rate and, for the race,
+      # exactly one 201 and no 5xx.
+      - name: ms-appointments load tests (k6, short)
+        if: ${{ env.RUN == 'true' }}
+        timeout-minutes: 10
+        run: |
+          failed=0
+          for target in load-appointments-last-place load-appointments load-appointments-spike load-appointments-stress; do
+            echo "::group::make $target SHORT=true"
+            make "$target" SHORT=true || { echo "::error::$target failed"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
       - name: Load summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
         run: |
-          if [ -f load-tests/results/summary.md ]; then
-            cat load-tests/results/summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in summary appointments-last-place appointments-load appointments-spike appointments-stress; do
+            if [ -f "load-tests/results/$report.md" ]; then
+              cat "load-tests/results/$report.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
       # k6 writes one JUnit test case per threshold (load-tests/lib/summary.js): p95 and error rate are the gate.
       - name: Publish "load (k6) results"
