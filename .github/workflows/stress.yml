@@ -1,0 +1,130 @@
+name: stress
+
+# Load and stress tests of qa, apart from the deployment (YAW-29). Run it by hand from the qa branch: Actions > stress >
+# Run workflow, and choose the profile. It never runs by itself, nothing requires it and it does not change qa: the
+# deployment only verifies that qa works (smoke test, e2e and the 50-user load gate); this one says how much it holds.
+#
+#   load    up to 100 users, about 7 min            V-05
+#   stress  100 to 300 users, about 16 min          finds the knee of the node
+#   rpm1k   1,000 requests per minute, 5 min
+#   rpm10k  10,000 requests per minute, 5 min       the limit of the single qa node (expect it to fail its thresholds)
+#
+# Do not run it while a deployment to qa is running: it stops at the start if there is one. Do not merge to qa while it runs.
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: k6 profile (load-tests/README.md)
+        type: choice
+        options: [stress, load, rpm1k, rpm10k]
+        default: stress
+
+permissions:
+  contents: read
+  actions: read            # is a deployment running
+
+concurrency:
+  group: stress-qa
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    if: ${{ github.ref_name == 'qa' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: qa
+    env:
+      ENVIRONMENT: qa
+      PROFILE: ${{ inputs.profile }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      OUTPUT_PARAMETER: /yawar/qa/verify-credentials
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: No deployment is running
+        run: |
+          running=$(gh run list --workflow deploy.yml --branch qa --limit 20 --json status \
+            --jq '[.[] | select(.status != "completed")] | length')
+          [ "$running" -eq 0 ] || { echo "::error::A deployment to qa is running or waiting ($running). Run this when it ends."; exit 1; }
+
+      - name: Check the AWS credentials
+        run: |
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
+            [ -n "${!name}" ] || { echo "::error::Missing in the GitHub environment qa: $name (docs/DEPLOYMENT.md)."; exit 1; }
+          done
+          aws sts get-caller-identity >/dev/null ||
+            { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=qa' and run this again."; exit 1; }
+
+      - name: Install Terraform
+        run: .github/scripts/install-terraform.sh
+
+      # Only reads what qa has (no apply): the URL and the node.
+      - name: Read the qa infrastructure
+        id: infra
+        env:
+          TF_IN_AUTOMATION: "true"
+        run: |
+          bucket=$(infra/terraform/bootstrap-state.sh qa)
+          tf() { terraform -chdir=infra/terraform/envs/qa "$@"; }
+          tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
+          for name in public_url control_plane_instance_id; do
+            echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
+          done
+
+      # The tests register hundreds of donors: n8n must not email each of them (Gmail limits the messages per day).
+      - name: Pause the donor notifications
+        id: mute
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=pause"
+
+      - name: Read the test credentials
+        run: |
+          set -o pipefail
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-export.sh \
+            "ENVIRONMENT=qa" "AWS_REGION=$AWS_REGION" "OUTPUT_PARAMETER=$OUTPUT_PARAMETER"
+          umask 077
+          value=$(aws ssm get-parameter --name "$OUTPUT_PARAMETER" --with-decryption --query Parameter.Value --output text)
+          aws ssm delete-parameter --name "$OUTPUT_PARAMETER"
+          url="${{ steps.infra.outputs.public_url }}"
+          # A file for make; the password is masked in the logs.
+          printf '%s' "$value" | URL="$url" python3 -I -c 'import json, os, shlex, sys
+          c = json.load(sys.stdin)
+          print("::add-mask::" + c["KEYCLOAK_ADMIN_PASSWORD"], file=sys.stderr)
+          c.update(KEYCLOAK_URL=os.environ["URL"] + "/auth", GATEWAY_URL=os.environ["URL"], REALM="yawar-qa",
+                   E2E_ALLOW_REMOTE_KEYCLOAK="true", LOAD_ALLOW_REMOTE_KEYCLOAK="true")
+          for k, v in c.items():
+              print(f"{k}={shlex.quote(v)}")' 2>&1 >deploy/local/qa.env | cat
+
+      - name: Load test (${{ inputs.profile }})
+        run: make load PROFILE="$PROFILE" ENV_FILE=deploy/local/qa.env
+
+      # Waits for the outbox of ms-donors (up to 40 minutes), empties the queue and only then starts n8n.
+      - name: Resume the donor notifications
+        if: ${{ always() && steps.mute.outcome != 'skipped' }}
+        env:
+          TIMEOUT_S: "2400"
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-notifications.sh \
+            "ENVIRONMENT=qa" "ACTION=resume"
+
+      - name: Upload the load reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: qa-stress-${{ inputs.profile }}
+          path: load-tests/results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remove the secrets
+        if: ${{ always() }}
+        run: |
+          rm -f deploy/local/qa.env
+          aws ssm delete-parameter --name "$OUTPUT_PARAMETER" >/dev/null 2>&1 || true
