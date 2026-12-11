@@ -72,6 +72,20 @@ components:
           description: When this file was produced
           format: date-time
           type: string
+        lastDonationDate:
+          description: Date of the latest donation recorded at a donation point; null
+            if there is none
+          format: date
+          type:
+          - string
+          - "null"
+        nextEligibleDate:
+          description: First date the donor may donate again while the minimum interval
+            between donations (RN-01) is running; null when the donor may donate now
+          format: date
+          type:
+          - string
+          - "null"
         profile:
           $ref: "#/components/schemas/ExportedProfile"
           description: The donor profile

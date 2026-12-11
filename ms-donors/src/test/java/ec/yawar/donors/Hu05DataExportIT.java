@@ -14,11 +14,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import ec.yawar.donors.application.EligibilityService;
+import ec.yawar.donors.application.RecordDonationUseCase;
+import ec.yawar.donors.domain.DonorId;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
@@ -35,6 +40,9 @@ import org.springframework.test.web.servlet.ResultActions;
 class Hu05DataExportIT extends AbstractDonorsIT {
 
     private static final String URL = "/api/v1/donors/me/export";
+
+    @Autowired RecordDonationUseCase recordDonation;
+    @Autowired EligibilityService eligibility;
 
     private final UUID sub = UUID.randomUUID();
     private final UUID staff = UUID.randomUUID();
@@ -147,6 +155,21 @@ class Hu05DataExportIT extends AbstractDonorsIT {
         assertThat(count("outbox", "aggregate_id = ?", donor)).isEqualTo(events);
         assertThat(count("donor", "user_id = ? AND version = 1", sub)).isEqualTo(1);
         assertThat(output.getAll()).doesNotContain("ana.privada@example.test", "Ana Privada", "0991234567");
+    }
+
+    @Test
+    void hu05_theFileCarriesTheLastDonationAndTheDateTheDonorMayDonateAgain() throws Exception {
+        export(donorToken(sub)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastDonationDate").value(nullValue()))
+                .andExpect(jsonPath("$.nextEligibleDate").value(nullValue()));
+        save(sub, "0", """
+                {"birthDate":"1996-03-14","sex":"MALE"}""");
+        LocalDate donated = eligibility.today().minusDays(10);
+        recordDonation.execute(new DonorId(UUID.fromString(donor)), UUID.randomUUID(), donated);
+
+        export(donorToken(sub)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastDonationDate").value(donated.toString()))
+                .andExpect(jsonPath("$.nextEligibleDate").value(donated.plusMonths(3).toString()));
     }
 
     @Test

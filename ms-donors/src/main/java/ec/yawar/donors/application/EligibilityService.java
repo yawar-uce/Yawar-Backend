@@ -95,6 +95,16 @@ public class EligibilityService {
         return true;
     }
 
+    /** The date of the latest donation of the donor, for the data export (LOPDP). */
+    public Optional<LocalDate> lastDonationDate(DonorId donor) {
+        return store.lastDonationDate(donor);
+    }
+
+    /** The first date the donor may donate again while a deferral runs; null when eligible or none is left. */
+    public LocalDate nextEligibleDate(DonorId donor) {
+        return store.find(donor).map(s -> s.eligibility().publishedDate(today())).orElse(null);
+    }
+
     /** One batch of the release job: ends the deferrals whose date has come and publishes each donor. */
     @Transactional
     public int releaseEndedDeferrals(LocalDate today, int limit) {

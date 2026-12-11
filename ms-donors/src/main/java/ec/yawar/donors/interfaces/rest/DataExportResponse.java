@@ -17,6 +17,10 @@ public record DataExportResponse(
         @Schema(description = "The donor profile") Profile profile,
         @Schema(description = "Since when staff have confirmed the blood type; null while unconfirmed", nullable = true)
         Instant bloodTypeConfirmedAt,
+        @Schema(description = "Date of the latest donation recorded at a donation point; null if there is none",
+                nullable = true) LocalDate lastDonationDate,
+        @Schema(description = "First date the donor may donate again while the minimum interval between donations "
+                + "(RN-01) is running; null when the donor may donate now", nullable = true) LocalDate nextEligibleDate,
         @Schema(description = "All consents, active and revoked, oldest first") List<ConsentEntry> consents,
         @Schema(description = "Changes to the profile, oldest first") List<Change> profileChanges,
         @Schema(description = "Blood type correction requests, oldest first")
@@ -90,7 +94,7 @@ public record DataExportResponse(
                 data.preferredPointId(), data.contact().phone(), data.contact().telegramUsername(),
                 data.contact().preferredChannel() == null ? null : data.contact().preferredChannel().name());
         return new DataExportResponse(export.exportedAt(), new Account(email, name), profile,
-                export.bloodTypeConfirmedAt(),
+                export.bloodTypeConfirmedAt(), export.lastDonationDate(), export.nextEligibleDate(),
                 export.consents().stream()
                         .map(c -> new ConsentEntry(c.purpose().name(), c.policyVersion(), c.grantedAt(), c.revokedAt()))
                         .toList(),
