@@ -7,6 +7,7 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import ec.yawar.coldchain.application.RawReading;
+import ec.yawar.coldchain.application.ReadingMetrics;
 import ec.yawar.coldchain.application.ReadingIngestion;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -71,8 +72,12 @@ class MqttIngestIT {
         registry.add("yawar.coldchain.mqtt.password", () -> INGESTOR_PASSWORD);
     }
 
-    @Import(MqttIngestConfig.class)
+    @Import({MqttIngestConfig.class, ReadingMetrics.class})
     static class Context {
+        @org.springframework.context.annotation.Bean
+        io.micrometer.core.instrument.MeterRegistry meterRegistry() {
+            return new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        }
     }
 
     @MockitoBean ReadingIngestion ingestion;

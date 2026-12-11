@@ -21,7 +21,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param keepAlive         MQTT keep-alive
  * @param connectionTimeout timeout of one connection attempt
  * @param receiveMaximum    QoS 1 messages the broker may have in flight to this client without an acknowledgement:
- *                          the bound of the backpressure when the handler is slow or stopped
+ *                          the bound of the backpressure when the handler is slow or stopped. Keep it at the size of
+ *                          the Paho callback queue (10): on every (re)connect Spring Integration subscribes from the
+ *                          callback thread, and a backlog larger than that queue blocks the thread that reads the
+ *                          SUBACK, so the subscription times out after 30 s and the backlog is not drained
+ * @param publishRetryInitial first wait before the publish to Kafka is retried while the stream is down; doubles up to
+ *                          {@code publishRetryMax} (see {@link MqttReadingHandler}: the message is held unacknowledged)
+ * @param publishRetryMax   longest wait between two attempts
  */
 @ConfigurationProperties("yawar.coldchain.mqtt")
 public record MqttProperties(
@@ -36,7 +42,9 @@ public record MqttProperties(
         Duration sessionExpiry,
         Duration keepAlive,
         Duration connectionTimeout,
-        int receiveMaximum) {
+        int receiveMaximum,
+        Duration publishRetryInitial,
+        Duration publishRetryMax) {
 
     /** The subscription as sent to the broker: shared, so replicas split the readings instead of duplicating them. */
     public String subscriptionFilter() {
