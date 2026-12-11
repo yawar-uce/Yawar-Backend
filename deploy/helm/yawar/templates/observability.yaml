@@ -47,6 +47,10 @@ spec:
   template:
     metadata:
       labels: {{- include "yawar.labels" "otel-collector" | nindent 8 }}
+      {{- if $obs.coldChain.enabled }}
+      annotations:
+        checksum/coldchain-dashboard: {{ include (print $.Template.BasePath "/coldchain-grafana.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -67,7 +71,11 @@ spec:
             - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
             - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }
             # Data sources that are not used, each one a process of its own.
-            - { name: GF_PLUGINS_DISABLE_PLUGINS, value: {{ join "," $obs.disabledPlugins | quote }} }
+            - { name: GF_PLUGINS_DISABLE_PLUGINS, value: {{ join "," (ternary (without $obs.disabledPlugins "grafana-postgresql-datasource") $obs.disabledPlugins $obs.coldChain.enabled) | quote }} }
+            {{- if $obs.coldChain.enabled }}
+            # Read by the data source file of the cold-chain dashboard: the password of the read-only role.
+            {{- include "yawar.secretEnv" (list "COLDCHAIN_GRAFANA_DB_PASSWORD" "coldchain-grafana-secrets" "COLDCHAIN_GRAFANA_DB_PASSWORD") | nindent 12 }}
+            {{- end }}
             - name: LOKI_EXTRA_ARGS
               value: >-
                 -store.retention={{ $obs.retention }} -compactor.retention-enabled=true
@@ -94,8 +102,17 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: tempo-live, mountPath: /var/tempo }     # traces not yet written to /data
+            {{- if $obs.coldChain.enabled }}
+            - { name: coldchain-dashboard, mountPath: /otel-lgtm/grafana/conf/provisioning/datasources/yawar-coldchain.yaml, subPath: datasource-postgres.yaml, readOnly: true }
+            - { name: coldchain-dashboard, mountPath: /otel-lgtm/grafana/conf/provisioning/dashboards/yawar-coldchain.yaml, subPath: dashboards.yaml, readOnly: true }
+            - { name: coldchain-dashboard, mountPath: /var/lib/yawar-dashboards, readOnly: true }
+            {{- end }}
       volumes:
         - { name: tempo-live, emptyDir: {} }
+        {{- if $obs.coldChain.enabled }}
+        - name: coldchain-dashboard
+          configMap: { name: grafana-coldchain }
+        {{- end }}
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

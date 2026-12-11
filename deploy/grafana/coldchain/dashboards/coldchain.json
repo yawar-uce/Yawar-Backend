@@ -1,0 +1,1116 @@
+{
+  "uid": "yawar-coldchain",
+  "title": "Yawar cold chain",
+  "description": "Fridges, temperatures, excursions and the ingestion pipeline of ms-cold-chain (YAW-244, ADR-049). SQL panels read coldchain_db with a read-only role; ingestion panels read the metrics of the service.",
+  "tags": [
+    "yawar",
+    "cold-chain"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "fridge",
+        "label": "Fridge",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "yawar-coldchain-pg"
+        },
+        "multi": true,
+        "includeAll": true,
+        "allValue": null,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 1,
+        "sort": 5,
+        "definition": "SELECT label AS __text, id::text AS __value FROM fridge ORDER BY label",
+        "query": "SELECT label AS __text, id::text AS __value FROM fridge ORDER BY label",
+        "description": "Fridges of the temperature panels."
+      },
+      {
+        "name": "stale_seconds",
+        "label": "Silent after (s)",
+        "type": "custom",
+        "query": "30,60,120,300",
+        "multi": false,
+        "includeAll": false,
+        "allowCustomValue": false,
+        "current": {
+          "text": "60",
+          "value": "60"
+        },
+        "options": [
+          {
+            "selected": false,
+            "text": "30",
+            "value": "30"
+          },
+          {
+            "selected": true,
+            "text": "60",
+            "value": "60"
+          },
+          {
+            "selected": false,
+            "text": "120",
+            "value": "120"
+          },
+          {
+            "selected": false,
+            "text": "300",
+            "value": "300"
+          }
+        ],
+        "description": "A sensor whose last reading is older than this is silent (NO_DATA). A fixed list, not free text: the value goes into the SQL. Keep it equal to COLDCHAIN_STALE_AFTER of ms-cold-chain (default 60 s)."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "In range",
+      "description": "Fridges with a fresh reading inside their range and no open excursion.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH d AS (\n  SELECT f.id, f.label, f.component, f.temp_min, f.temp_max,\n         lr.ts AS last_ts, lr.temperature AS last_temperature,\n         e.started_at AS open_started_at, e.exceeded_at AS open_exceeded_at,\n         CASE WHEN e.id IS NOT NULL THEN 'EXCURSION'\n              WHEN lr.ts IS NULL OR lr.ts < now() - make_interval(secs => $stale_seconds) THEN 'NO_DATA'\n              WHEN lr.temperature < f.temp_min OR lr.temperature > f.temp_max THEN 'EXCURSION'\n              ELSE 'IN_RANGE' END AS status\n  FROM fridge f\n  LEFT JOIN fridge_last_reading lr ON lr.fridge_id = f.id\n  LEFT JOIN excursion e ON e.fridge_id = f.id AND e.status = 'OPEN'\n)\nSELECT count(*) AS \"IN_RANGE\" FROM d WHERE status = 'IN_RANGE'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "In excursion",
+      "description": "Fridges with an open excursion, or a fresh reading outside the range. Same rule as GET /api/v1/fridges.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH d AS (\n  SELECT f.id, f.label, f.component, f.temp_min, f.temp_max,\n         lr.ts AS last_ts, lr.temperature AS last_temperature,\n         e.started_at AS open_started_at, e.exceeded_at AS open_exceeded_at,\n         CASE WHEN e.id IS NOT NULL THEN 'EXCURSION'\n              WHEN lr.ts IS NULL OR lr.ts < now() - make_interval(secs => $stale_seconds) THEN 'NO_DATA'\n              WHEN lr.temperature < f.temp_min OR lr.temperature > f.temp_max THEN 'EXCURSION'\n              ELSE 'IN_RANGE' END AS status\n  FROM fridge f\n  LEFT JOIN fridge_last_reading lr ON lr.fridge_id = f.id\n  LEFT JOIN excursion e ON e.fridge_id = f.id AND e.status = 'OPEN'\n)\nSELECT count(*) AS \"EXCURSION\" FROM d WHERE status = 'EXCURSION'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "No data",
+      "description": "No reading, or the last one older than the staleness limit (variable) and no open excursion: the sensor is silent.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH d AS (\n  SELECT f.id, f.label, f.component, f.temp_min, f.temp_max,\n         lr.ts AS last_ts, lr.temperature AS last_temperature,\n         e.started_at AS open_started_at, e.exceeded_at AS open_exceeded_at,\n         CASE WHEN e.id IS NOT NULL THEN 'EXCURSION'\n              WHEN lr.ts IS NULL OR lr.ts < now() - make_interval(secs => $stale_seconds) THEN 'NO_DATA'\n              WHEN lr.temperature < f.temp_min OR lr.temperature > f.temp_max THEN 'EXCURSION'\n              ELSE 'IN_RANGE' END AS status\n  FROM fridge f\n  LEFT JOIN fridge_last_reading lr ON lr.fridge_id = f.id\n  LEFT JOIN excursion e ON e.fridge_id = f.id AND e.status = 'OPEN'\n)\nSELECT count(*) AS \"NO_DATA\" FROM d WHERE status = 'NO_DATA'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Open excursions beyond the allowed time",
+      "description": "Open excursions that lasted the allowed time: the units of that fridge are quarantined (RF-30).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"beyond allowed time\" FROM excursion WHERE status = 'OPEN' AND exceeded_at IS NOT NULL"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "dark-red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Fridges now (status, last reading)",
+      "description": "One row per fridge: the status, the last reading and how old it is. Excursions first, then silent sensors. The rule is the one of GET /api/v1/fridges.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 16,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH d AS (\n  SELECT f.id, f.label, f.component, f.temp_min, f.temp_max,\n         lr.ts AS last_ts, lr.temperature AS last_temperature,\n         e.started_at AS open_started_at, e.exceeded_at AS open_exceeded_at,\n         CASE WHEN e.id IS NOT NULL THEN 'EXCURSION'\n              WHEN lr.ts IS NULL OR lr.ts < now() - make_interval(secs => $stale_seconds) THEN 'NO_DATA'\n              WHEN lr.temperature < f.temp_min OR lr.temperature > f.temp_max THEN 'EXCURSION'\n              ELSE 'IN_RANGE' END AS status\n  FROM fridge f\n  LEFT JOIN fridge_last_reading lr ON lr.fridge_id = f.id\n  LEFT JOIN excursion e ON e.fridge_id = f.id AND e.status = 'OPEN'\n)\nSELECT label AS \"Fridge\", component AS \"Component\", status AS \"Status\",\n       last_temperature AS \"Last (°C)\", temp_min AS \"Min (°C)\", temp_max AS \"Max (°C)\",\n       last_ts AS \"Last reading\", round(extract(epoch FROM now() - last_ts)) AS \"Age (s)\"\nFROM d\nORDER BY (status = 'EXCURSION') DESC, (status = 'NO_DATA') DESC, lower(label)\nLIMIT 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "IN_RANGE": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "EXCURSION": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "NO_DATA": {
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last reading"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Age (s)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Open excursions",
+      "description": "At most one per fridge. An excursion stays open while the sensor is silent: nothing closes it.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT f.label AS \"Fridge\", e.started_at AS \"Started\",\n       round(extract(epoch FROM now() - e.started_at)) AS \"Lasting (s)\",\n       CASE WHEN e.exceeded_at IS NULL THEN 'no' ELSE 'yes' END AS \"Beyond allowed time\"\nFROM excursion e JOIN fridge f ON f.id = e.fridge_id\nWHERE e.status = 'OPEN'\nORDER BY e.started_at\nLIMIT 100"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No open excursion",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lasting (s)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Temperature per fridge with its allowed range",
+      "description": "Average per interval of the selected fridges: from the raw readings when the interval is under 5 minutes, from the continuous aggregate (an average of 5-minute averages, lagging the raw readings by up to about 10 minutes) when it is 5 minutes or more. The dashed lines are the lowest (min) and highest (max) acceptable temperature of each fridge as registered now, drawn across the whole time range; they are read from the fridge table, not from the readings. Bounded by the time range (chunks outside it are not read).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 16,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT \"time\", metric, value FROM (\n  SELECT $__timeGroupAlias(r.ts, $__interval), f.label AS metric, avg(r.temperature) AS value\n  FROM reading r JOIN fridge f ON f.id = r.sensor_id\n  WHERE $__interval_ms < 300000 AND $__timeFilter(r.ts) AND r.sensor_id = ANY(ARRAY[$fridge]::uuid[])\n  GROUP BY 1, 2\n  UNION ALL\n  SELECT $__timeGroupAlias(a.bucket, $__interval), f.label AS metric, avg(a.avg_temperature) AS value\n  FROM reading_5min a JOIN fridge f ON f.id = a.sensor_id\n  WHERE $__interval_ms >= 300000 AND $__timeFilter(a.bucket) AND a.sensor_id = ANY(ARRAY[$fridge]::uuid[])\n  GROUP BY 1, 2\n) t\nORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeFrom()::timestamptz AS \"time\", f.label || ' (min)' AS metric, f.temp_min AS value\nFROM fridge f WHERE f.id = ANY(ARRAY[$fridge]::uuid[])\nUNION ALL\nSELECT $__timeTo()::timestamptz, f.label || ' (min)', f.temp_min\nFROM fridge f WHERE f.id = ANY(ARRAY[$fridge]::uuid[])\nORDER BY 1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeFrom()::timestamptz AS \"time\", f.label || ' (max)' AS metric, f.temp_max AS value\nFROM fridge f WHERE f.id = ANY(ARRAY[$fridge]::uuid[])\nUNION ALL\nSELECT $__timeTo()::timestamptz, f.label || ' (max)', f.temp_max\nFROM fridge f WHERE f.id = ANY(ARRAY[$fridge]::uuid[])\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\((min|max)\\)$"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "barchart",
+      "title": "Excursions per day",
+      "description": "Excursions that started each calendar day (America/Guayaquil) in the time range, open or closed.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 13,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('day', started_at, 'America/Guayaquil') AS \"time\", count(*) AS \"excursions\"\nFROM excursion\nWHERE $__timeFilter(started_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "No excursions",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "time",
+        "xTickLabelRotation": -45,
+        "legend": {
+          "showLegend": false
+        },
+        "barWidth": 0.8,
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Min, average and max per 5 minutes (continuous aggregate)",
+      "description": "From reading_5min, cheap for days or weeks. It lags the raw readings by up to about 10 minutes (refreshed every 5 minutes, open bucket left out).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "yawar-coldchain-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "yawar-coldchain-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(a.bucket, $__interval),\n       f.label || ' min' AS metric, min(a.min_temperature) AS value\nFROM reading_5min a JOIN fridge f ON f.id = a.sensor_id\nWHERE $__timeFilter(a.bucket) AND a.sensor_id = ANY(ARRAY[$fridge]::uuid[])\nGROUP BY 1, 2\nUNION ALL\nSELECT $__timeGroupAlias(a.bucket, $__interval),\n       f.label || ' avg', avg(a.avg_temperature)\nFROM reading_5min a JOIN fridge f ON f.id = a.sensor_id\nWHERE $__timeFilter(a.bucket) AND a.sensor_id = ANY(ARRAY[$fridge]::uuid[])\nGROUP BY 1, 2\nUNION ALL\nSELECT $__timeGroupAlias(a.bucket, $__interval),\n       f.label || ' max', max(a.max_temperature)\nFROM reading_5min a JOIN fridge f ON f.id = a.sensor_id\nWHERE $__timeFilter(a.bucket) AND a.sensor_id = ANY(ARRAY[$fridge]::uuid[])\nGROUP BY 1, 2\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Ingestion rate",
+      "description": "Readings per second written to the time series, already stored (duplicates of a redelivery) and dropped as invalid, summed over the replicas of ms-cold-chain.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(coldchain_readings_stored_total[$__rate_interval]))",
+          "legendFormat": "stored"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(coldchain_readings_duplicates_total[$__rate_interval]))",
+          "legendFormat": "duplicates (replay)"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (stage, reason) (rate(coldchain_readings_rejected_total[$__rate_interval]))",
+          "legendFormat": "rejected {{stage}} {{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Publish retries (range)",
+      "description": "Times the ingestor retried a publish to Kafka while it did not answer (back-pressure). The readings wait in the MQTT broker's persistent session.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(coldchain_ingest_publish_retries_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Ingest stalled (s)",
+      "description": "Seconds the oldest message has been waiting for Kafka; 0 when flowing. Alert on this gauge (ADR-049).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 38,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(coldchain_ingest_publish_stalled_seconds)",
+          "instant": true,
+          "range": false,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "s",
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Poison records (range)",
+      "description": "Records of coldchain.readings that could not be processed and were skipped (no dead-letter topic, C-09).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(coldchain_readings_rejected_total{stage=\"process\",reason=\"POISON\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Readings of unknown fridges (range)",
+      "description": "Readings of a sensor that is not a registered fridge (dropped by default, stored in local compose).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 38,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(coldchain_readings_unknown_fridge_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Ingest lag (s)",
+      "description": "Age of the last reading when the ingestor took it from MQTT (now - the sensor's timestamp). Near zero while the ingestor keeps up; a value that keeps growing means the ingestor or the broker queue in front of it is behind, and readings are waiting or being dropped (ADR-049). Samples ahead of the clock and older than one hour are ignored.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(coldchain_ingest_lag_seconds)",
+          "legendFormat": "lag"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "unit": "s",
+          "decimals": 1,
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    }
+  ]
+}

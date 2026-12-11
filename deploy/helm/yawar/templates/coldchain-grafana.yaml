@@ -1,0 +1,88 @@
+{{- if and .Values.global.observability .Values.observability.coldChain.enabled }}
+{{- /* The cold-chain dashboard in the Grafana of otel-lgtm (YAW-244, ADR-049): files provisioned from the same sources as
+       the compose profile coldchain-grafana, and the read-only database role that the PostgreSQL data source uses. Off by
+       default (observability.coldChain.enabled). Secret coldchain-grafana-secrets: COLDCHAIN_GRAFANA_DB_PASSWORD. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-coldchain
+  labels: {{- include "yawar.labels" "otel-collector" | nindent 4 }}
+data:
+  datasource-postgres.yaml: |
+    {{- .Files.Get "files/grafana/datasource-postgres.yaml" | required "files/grafana/datasource-postgres.yaml is missing" | nindent 4 }}
+  dashboards.yaml: |
+    {{- .Files.Get "files/grafana/dashboards.yaml" | required "files/grafana/dashboards.yaml is missing" | nindent 4 }}
+  coldchain.json: |
+    {{- .Files.Get "files/grafana/coldchain.json" | required "files/grafana/coldchain.json is missing" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coldchain-grafana-reader
+  labels: {{- include "yawar.labels" "coldchain-grafana-reader" | nindent 4 }}
+data:
+  grafana-reader.sh: |
+    {{- .Files.Get "files/timescaledb/grafana-reader.sh" | required "files/timescaledb/grafana-reader.sh is missing" | nindent 4 }}
+---
+# Creates or updates the role grafana_reader once the tables of ms-cold-chain exist (its Flyway migrations create them,
+# and the grants name them): it waits for them, then runs the idempotent script. Runs after every install and upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coldchain-grafana-reader
+  labels: {{- include "yawar.labels" "coldchain-grafana-reader" | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "coldchain-grafana-reader" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70 }
+      containers:
+        - name: reader
+          image: {{ .Values.timescaledb.image }}
+          command:
+            - sh
+            - -c
+            - |
+              # The grants name five relations: wait for every one of them (the Flyway migrations of ms-cold-chain create them
+              # one after the other), not only for the last one. At most 60 checks of 10 s in total (10 minutes, under
+              # activeDeadlineSeconds): then the Job fails and says which relation is missing and why psql could not tell.
+              tries=0
+              for t in fridge fridge_last_reading excursion reading reading_5min; do
+                while :; do
+                  present="$(psql -tA -c "SELECT to_regclass('public.$t') IS NOT NULL" 2>/tmp/psql.err)" || present=
+                  [ "$present" = t ] && break
+                  tries=$((tries + 1))
+                  if [ "$tries" -ge 60 ]; then
+                    echo "giving up after $tries checks: the relation public.$t of ms-cold-chain does not exist" >&2
+                    echo "last psql error: $(cat /tmp/psql.err)" >&2
+                    exit 1
+                  fi
+                  echo "waiting for the table $t of ms-cold-chain ($tries/60)"; sleep 10
+                done
+              done
+              sh /scripts/grafana-reader.sh
+          env:
+            - { name: PGHOST, value: timescaledb }
+            - { name: PGUSER, value: postgres }
+            - { name: PGDATABASE, value: coldchain_db }
+            {{- include "yawar.secretEnv" (list "PGPASSWORD" "timescaledb-secrets" "POSTGRES_PASSWORD") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "GRAFANA_DB_PASSWORD" "coldchain-grafana-secrets" "COLDCHAIN_GRAFANA_DB_PASSWORD") | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap: { name: coldchain-grafana-reader }
+{{- end }}

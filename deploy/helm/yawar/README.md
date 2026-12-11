@@ -48,6 +48,7 @@ login when it is given).
 | `postgres-secrets`, `rabbitmq-secrets`, `redis-secrets` | database, broker and cache credentials |
 | `keycloak-secrets` | Keycloak administrator |
 | `grafana-secrets` | Grafana administrator |
+| `coldchain-grafana-secrets` | `COLDCHAIN_GRAFANA_DB_PASSWORD`: password of the read-only database role of the cold-chain dashboard (only used when `observability.coldChain.enabled`) |
 | `samba-ad-secrets` | AD administrator, `svc.keycloak` and `passwords.env` with the 10 staff passwords |
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service; `ms-donors-secrets` also holds `DONORS_BLOOD_TYPE_KEY`, which encrypts the blood types (never change it: in qa and production it comes from the GitHub environment, see [docs/DEPLOYMENT.md](../../../docs/DEPLOYMENT.md#blood-type-key)), and `DONORS_KEYCLOAK_CLIENT_SECRET`, the secret of the Keycloak client `ms-donors`, also read by the realm config Job |
@@ -76,6 +77,13 @@ In *Explore*:
 | Loki | `{service_name="ms-donors"}` (also `keycloak`, `api-gateway`, `n8n`, ...) |
 | Tempo | search by service name `api-gateway` or `ms-donors` |
 | Prometheus | `http_server_requests_milliseconds_count`, `jvm_memory_used_bytes` |
+
+**Cold-chain dashboard** (YAW-244, off by default): `--set observability.coldChain.enabled=true` (needs `timescaledb.enabled`)
+provisions the dashboard "Yawar cold chain" and a PostgreSQL data source on `coldchain_db` in this Grafana, from the same
+files as the compose profile `coldchain-grafana` ([deploy/grafana](../../grafana/README.md)). The data source logs in as the
+read-only role `grafana_reader`, which the post-install Job `coldchain-grafana-reader` creates once the tables of
+ms-cold-chain exist (password in `coldchain-grafana-secrets`); the plugin `grafana-postgresql-datasource` is taken out of
+`disabledPlugins` and the pod restarts when the dashboard changes. With `false` nothing is rendered.
 
 The dashboards that come with the image expect other HTTP metric names than the ones of Spring, so their HTTP panels
 stay empty; a Yawar dashboard is pending (YAW-92).

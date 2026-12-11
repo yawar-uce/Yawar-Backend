@@ -272,6 +272,10 @@ observability:            # used when global.observability is true (YAW-19); Gra
   metricsMaxSize: 1GB
   storage: 5Gi
   disabledPlugins: [cloudwatch, elasticsearch, grafana-postgresql-datasource, influxdb, jaeger, mssql, mysql, opentsdb, stackdriver, zipkin]
+  coldChain:                          # dashboard of the cold chain in this Grafana (YAW-244, ADR-049); off by default
+    enabled: false                    # needs timescaledb.enabled; unlists grafana-postgresql-datasource from disabledPlugins
+                                      # and adds a read-only role (post-install Job). Secret coldchain-grafana-secrets:
+                                      # COLDCHAIN_GRAFANA_DB_PASSWORD (create-secrets.sh makes it)
   resources:
     requests: { cpu: 100m, memory: 640Mi }   # about 500 MiB measured
     limits: { memory: 1536Mi }

@@ -128,6 +128,9 @@ jobs:
       - name: n8n workflows (cold-chain alert dedupe and routing)
         run: node --test deploy/n8n/*.test.mjs
 
+      - name: Grafana dashboard of the cold chain (data sources, queries, metrics)
+        run: node --test deploy/grafana/coldchain/*.test.mjs
+
       - name: Image build cache covers what it caches
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-build-cache.sh

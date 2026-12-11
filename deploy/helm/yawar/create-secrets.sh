@@ -119,6 +119,9 @@ create redis-secrets REDIS_PASSWORD "$redis"
 # every deployment in RDS mode and at every db backup and restore, because RDS rotates that password.
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
 create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
+# Password of the read-only database role of the cold-chain dashboard (observability.coldChain.enabled, YAW-244): a Secret of its
+# own, because grafana-secrets of an existing cluster is never changed.
+create coldchain-grafana-secrets COLDCHAIN_GRAFANA_DB_PASSWORD "$(random)"
 
 if exists samba-ad-secrets; then
   echo "secret samba-ad-secrets: kept"
