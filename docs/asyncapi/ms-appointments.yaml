@@ -76,6 +76,25 @@ channels:
     messages:
       AppointmentCancelled:
         $ref: '#/components/messages/AppointmentCancelled'
+  donationRecorded:
+    address: appointments.donation.recorded
+    description: >-
+      Staff recorded the donation of a donor who came to an appointment (intake); the appointment became COMPLETED.
+      Consumed by ms-donors (last donation and eligibility, queue `donors.donations`), ms-traceability and
+      ms-analytics. Identifiers, the instant and the local date only: no clinical data, no staff identity. A replay of
+      the request (same Idempotency-Key) publishes nothing.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DonationRecorded:
+        $ref: '#/components/messages/DonationRecorded'
   eligibilityChanged:
     address: donors.eligibility.changed
     description: >-
@@ -117,6 +136,13 @@ operations:
       $ref: '#/channels/appointmentCancelled'
     messages:
       - $ref: '#/channels/appointmentCancelled/messages/AppointmentCancelled'
+  publishDonationRecorded:
+    action: send
+    summary: Publish DonationRecorded (consumers ms-donors, ms-traceability, ms-analytics)
+    channel:
+      $ref: '#/channels/donationRecorded'
+    messages:
+      - $ref: '#/channels/donationRecorded/messages/DonationRecorded'
 components:
   messages:
     EligibilityChanged:
@@ -170,6 +196,23 @@ components:
                 const: ms-appointments
               payload:
                 $ref: '#/components/schemas/AppointmentCancelled'
+    DonationRecorded:
+      name: DonationRecorded
+      title: Donation recorded
+      summary: Staff recorded the donation of a donor at intake; the appointment is COMPLETED.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.donation.recorded
+              producer:
+                const: ms-appointments
+              payload:
+                $ref: '#/components/schemas/DonationRecorded'
   schemas:
     Envelope:
       type: object
@@ -297,6 +340,35 @@ components:
           description: Local date (America/Guayaquil) of the freed slot.
         reason:
           $ref: '#/components/schemas/CancelReason'
+    DonationRecorded:
+      type: object
+      description: >-
+        Payload of appointments.donation.recorded. The envelope `aggregateId` is the `appointmentId` and its
+        `aggregateVersion` the version of the appointment after it became COMPLETED. Identifiers, the instant and the
+        local date only: no blood type, volume or other clinical data, no staff identity, no names.
+      additionalProperties: false
+      required: [donationId, appointmentId, donorId, pointId, donatedAt, date]
+      properties:
+        donationId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        donatedAt:
+          type: string
+          format: date-time
+          description: When the donation was recorded, by the database clock of the recording transaction.
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of `donatedAt`, the day ms-donors counts for the minimum interval.
     CancelReason:
       type: string
       enum: [DONOR, POINT_CLOSED, RESCHEDULED]

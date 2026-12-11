@@ -2,8 +2,10 @@ package ec.yawar.appointments.application.port.out;
 
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.AppointmentId;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.appointments.domain.DonorId;
 import ec.yawar.appointments.domain.PointId;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +66,36 @@ public interface AppointmentRepository {
      * @throws StaleAppointmentVersionException when the stored version differs from the one of {@code appointment}
      */
     Appointment update(Appointment appointment);
+
+    /**
+     * Reads and row-locks ({@code FOR UPDATE}) the appointment {@code id} whoever owns it, until the transaction
+     * ends. For staff operations (intake, YAW-240): the caller is authorized by role, not by ownership. Lock order of
+     * intake: the Idempotency-Key (advisory), then this row; it takes no point or slot lock, so it cannot deadlock
+     * with booking, cancel, reschedule or closing a point (those take the appointment first, or the point row with a
+     * lock that does not conflict with the key-share the donation insert takes on it).
+     */
+    Optional<Appointment> findByIdForUpdate(AppointmentId id);
+
+    /**
+     * {@code UPDATE appointment SET status = 'COMPLETED', version = version + 1 WHERE id = :id AND status = 'BOOKED'}:
+     * the conditional update that decides who completes an appointment. The slot counter is not touched.
+     *
+     * @return the appointment with its new version
+     * @throws IllegalStateException when it is no longer BOOKED (cannot happen while the row is locked)
+     */
+    Appointment complete(Appointment appointment);
+
+    /** Takes the transaction-scoped advisory lock of a donation Idempotency-Key; a parallel repeat waits here. */
+    void lockDonationKey(String idempotencyKey);
+
+    /** The donation recorded with this Idempotency-Key, if any. The key is unique across the service. */
+    Optional<Donation> findDonationByKey(String idempotencyKey);
+
+    /** Inserts the donation row; {@code donation.appointmentId()} and the key are unique. */
+    void insertDonation(Donation donation, String idempotencyKey);
+
+    /** The local date of the latest donation recorded here for the donor (the local minimum-interval check). */
+    Optional<LocalDate> lastDonationDate(DonorId donorId);
 
     /** The same Idempotency-Key was used before by the same donor (unique(donor_id, idempotency_key)). */
     class DuplicateIdempotencyKeyException extends RuntimeException {

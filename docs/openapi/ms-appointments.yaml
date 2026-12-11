@@ -135,6 +135,26 @@ components:
       - schedules
       - type
       type: object
+    DonationResponse:
+      description: A donation recorded at intake
+      properties:
+        appointmentId:
+          format: uuid
+          type: string
+        donatedAt:
+          description: "When it was recorded (UTC instant, the database clock)"
+          format: date-time
+          type: string
+        donationId:
+          format: uuid
+          type: string
+        donorId:
+          format: uuid
+          type: string
+        pointId:
+          format: uuid
+          type: string
+      type: object
     FreeSlot:
       properties:
         capacity:
@@ -737,6 +757,110 @@ paths:
                 type: integer
               style: simple
       summary: Move the appointment to another slot (role donor)
+      tags:
+      - Appointments
+  /api/v1/appointments/{id}/donation:
+    post:
+      description: "The donor came: the appointment, which must be BOOKED and dated\
+        \ today by the database clock (America/Guayaquil), becomes COMPLETED, the\
+        \ donation is stored and `appointments.donation.recorded` is published (identifiers\
+        \ only, no clinical data). The donor profile must be complete and the donor\
+        \ eligible today. `Idempotency-Key` is required: a repeat with the same key\
+        \ by the same staff member returns the stored donation (201 again) and publishes\
+        \ nothing more; the same key repeated by another staff member answers 409\
+        \ `donation-already-recorded`; the same key for another appointment answers\
+        \ 422 `idempotency-key-reused`. The ETag is the version of the appointment\
+        \ after the change."
+      operationId: recordDonation
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      - description: "Client-chosen key (8 to 64 characters of letters, digits and\
+          \ `. _ : -`; a UUID is fine), the same for every retry of one recording"
+        in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          maxLength: 64
+          minLength: 8
+          pattern: "^[A-Za-z0-9._:-]{8,64}$"
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DonationResponse"
+          description: Recorded (or the stored result of a repeated request)
+          headers:
+            ETag:
+              description: Appointment version
+              schema:
+                type: string
+              style: simple
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`idempotency-key-required` (header missing or blank), `idempotency-key-invalid`\
+            \ (not 8 to 64 characters of letters, digits and `. _ : -`) or `invalid-request`\
+            \ (the id is not a UUID)"
+        "401":
+          description: "Missing or invalid token; empty body, WWW-Authenticate header"
+        "403":
+          description: The token does not have the recruitment role; empty body
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`appointment-not-found`: no such appointment"
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`appointment-not-bookable-state` (CANCELLED or NO_SHOW), `donation-already-recorded`\
+            \ (COMPLETED, by another request or by the same key of another staff member)\
+            \ or `donor-not-ready` (the donor profile has not reached this service;\
+            \ `Retry-After: 5`)"
+          headers:
+            Retry-After:
+              description: Seconds to wait before repeating the request
+              schema:
+                format: int32
+                type: integer
+              style: simple
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`appointment-not-today` (the appointment is dated another\
+            \ local day), `profile-incomplete` (mandatory donor data missing, HU-03\
+            \ scenario 3), `not-eligible` (`nextEligibleDate` when known; also a donation\
+            \ recorded here within the minimum interval) or `idempotency-key-reused`"
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+          description: "`busy-try-again`: a lock was not available in time, or deadlocks\
+            \ kept repeating; nothing changed, repeat the same request after `Retry-After`\
+            \ seconds"
+          headers:
+            Retry-After:
+              description: Seconds to wait before repeating the request
+              schema:
+                format: int32
+                type: integer
+              style: simple
+      summary: Record the donation at intake (role recruitment)
       tags:
       - Appointments
   /api/v1/donation-points:

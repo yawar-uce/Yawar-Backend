@@ -9,6 +9,7 @@ import ec.yawar.appointments.application.port.out.AppointmentRepository.StaleApp
 import ec.yawar.appointments.application.port.out.StalePointVersionException;
 import ec.yawar.appointments.domain.AlreadyBookedException;
 import ec.yawar.appointments.domain.AppointmentNotBookableStateException;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.appointments.domain.DonorNotReadyException;
 import ec.yawar.appointments.domain.IdempotencyKeyReusedException;
 import ec.yawar.appointments.domain.NotEligibleException;
@@ -72,7 +73,7 @@ class ProblemExceptionHandler {
     @ExceptionHandler(AppointmentNotFoundException.class)
     ProblemDetail appointmentNotFound(AppointmentNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, AppointmentNotFoundException.CODE, "Cita no encontrada",
-                "No existe una cita tuya con ese id.");
+                "No existe una cita con ese id.");
     }
 
     @ExceptionHandler(SlotNotFoundException.class)
@@ -95,14 +96,27 @@ class ProblemExceptionHandler {
     @ExceptionHandler(AppointmentNotBookableStateException.class)
     ProblemDetail notBookableState(AppointmentNotBookableStateException e) {
         return problem(HttpStatus.CONFLICT, AppointmentNotBookableStateException.CODE, "La cita ya no se puede cambiar",
-                "Solo una cita reservada se puede cancelar o mover.");
+                "Solo una cita reservada se puede cancelar, mover o completar con una donación.");
+    }
+
+    /** Intake refused for a reason of the appointment or the donor profile; nothing was written (YAW-240). */
+    @ExceptionHandler(Donation.IntakeRefusedException.class)
+    ProblemDetail intakeRefused(Donation.IntakeRefusedException e) {
+        return switch (e.refusal()) {
+            case ALREADY_RECORDED -> problem(HttpStatus.CONFLICT, e.code(), "Donación ya registrada",
+                    "La donación de esta cita ya fue registrada.");
+            case NOT_TODAY -> problem(HttpStatus.UNPROCESSABLE_CONTENT, e.code(), "La cita no es de hoy",
+                    "Solo se puede registrar la donación de una cita del día de hoy.");
+            case PROFILE_INCOMPLETE -> problem(HttpStatus.UNPROCESSABLE_CONTENT, e.code(), "Perfil incompleto",
+                    "Faltan datos obligatorios del donante. Complétalos antes de registrar la donación.");
+        };
     }
 
     /** The profile of the caller has not reached this service yet; it normally does within seconds. */
     @ExceptionHandler(DonorNotReadyException.class)
     ResponseEntity<ProblemDetail> donorNotReady(DonorNotReadyException e) {
         return withRetryAfter(HttpStatus.CONFLICT, 5, problem(HttpStatus.CONFLICT, DonorNotReadyException.CODE,
-                "Perfil aún no disponible", "Tu perfil todavía no está listo para reservar. Intenta de nuevo en unos segundos."));
+                "Perfil aún no disponible", "El perfil todavía no está listo para esta operación. Intenta de nuevo en unos segundos."));
     }
 
     /** {@code nextEligibleDate} (ISO local date) is the first day the donor can book for; absent when unknown. */
@@ -110,7 +124,7 @@ class ProblemExceptionHandler {
     ProblemDetail notEligible(NotEligibleException e) {
         ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, NotEligibleException.CODE, "No puedes donar aún",
                 e.nextEligibleDate() == null ? "No cumples los requisitos para donar en esa fecha."
-                        : "Podrás reservar a partir de la fecha indicada en nextEligibleDate.");
+                        : "Podrá donar o reservar a partir de la fecha indicada en nextEligibleDate.");
         if (e.nextEligibleDate() != null) {
             problem.setProperty("nextEligibleDate", e.nextEligibleDate().toString());
         }
@@ -126,7 +140,7 @@ class ProblemExceptionHandler {
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     ProblemDetail keyReused(IdempotencyKeyReusedException e) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, IdempotencyKeyReusedException.CODE, "Idempotency-Key ya usado",
-                "Esa Idempotency-Key ya se usó para reservar otro horario. Usa una nueva clave.");
+                "Esa Idempotency-Key ya se usó para otra operación. Usa una nueva clave.");
     }
 
     @ExceptionHandler(StaleAppointmentVersionException.class)

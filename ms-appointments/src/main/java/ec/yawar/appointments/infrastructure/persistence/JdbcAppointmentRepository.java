@@ -6,11 +6,13 @@ import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.AppointmentId;
 import ec.yawar.appointments.domain.AppointmentStatus;
 import ec.yawar.appointments.domain.CancelReason;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.appointments.domain.DonorId;
 import ec.yawar.appointments.domain.PointId;
 import ec.yawar.appointments.domain.SlotId;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -118,6 +120,66 @@ class JdbcAppointmentRepository implements AppointmentRepository {
         }
         return Appointment.restore(a.getId(), a.getDonorId(), a.getSlotId(), a.getPointId(), a.getStartsAt(),
                 a.getStatus(), a.getCancelReason(), a.getVersion() + 1);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Appointment> findByIdForUpdate(AppointmentId id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM appointment WHERE id = ? FOR UPDATE").param(id.value())
+                .query((rs, n) -> map(rs)).optional();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Appointment complete(Appointment a) {
+        Optional<Long> version = jdbc.sql("UPDATE appointment SET status = 'COMPLETED', version = version + 1, "
+                        + "updated_at = now() WHERE id = ? AND status = 'BOOKED' RETURNING version")
+                .param(a.getId().value()).query(Long.class).optional();
+        long newVersion = version.orElseThrow(
+                () -> new IllegalStateException("appointment " + a.getId() + " is not BOOKED any more"));
+        return Appointment.restore(a.getId(), a.getDonorId(), a.getSlotId(), a.getPointId(), a.getStartsAt(),
+                a.getStatus(), a.getCancelReason(), newVersion);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockDonationKey(String idempotencyKey) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('donation:' || ?, 0))")
+                .param(idempotencyKey).query().singleRow();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Donation> findDonationByKey(String idempotencyKey) {
+        return jdbc.sql("SELECT id, appointment_id, donor_id, point_id, donated_at, date, recorded_by "
+                        + "FROM donation WHERE idempotency_key = ?")
+                .param(idempotencyKey)
+                .query((rs, n) -> new Donation(rs.getObject("id", UUID.class),
+                        new AppointmentId(rs.getObject("appointment_id", UUID.class)),
+                        new DonorId(rs.getObject("donor_id", UUID.class)),
+                        new PointId(rs.getObject("point_id", UUID.class)),
+                        rs.getObject("donated_at", OffsetDateTime.class).toInstant(),
+                        rs.getObject("date", LocalDate.class), rs.getString("recorded_by")))
+                .optional();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void insertDonation(Donation d, String idempotencyKey) {
+        jdbc.sql("INSERT INTO donation (id, appointment_id, donor_id, point_id, donated_at, date, recorded_by, "
+                        + "idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(d.id(), d.appointmentId().value(), d.donorId().value(), d.pointId().value(),
+                        d.donatedAt().atOffset(ZoneOffset.UTC), d.date(), d.recordedBy(), idempotencyKey)
+                .update();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<LocalDate> lastDonationDate(DonorId donorId) {
+        // An aggregate always returns one row, null when the donor has no donation.
+        List<LocalDate> latest = jdbc.sql("SELECT max(date) FROM donation WHERE donor_id = ?")
+                .param(donorId.value()).query((rs, n) -> rs.getObject(1, LocalDate.class)).list();
+        return Optional.ofNullable(latest.get(0));
     }
 
     private static Appointment map(ResultSet rs) throws SQLException {

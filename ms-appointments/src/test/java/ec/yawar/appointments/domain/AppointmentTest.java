@@ -204,4 +204,75 @@ class AppointmentTest {
         assertThat(restored.getSlotId()).isNull();
         assertThat(restored.getDate()).isEqualTo(LocalDate.of(2090, 3, 5));
     }
+
+    // YAW-240: recording the donation at intake.
+    private static final LocalDate SLOT_DAY = LocalDate.of(2090, 3, 5);
+
+    private Appointment bookedForNextMorning() {
+        return Appointment.book(donor, slot(NEXT_MORNING, 1));
+    }
+
+    @Test
+    void recordingTheDonationOfABookedAppointmentOfTodayCompletesItAndKeepsItsSlot() {
+        Appointment appointment = bookedForNextMorning();
+
+        appointment.recordDonation(SLOT_DAY);
+
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.COMPLETED);
+        assertThat(appointment.getSlotId()).isNotNull();
+        assertThat(appointment.getCancelReason()).isNull();
+    }
+
+    @Test
+    void anAppointmentOfAnotherDayIsNotRecordableAndStaysBooked() {
+        Appointment appointment = bookedForNextMorning();
+
+        for (LocalDate other : new LocalDate[] {SLOT_DAY.minusDays(1), SLOT_DAY.plusDays(1)}) {
+            assertThatThrownBy(() -> appointment.recordDonation(other))
+                    .isInstanceOfSatisfying(Donation.IntakeRefusedException.class,
+                            e -> assertThat(e.refusal()).isEqualTo(Donation.Refusal.NOT_TODAY));
+        }
+        assertThat(appointment.getStatus()).isEqualTo(AppointmentStatus.BOOKED);
+    }
+
+    @Test
+    void aCompletedAppointmentAlreadyHasItsDonation() {
+        Appointment appointment = bookedForNextMorning();
+        appointment.recordDonation(SLOT_DAY);
+
+        assertThatThrownBy(() -> appointment.recordDonation(SLOT_DAY))
+                .isInstanceOfSatisfying(Donation.IntakeRefusedException.class,
+                        e -> assertThat(e.code()).isEqualTo("donation-already-recorded"));
+        // The state is checked before the day: a completed appointment of another day is still "already recorded".
+        assertThatThrownBy(() -> appointment.recordDonation(SLOT_DAY.plusDays(3)))
+                .isInstanceOfSatisfying(Donation.IntakeRefusedException.class,
+                        e -> assertThat(e.refusal()).isEqualTo(Donation.Refusal.ALREADY_RECORDED));
+    }
+
+    @Test
+    void aCancelledOrNoShowAppointmentIsNotInABookableState() {
+        Appointment cancelled = bookedForNextMorning();
+        cancelled.cancel(CancelReason.DONOR, NOW);
+        Appointment noShow = Appointment.restore(AppointmentId.newId(), donor, new SlotId(UUID.randomUUID()), point, NEXT_MORNING,
+                AppointmentStatus.NO_SHOW, null, 1);
+
+        assertThatThrownBy(() -> cancelled.recordDonation(SLOT_DAY))
+                .isInstanceOf(AppointmentNotBookableStateException.class);
+        assertThatThrownBy(() -> noShow.requireRecordable(SLOT_DAY))
+                .isInstanceOf(AppointmentNotBookableStateException.class);
+        assertThat(cancelled.getStatus()).isEqualTo(AppointmentStatus.CANCELLED);
+    }
+
+    @Test
+    void theDonationRecordNamesTheAppointmentAndHidesTheStaffSubjectFromToString() {
+        Appointment appointment = bookedForNextMorning();
+        Donation donation = Donation.record(appointment, Instant.parse("2090-03-05T20:00:00Z"), "staff-subject-123");
+
+        assertThat(donation.appointmentId()).isEqualTo(appointment.getId());
+        assertThat(donation.donorId()).isEqualTo(donor);
+        assertThat(donation.pointId()).isEqualTo(point);
+        assertThat(donation.date()).isEqualTo(SLOT_DAY);
+        assertThat(donation.toString()).doesNotContain("staff-subject-123");
+        assertThatThrownBy(() -> Donation.record(appointment, NOW, " ")).isInstanceOf(IllegalArgumentException.class);
+    }
 }

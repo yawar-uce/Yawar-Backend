@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
@@ -66,6 +67,8 @@ abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
                         + "AND a.status IN ('BOOKED', 'COMPLETED', 'NO_SHOW') "
                         + "GROUP BY s.id, s.booked HAVING s.booked <> count(a.id)")
                 .query(String.class).list();
+        // Donations reference appointments: clear them so the next test can reset the tables (YAW-240).
+        jdbc.sql("DELETE FROM donation").update();
         assertThat(broken).as("slots whose booked count differs from their non-cancelled appointments").isEmpty();
     }
 
@@ -136,6 +139,92 @@ abstract class AbstractBookingAcceptanceIT extends AbstractAppointmentsIT {
     /** Books and expects 201; returns the id of the appointment. */
     protected UUID bookOk(String userId, UUID slotId) throws Exception {
         return idOf(book(userId, slotId, key()).andExpect(status().isCreated()));
+    }
+
+    // --- intake (YAW-240) ---------------------------------------------------------------------------------------
+
+    protected static final String RECORDED = "appointments.donation.recorded";
+
+    protected static JwtRequestPostProcessor staff(String subject) {
+        return jwt().jwt(j -> j.subject(subject)).authorities(new SimpleGrantedAuthority("ROLE_recruitment"));
+    }
+
+    protected ResultActions intake(UUID appointment, String key) throws Exception {
+        return intake(appointment, key, staff("staff-" + UUID.randomUUID()));
+    }
+
+    protected ResultActions intake(UUID appointment, String key, JwtRequestPostProcessor token) throws Exception {
+        MockHttpServletRequestBuilder request = post(APPOINTMENTS + "/" + appointment + "/donation").with(token);
+        if (key != null) {
+            request.header("Idempotency-Key", key);
+        }
+        return mvc.perform(request);
+    }
+
+    /** The local date of the database clock: what intake calls today (the service clock of these tests is in 2090). */
+    protected LocalDate dbToday() {
+        return jdbc.sql("SELECT (now() AT TIME ZONE 'America/Guayaquil')::date").query(LocalDate.class).single();
+    }
+
+    /**
+     * The tests that write an appointment "for today" and then act on it (through {@link #appointmentOn} and so
+     * {@link #appointmentToday}) need the database date to stay the same until they finish. They are skipped, with a
+     * JUnit assumption, only in the last 90 seconds before local midnight (America/Guayaquil); at any other time they
+     * run. Everything else compares with the stored date of the appointment instead of reading "today" again.
+     */
+    protected void assumeFarFromLocalMidnight() {
+        Double secondsLeft = jdbc.sql("SELECT extract(epoch FROM ((date_trunc('day', now() AT TIME ZONE "
+                + "'America/Guayaquil') + interval '1 day') AT TIME ZONE 'America/Guayaquil') - now())")
+                .query(Double.class).single();
+        Assumptions.assumeTrue(secondsLeft > 90, "less than 90 s to local midnight: the date could change mid-test");
+    }
+
+    protected UUID donorIdOf(String userId) {
+        return jdbc.sql("SELECT donor_id FROM eligibility WHERE user_id = ?").param(userId).query(UUID.class).single();
+    }
+
+    private static final String LATER_TODAY = "now() + LEAST(interval '2 hours', "
+            + "((date_trunc('day', now() AT TIME ZONE 'America/Guayaquil') + interval '1 day') "
+            + "AT TIME ZONE 'America/Guayaquil' - now()) / 2)";
+
+    /**
+     * An appointment written directly, on a new slot of the point that starts {@code dayOffset} local days from the
+     * database today ("today" is the database clock, which the 2090 test clock does not move): at the instant of the
+     * insert when {@code startedSlot}, otherwise half-way to the end of the local day (never more than two hours), so
+     * a donor can still cancel it. The slot counter follows the appointment (CANCELLED takes no place).
+     */
+    protected UUID appointmentOn(UUID pointId, String userId, String status, int dayOffset, boolean startedSlot) {
+        assumeFarFromLocalMidnight();
+        UUID slot = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        String when = (startedSlot ? "now()" : LATER_TODAY) + " + " + dayOffset + " * interval '1 day' - "
+                + System.nanoTime() % 1_000_000 + " * interval '1 microsecond'";
+        boolean cancelled = status.equals("CANCELLED");
+        jdbc.sql("INSERT INTO slot (id, point_id, starts_at, capacity, booked) SELECT ?, ?, " + when + ", 1, ?")
+                .params(slot, pointId, cancelled ? 0 : 1).update();
+        jdbc.sql("INSERT INTO appointment (id, donor_id, slot_id, point_id, starts_at, date, status, cancel_reason, "
+                        + "idempotency_key, version) SELECT ?, e.donor_id, s.id, s.point_id, s.starts_at, "
+                        + "(s.starts_at AT TIME ZONE 'America/Guayaquil')::date, ?, ?, ?, 0 "
+                        + "FROM slot s, eligibility e WHERE s.id = ? AND e.user_id = ?")
+                .params(id, status, cancelled ? "DONOR" : null, key(), slot, userId).update();
+        return id;
+    }
+
+    protected UUID appointmentToday(UUID pointId, String userId) {
+        return appointmentOn(pointId, userId, "BOOKED", 0, true);
+    }
+
+    protected long donationRows() {
+        return jdbc.sql("SELECT count(*) FROM donation").query(Long.class).single();
+    }
+
+    protected long donationEvents(UUID appointment) {
+        return jdbc.sql("SELECT count(*) FROM outbox WHERE event_type = ? AND aggregate_id = ?")
+                .params(RECORDED, appointment.toString()).query(Long.class).single();
+    }
+
+    protected String appointmentStatus(UUID id) {
+        return jdbc.sql("SELECT status FROM appointment WHERE id = ?").param(id).query(String.class).single();
     }
 
     // --- slots ------------------------------------------------------------------------------------------------

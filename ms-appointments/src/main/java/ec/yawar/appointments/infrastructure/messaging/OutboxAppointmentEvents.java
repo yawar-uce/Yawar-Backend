@@ -3,8 +3,10 @@ package ec.yawar.appointments.infrastructure.messaging;
 import ec.yawar.appointments.application.port.out.AppointmentEvents;
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.CancelReason;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.platform.outbox.Outbox;
 import ec.yawar.platform.outbox.OutboxMessage;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -30,6 +32,7 @@ class OutboxAppointmentEvents implements AppointmentEvents {
 
     static final String BOOKED = "appointments.appointment.booked";
     static final String CANCELLED = "appointments.appointment.cancelled";
+    static final String DONATION_RECORDED = "appointments.donation.recorded";
     private static final String AGGREGATE = "appointment";
 
     private final Outbox outbox;
@@ -45,6 +48,20 @@ class OutboxAppointmentEvents implements AppointmentEvents {
     /** Payload of {@value #CANCELLED}. */
     public record Cancelled(UUID appointmentId, UUID donorId, UUID slotId, UUID pointId, LocalDate date,
             CancelReason reason) {
+    }
+
+    /**
+     * Payload of {@value #DONATION_RECORDED}: exactly these six fields. No clinical data, no staff identity, no names.
+     */
+    public record DonationRecorded(UUID donationId, UUID appointmentId, UUID donorId, UUID pointId, Instant donatedAt,
+            LocalDate date) {
+    }
+
+    @Override
+    public void donationRecorded(Donation d, long appointmentVersion) {
+        outbox.append(OutboxMessage.event(DONATION_RECORDED, AGGREGATE, d.appointmentId().toString(),
+                appointmentVersion, new DonationRecorded(d.id(), d.appointmentId().value(), d.donorId().value(),
+                        d.pointId().value(), d.donatedAt(), d.date())));
     }
 
     @Override

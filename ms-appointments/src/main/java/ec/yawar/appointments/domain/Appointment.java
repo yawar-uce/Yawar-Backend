@@ -139,6 +139,38 @@ public class Appointment {
         }
     }
 
+    /**
+     * Whether intake may record the donation of this appointment on {@code today}: it must be BOOKED and dated today.
+     * The state is checked first (a COMPLETED appointment already has its donation, a CANCELLED or NO_SHOW one never
+     * can), then the date.
+     *
+     * @param today the local date (America/Guayaquil) of the database clock
+     * @throws Donation.IntakeRefusedException ALREADY_RECORDED when COMPLETED, NOT_TODAY when dated another day
+     * @throws AppointmentNotBookableStateException when CANCELLED or NO_SHOW (409 appointment-not-bookable-state)
+     */
+    public void requireRecordable(LocalDate today) {
+        Objects.requireNonNull(today, "today");
+        switch (status) {
+            case COMPLETED -> throw new Donation.IntakeRefusedException(Donation.Refusal.ALREADY_RECORDED);
+            case CANCELLED, NO_SHOW -> throw new AppointmentNotBookableStateException(id, status);
+            case BOOKED -> { }
+        }
+        if (!date.equals(today)) {
+            throw new Donation.IntakeRefusedException(Donation.Refusal.NOT_TODAY);
+        }
+    }
+
+    /**
+     * BOOKED to COMPLETED at intake, on the day of the appointment. The slot reference stays and the slot counter is
+     * not touched: the place was taken when booking and stays taken by a donor who came.
+     *
+     * @throws Donation.IntakeRefusedException, AppointmentNotBookableStateException as {@link #requireRecordable}
+     */
+    public void recordDonation(LocalDate today) {
+        requireRecordable(today);
+        status = AppointmentStatus.COMPLETED;
+    }
+
     public boolean isBooked() {
         return status == AppointmentStatus.BOOKED;
     }

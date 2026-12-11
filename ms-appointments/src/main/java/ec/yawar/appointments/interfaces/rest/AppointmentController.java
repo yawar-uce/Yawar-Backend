@@ -2,7 +2,9 @@ package ec.yawar.appointments.interfaces.rest;
 
 import ec.yawar.appointments.application.AppointmentFacade;
 import ec.yawar.appointments.application.AppointmentView;
+import ec.yawar.appointments.application.RecordDonationUseCase;
 import ec.yawar.appointments.domain.AppointmentId;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.appointments.domain.SlotId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -15,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
@@ -38,8 +41,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * The donor's own appointments (HU-03, YAW-239). SecurityConfig lets only the role donor in; the caller is the JWT
  * subject, mapped to a donor by the use case, so every operation is limited to the caller's own appointments (T01):
- * another donor's id answers 404, exactly like an id that does not exist. Staff roles get no access here (the intake
- * list is YAW-240).
+ * another donor's id answers 404, exactly like an id that does not exist. The one staff operation is recording the
+ * donation at intake (role recruitment only, YAW-240), which works on any appointment by id.
  */
 @RestController
 @RequestMapping("/api/v1/appointments")
@@ -55,9 +58,22 @@ class AppointmentController {
     private static final String BASE = "/api/v1/appointments/";
 
     private final AppointmentFacade appointments;
+    private final RecordDonationUseCase intake;
 
-    AppointmentController(AppointmentFacade appointments) {
+    AppointmentController(AppointmentFacade appointments, RecordDonationUseCase intake) {
         this.appointments = appointments;
+        this.intake = intake;
+    }
+
+    /** The recorded donation: identifiers and the instant only. No clinical data, no staff identity. */
+    @Schema(name = "DonationResponse", description = "A donation recorded at intake")
+    record DonationResponse(UUID donationId, UUID appointmentId, UUID donorId, UUID pointId,
+            @Schema(description = "When it was recorded (UTC instant, the database clock)") Instant donatedAt) {
+
+        static DonationResponse from(Donation d) {
+            return new DonationResponse(d.id(), d.appointmentId().value(), d.donorId().value(), d.pointId().value(),
+                    d.donatedAt());
+        }
     }
 
     @PostMapping
@@ -179,6 +195,55 @@ class AppointmentController {
     ResponseEntity<Void> cancel(Authentication authentication, @PathVariable UUID id) {
         appointments.cancel(authentication.getName(), new AppointmentId(id));
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/donation")
+    @Operation(operationId = "recordDonation", summary = "Record the donation at intake (role recruitment)",
+            description = "The donor came: the appointment, which must be BOOKED and dated today by the database clock "
+                    + "(America/Guayaquil), becomes COMPLETED, the donation is stored and `appointments.donation.recorded` "
+                    + "is published (identifiers only, no clinical data). The donor profile must be complete and the "
+                    + "donor eligible today. `Idempotency-Key` is required: a repeat with the same key by the same staff "
+                    + "member returns the stored donation (201 again) and publishes nothing more; the same key repeated "
+                    + "by another staff member answers 409 `donation-already-recorded`; the same key for another "
+                    + "appointment answers 422 `idempotency-key-reused`. The ETag is the version of the appointment after the change.")
+    @ApiResponse(responseCode = "201", description = "Recorded (or the stored result of a repeated request)",
+            headers = @Header(name = HttpHeaders.ETAG, description = "Appointment version", schema = @Schema(type = "string")),
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = DonationResponse.class)))
+    @ApiResponse(responseCode = "400", description = "`idempotency-key-required` (header missing or blank), "
+            + "`idempotency-key-invalid` (not 8 to 64 characters of letters, digits and `. _ : -`) or `invalid-request` "
+            + "(the id is not a UUID)",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body, WWW-Authenticate header",
+            content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token does not have the recruitment role; empty body",
+            content = @Content)
+    @ApiResponse(responseCode = "404", description = "`appointment-not-found`: no such appointment",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "409", description = "`appointment-not-bookable-state` (CANCELLED or NO_SHOW), "
+            + "`donation-already-recorded` (COMPLETED, by another request or by the same key of another staff member) or `donor-not-ready` (the donor profile has "
+            + "not reached this service; `Retry-After: 5`)",
+            headers = @Header(name = HttpHeaders.RETRY_AFTER, description = "Seconds to wait before repeating the request", schema = @Schema(type = "integer", format = "int32")),
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "422", description = "`appointment-not-today` (the appointment is dated another local "
+            + "day), `profile-incomplete` (mandatory donor data missing, HU-03 scenario 3), `not-eligible` "
+            + "(`nextEligibleDate` when known; also a donation recorded here within the minimum interval) or "
+            + "`idempotency-key-reused`",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "503", description = "`busy-try-again`: a lock was not available in time, or deadlocks "
+            + "kept repeating; nothing changed, repeat the same request after `Retry-After` seconds",
+            headers = @Header(name = HttpHeaders.RETRY_AFTER, description = "Seconds to wait before repeating the request", schema = @Schema(type = "integer", format = "int32")),
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    ResponseEntity<DonationResponse> recordDonation(Authentication authentication, @PathVariable UUID id,
+            @Parameter(description = "Client-chosen key (8 to 64 characters of letters, digits and `. _ : -`; a UUID "
+                    + "is fine), the same for every retry of one recording", required = true,
+                    schema = @Schema(type = "string", minLength = 8, maxLength = 64,
+                            pattern = "^[A-Za-z0-9._:-]{8,64}$"))
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey) {
+        requireValidKey(idempotencyKey);
+        RecordDonationUseCase.Recorded recorded = intake.record(authentication.getName(), new AppointmentId(id),
+                idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED).eTag("\"" + recorded.appointmentVersion() + "\"")
+                .body(DonationResponse.from(recorded.donation()));
     }
 
     @GetMapping("/me")

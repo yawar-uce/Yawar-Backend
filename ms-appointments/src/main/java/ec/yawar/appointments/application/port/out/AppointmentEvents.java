@@ -2,6 +2,7 @@ package ec.yawar.appointments.application.port.out;
 
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.CancelReason;
+import ec.yawar.appointments.domain.Donation;
 import ec.yawar.appointments.domain.PointId;
 import ec.yawar.appointments.domain.SlotId;
 import java.time.LocalDate;
@@ -51,4 +52,11 @@ public interface AppointmentEvents {
      * @param moved the appointment as written after the move, with its new version
      */
     void rescheduled(Placement left, Appointment moved);
+
+    /**
+     * A donation was recorded at intake ({@code appointments.donation.recorded}): identifiers, the instant and the
+     * local date only, no clinical data and no staff identity. {@code appointmentVersion} is the version after the
+     * appointment became COMPLETED.
+     */
+    void donationRecorded(Donation donation, long appointmentVersion);
 }
