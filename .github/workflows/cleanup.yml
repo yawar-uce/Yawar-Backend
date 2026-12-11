@@ -1,0 +1,37 @@
+name: cleanup
+
+# Storage of the repository (YAW-227): artifacts and caches older than 7 days and the assets of every release but the
+# newest 5 are deleted every Sunday. Tags and release notes stay. Run it by hand with dry_run to see what would go.
+on:
+  schedule:
+    - cron: '23 7 * * 0'   # Sundays 07:23 UTC (02:23 in Quito)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted, delete nothing
+        type: boolean
+        default: true
+
+permissions:
+  actions: write           # delete artifacts and caches
+  contents: write          # delete release assets
+
+concurrency:
+  group: cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Delete old artifacts, caches and release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP_DAYS: '7'
+          KEEP_RELEASES: '5'
+          KEEP_ARTIFACTS: verified-images
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: .github/scripts/cleanup.sh

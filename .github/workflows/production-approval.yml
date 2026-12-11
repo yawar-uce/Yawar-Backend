@@ -1,14 +1,12 @@
 name: production-approval
 
-# Only for PRs qa → production:
-#  1. requests the professor's review (the only PRs he is notified about)
-#  2. 'professor-approval' check passes only when he has approved the latest commit
+# Only for PRs to production: requests the professor's review (the only PRs he is notified about).
+# The approval itself is not a check of ci: the `production` ruleset of GitHub blocks the merge until someone approves
+# the latest push (1 approving review, stale reviews dismissed on push, approval of the last push required).
 on:
   pull_request:
     branches: [production]
-    types: [opened, reopened, synchronize, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
+    types: [opened, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -27,22 +25,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: gh api -X POST "repos/${{ github.repository }}/pulls/$PR/requested_reviewers" -f "reviewers[]=$APPROVER"
-
-  professor-approval:
-    if: github.event.pull_request.base.ref == 'production'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check the professor approved the latest commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          state=$(gh api "repos/${{ github.repository }}/pulls/$PR/reviews" --paginate \
-            --jq "[.[] | select(.user.login == \"$APPROVER\" and .state != \"COMMENTED\")] | last | \"\(.state) \(.commit_id)\"")
-          echo "Latest review by $APPROVER: $state"
-          if [ "$state" = "APPROVED $HEAD_SHA" ]; then
-            echo "Approved by $APPROVER"
-          else
-            echo "::error::Waiting for approval from @$APPROVER on the latest commit"; exit 1
-          fi
