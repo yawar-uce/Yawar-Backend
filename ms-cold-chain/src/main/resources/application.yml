@@ -61,6 +61,10 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
       properties:
         enable.idempotence: true
+        # kafka-clients 4.x defaults to 5. The ingestor publishes one reading at a time and waits for the ack (the MQTT
+        # message is acknowledged only after it), so lingering would add 5 ms to every reading and cap one replica at
+        # about 170 readings/s. 0 keeps the same semantics: synchronous, at-least-once, per-fridge order.
+        linger.ms: 0
         delivery.timeout.ms: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}
         request.timeout.ms: 4000
         max.block.ms: 3000          # a down broker fails the publish fast instead of hanging a virtual thread for 60 s
