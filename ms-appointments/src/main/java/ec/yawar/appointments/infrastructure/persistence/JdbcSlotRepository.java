@@ -105,9 +105,12 @@ class JdbcSlotRepository implements SlotRepository {
     @Override
     public int deleteFreeFutureNotIn(PointId pointId, Instant from, Collection<SlotId> keep) {
         String keepIds = keep.stream().map(id -> id.value().toString()).collect(Collectors.joining(",", "{", "}"));
-        // "Future" is enforced against the database clock too, whatever the caller passes as from.
+        // "Future" is enforced against the database clock too, whatever the caller passes as from. A slot that any
+        // appointment references (also a CANCELLED one) stays: the appointment keeps its slot_id, a replay of its
+        // booking still finds it, and the slotId of its events names an existing row.
         return jdbc.sql("DELETE FROM slot WHERE point_id = ? AND starts_at >= GREATEST(?::timestamptz, now()) "
-                        + "AND booked = 0 AND NOT (id = ANY (?::uuid[]))")
+                        + "AND booked = 0 AND NOT (id = ANY (?::uuid[])) "
+                        + "AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.slot_id = slot.id)")
                 .params(pointId.value(), utc(from), keepIds)
                 .update();
     }
@@ -116,9 +119,11 @@ class JdbcSlotRepository implements SlotRepository {
     @Transactional
     public int syncRetiredFuture(PointId pointId, Instant from, Collection<SlotId> keep) {
         String keepIds = keep.stream().map(id -> id.value().toString()).collect(Collectors.joining(",", "{", "}"));
-        // "Future" is enforced against the database clock too, whatever the caller passes as from.
+        // "Future" is enforced against the database clock too, whatever the caller passes as from. Whatever future
+        // slot is still there and not produced is retired: it has bookings, or only appointments that were cancelled
+        // (the delete keeps those rows), and in neither case may it be offered again.
         int retired = jdbc.sql("UPDATE slot SET retired = true, version = version + 1 WHERE point_id = ? "
-                        + "AND starts_at >= GREATEST(?::timestamptz, now()) AND booked > 0 AND NOT retired "
+                        + "AND starts_at >= GREATEST(?::timestamptz, now()) AND NOT retired "
                         + "AND NOT (id = ANY (?::uuid[]))")
                 .params(pointId.value(), utc(from), keepIds).update();
         int revived = jdbc.sql("UPDATE slot SET retired = false, version = version + 1 WHERE point_id = ? "

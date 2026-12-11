@@ -3,6 +3,8 @@ package ec.yawar.appointments.application.port.out;
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.AppointmentId;
 import ec.yawar.appointments.domain.DonorId;
+import ec.yawar.appointments.domain.PointId;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -21,6 +23,18 @@ public interface AppointmentRepository {
      * committed. Lock order of the service: appointment, then point (share), then slots in id order.
      */
     Optional<Appointment> findOwnedForUpdate(AppointmentId id, DonorId owner);
+
+    /**
+     * Reads and row-locks ({@code FOR UPDATE}, in id order) the BOOKED appointments of the point whose slot has not
+     * started according to the database clock, until the transaction ends. Used when the point is closed (RN-04), after
+     * its row was updated: a booking that committed before the close is listed, and one that starts after it fails on
+     * the closed point, so none is left behind. A row that changed while waiting for its lock (cancelled by the
+     * donor, moved to another point) is re-checked by the database and left out.
+     *
+     * <p>This takes the point first and the appointments after it, the opposite of cancel and reschedule (appointment,
+     * then point), so a deadlock with them is possible and the caller must be run with the bounded retry.
+     */
+    List<Appointment> lockFutureBookedOfPoint(PointId pointId);
 
     /**
      * Takes the transaction-scoped advisory lock of (donor, Idempotency-Key), held until the transaction ends. A

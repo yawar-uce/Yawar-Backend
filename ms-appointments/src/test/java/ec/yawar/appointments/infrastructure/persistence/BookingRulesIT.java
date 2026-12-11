@@ -316,7 +316,8 @@ class BookingRulesIT extends AbstractBookingIT {
         jdbc.sql("UPDATE appointment SET status = 'NO_SHOW' WHERE id = ?").param(first.getId().value()).update();
 
         // Same local day, other UTC day: refused.
-        assertThatThrownBy(() -> booking.book(user, morningDay0.id(), key())).isInstanceOf(AlreadyBookedException.class);
+        assertThatThrownBy(() -> booking.book(user, morningDay0.id(), key()))
+                .isInstanceOf(AlreadyBookedException.class);
         // Other local day, same UTC day as the first one: allowed.
         Appointment second = booking.book(user, nightDay1.id(), key());
 
@@ -413,17 +414,20 @@ class BookingRulesIT extends AbstractBookingIT {
     }
 
     @Test
-    void aFreeFutureSlotOfCancelledAppointmentsCanBeDeletedAndTheAppointmentKeepsItsRecord() {
+    void aFreeFutureSlotOfCancelledAppointmentsIsKeptSoTheAppointmentKeepsItsSlot() {
         Slot slot = slot(0, 2);
+        Slot unused = slot(1, 2);
         String user = donor();
         Appointment appointment = booking.book(user, slot.id(), key());
         booking.cancel(user, appointment.getId());
 
         int deleted = slots.deleteFreeFutureNotIn(point.getId(), T0.minusSeconds(3600), List.of());
 
-        assertThat(deleted).isEqualTo(1);
+        assertThat(deleted).as("only the slot nobody ever booked").isEqualTo(1);
+        assertThat(slots.findById(unused.id())).isEmpty();
+        assertThat(slots.findById(slot.id())).isPresent();
         Appointment stored = appointments.findById(appointment.getId()).orElseThrow();
-        assertThat(stored.getSlotId()).isNull();
+        assertThat(stored.getSlotId()).isEqualTo(slot.id());
         assertThat(stored.getPointId()).isEqualTo(point.getId());
         assertThat(stored.getStartsAt()).isEqualTo(slot.startsAt());
         assertThat(stored.getStatus()).isEqualTo(AppointmentStatus.CANCELLED);

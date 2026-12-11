@@ -13,7 +13,8 @@ import lombok.Getter;
  * <p>The aggregate only knows its own transitions. Whether the slot still has a place is decided by the database
  * (conditional UPDATE of the slot, ADR-048), and whether the donor has another active appointment by the partial
  * unique indexes, so neither is checked in memory. {@code slotId} is null only when the slot row of a CANCELLED
- * appointment was deleted later; the point and start time stay on the appointment.
+ * appointment was deleted outside the service (an edit or a close keeps the slots that appointments reference); the
+ * point and start time stay on the appointment.
  */
 @Getter
 public class Appointment {

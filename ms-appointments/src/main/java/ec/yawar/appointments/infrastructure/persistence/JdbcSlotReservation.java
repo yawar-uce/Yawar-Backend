@@ -26,8 +26,8 @@ class JdbcSlotReservation implements SlotReservation {
         this.jdbc = jdbc;
     }
 
-    /** What the follow-up read of a failed reservation finds. */
-    private record Diagnosis(boolean pointActive, boolean started, boolean full) {
+    /** What the follow-up read of a failed reservation finds in the slot row. */
+    private record Diagnosis(boolean started, boolean full) {
     }
 
     @Override
@@ -50,21 +50,23 @@ class JdbcSlotReservation implements SlotReservation {
         if (updated == 1) {
             return Outcome.RESERVED;
         }
-        return jdbc.sql("SELECT p.status = 'ACTIVE' AS point_active, s.starts_at <= now() AS started, "
-                        + "(s.booked >= s.capacity OR s.retired) AS full FROM slot s JOIN donation_point p ON p.id = s.point_id "
-                        + "WHERE s.id = ?")
+        // The point is read by the id found at the start, not through the slot: when the point was closed meanwhile
+        // and its free slot deleted with it, the answer is still "point closed", not "slot not found".
+        boolean pointActive = jdbc.sql("SELECT status = 'ACTIVE' FROM donation_point WHERE id = ?")
+                .param(pointId.get()).query(Boolean.class).optional().orElse(false);
+        if (!pointActive) {
+            return Outcome.POINT_CLOSED;
+        }
+        return jdbc.sql("SELECT starts_at <= now() AS started, (booked >= capacity OR retired) AS full "
+                        + "FROM slot WHERE id = ?")
                 .param(slotId.value())
-                .query((rs, n) -> new Diagnosis(rs.getBoolean("point_active"), rs.getBoolean("started"),
-                        rs.getBoolean("full")))
+                .query((rs, n) -> new Diagnosis(rs.getBoolean("started"), rs.getBoolean("full")))
                 .optional()
                 .map(JdbcSlotReservation::outcomeOf)
                 .orElse(Outcome.SLOT_NOT_FOUND);
     }
 
     private static Outcome outcomeOf(Diagnosis d) {
-        if (!d.pointActive()) {
-            return Outcome.POINT_CLOSED;
-        }
         if (d.started()) {
             return Outcome.SLOT_IN_PAST;
         }

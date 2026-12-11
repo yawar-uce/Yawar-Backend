@@ -13,6 +13,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
@@ -47,6 +48,16 @@ class JdbcAppointmentRepository implements AppointmentRepository {
         // Both columns in the WHERE: a foreign appointment matches nothing, so it is never locked by a stranger.
         return jdbc.sql("SELECT " + COLUMNS + " FROM appointment WHERE id = ? AND donor_id = ? FOR UPDATE")
                 .params(id.value(), owner.value()).query((rs, n) -> map(rs)).optional();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Appointment> lockFutureBookedOfPoint(PointId pointId) {
+        // now() is the start of this transaction, the instant databaseNow() returns: "future" means the same here and
+        // in Appointment.cancel. ORDER BY id makes two transactions that lock several rows take them in one order.
+        return jdbc.sql("SELECT " + COLUMNS + " FROM appointment WHERE point_id = ? AND status = 'BOOKED' "
+                        + "AND starts_at > now() ORDER BY id FOR UPDATE")
+                .param(pointId.value()).query((rs, n) -> map(rs)).list();
     }
 
     @Override

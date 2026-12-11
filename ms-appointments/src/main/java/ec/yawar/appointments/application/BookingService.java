@@ -9,7 +9,6 @@ import ec.yawar.appointments.application.port.out.EligibilityRepository;
 import ec.yawar.appointments.application.port.out.SlotRepository;
 import ec.yawar.appointments.application.port.out.SlotReservation;
 import ec.yawar.appointments.application.port.out.TransactionFailureClassifier;
-import ec.yawar.appointments.application.port.out.TransactionFailureClassifier.Kind;
 import ec.yawar.appointments.domain.AlreadyBookedException;
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.AppointmentId;
@@ -25,20 +24,15 @@ import ec.yawar.appointments.domain.Slot;
 import ec.yawar.appointments.domain.SlotFullException;
 import ec.yawar.appointments.domain.SlotId;
 import ec.yawar.appointments.domain.SlotInPastException;
-import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionOperations;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Book, cancel and reschedule an appointment (HU-03, ADR-048). Each operation is one short database transaction with
@@ -48,12 +42,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  * after a deadlock or serialization failure must start from a clean transaction, and a failed attempt must not
  * poison an outer one.
  *
- * <p>Lock order everywhere: appointment row, then point rows (share), then slot rows in id order. A transaction that
- * fails with a retryable failure (serialization failure, deadlock) is run again from the start, at most
- * {@value #MAX_ATTEMPTS} attempts in total with a short random pause, and counted in
- * {@code yawar.appointments.tx.retries}. A lock that is not available within the lock timeout ends the operation
- * with {@link BusyTryAgainException} (nothing changed; the API answers 503 with Retry-After); so does a retryable
- * failure that is still there after the last attempt.
+ * <p>Lock order here: appointment row, then point rows (share), then slot rows in id order. Closing a point
+ * ({@link UpdatePointUseCase}, RN-04) takes the point first and its appointments after it, the opposite order, so it
+ * runs with the same retry. A transaction that fails with a retryable failure (serialization failure, deadlock) is
+ * run again from the start, at most {@value #MAX_ATTEMPTS} attempts in total with a short random pause, and counted
+ * in {@code yawar.appointments.tx.retries} (see {@link RetryingTransaction}). A lock that is not available within
+ * the lock timeout ends the operation with {@link BusyTryAgainException} (nothing changed; the API answers 503 with
+ * Retry-After); so does a retryable failure that is still there after the last attempt.
  *
  * <p>Callers are identified by the Keycloak subject; the donor is found through the local eligibility projection
  * (never by asking ms-donors). An unknown caller gets {@link DonorNotReadyException} when booking, and "not found"
@@ -77,24 +72,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class BookingService {
 
-    static final int MAX_ATTEMPTS = 3;
+    static final int MAX_ATTEMPTS = RetryingTransaction.MAX_ATTEMPTS;
 
-    private final TransactionOperations tx;
+    private final RetryingTransaction retrying;
     private final EligibilityRepository eligibilities;
     private final AppointmentRepository appointments;
     private final SlotRepository slots;
     private final SlotReservation reservation;
     private final AppointmentEvents events;
-    private final TransactionFailureClassifier failures;
     private final Clock clock;
     private final EligibilitySpecification eligibilityRule = new EligibilitySpecification();
-    private final Counter retries;
 
     @Autowired
     public BookingService(PlatformTransactionManager transactionManager, EligibilityRepository eligibilities,
             AppointmentRepository appointments, SlotRepository slots, SlotReservation reservation,
             AppointmentEvents events, TransactionFailureClassifier failures, Clock clock, MeterRegistry meters) {
-        this(requiresNew(transactionManager), eligibilities, appointments, slots, reservation, events, failures,
+        this(RetryingTransaction.requiresNew(transactionManager), eligibilities, appointments, slots, reservation,
+                events, failures,
                 clock, meters);
     }
 
@@ -102,23 +96,13 @@ public class BookingService {
     BookingService(TransactionOperations tx, EligibilityRepository eligibilities, AppointmentRepository appointments,
             SlotRepository slots, SlotReservation reservation, AppointmentEvents events,
             TransactionFailureClassifier failures, Clock clock, MeterRegistry meters) {
-        this.tx = tx;
+        this.retrying = new RetryingTransaction(tx, failures, meters);
         this.eligibilities = eligibilities;
         this.appointments = appointments;
         this.slots = slots;
         this.reservation = reservation;
         this.events = events;
-        this.failures = failures;
         this.clock = clock;
-        this.retries = Counter.builder("yawar.appointments.tx.retries")
-                .description("Booking transactions repeated after a serialization failure or a deadlock")
-                .register(meters);
-    }
-
-    private static TransactionOperations requiresNew(PlatformTransactionManager transactionManager) {
-        TransactionTemplate template = new TransactionTemplate(transactionManager);
-        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        return template;
     }
 
     /**
@@ -146,7 +130,7 @@ public class BookingService {
      */
     public Appointment book(String userId, SlotId slotId, String idempotencyKey) {
         try {
-            return inTransaction(() -> doBook(userId, slotId, idempotencyKey));
+            return retrying.run(() -> doBook(userId, slotId, idempotencyKey));
         } catch (DuplicateIdempotencyKeyException | AlreadyBookedException lostRace) {
             // Another transaction with the same key committed first; our attempt (and its place) was rolled back.
             // The database may report that race either as the duplicate key or, when the other row got in between
@@ -168,7 +152,7 @@ public class BookingService {
      * @throws AppointmentNotBookableStateException when COMPLETED or NO_SHOW
      */
     public Appointment cancel(String userId, AppointmentId id) {
-        return inTransaction(() -> {
+        return retrying.run(() -> {
             Appointment appointment = lockOwned(userId, id);
             if (appointment.isBooked()) {
                 // Appointment, then point (share), then slot: a cancel racing a point edit waits for it (or the other
@@ -197,7 +181,7 @@ public class BookingService {
      * @throws SlotInPastException when the current slot, or the target, has started (422)
      */
     public Appointment reschedule(String userId, AppointmentId id, SlotId targetSlot, long expectedVersion) {
-        return inTransaction(() -> {
+        return retrying.run(() -> {
             Appointment appointment = lockOwned(userId, id);
             if (appointment.getVersion() != expectedVersion) {
                 throw new StaleAppointmentVersionException(id);
@@ -280,37 +264,5 @@ public class BookingService {
         DonorId donor = eligibilities.findByUserId(userId).map(Eligibility::donorId)
                 .orElseThrow(() -> new AppointmentNotFoundException(id));
         return appointments.findOwnedForUpdate(id, donor).orElseThrow(() -> new AppointmentNotFoundException(id));
-    }
-
-    private <T> T inTransaction(Supplier<T> work) {
-        for (int attempt = 1;; attempt++) {
-            try {
-                return tx.execute(status -> work.get());
-            } catch (RuntimeException e) {
-                Kind kind = failures.classify(e);
-                if (kind == Kind.LOCK_TIMEOUT) {
-                    throw new BusyTryAgainException(e);
-                }
-                if (kind != Kind.RETRYABLE) {
-                    throw e;
-                }
-                if (attempt >= MAX_ATTEMPTS) {
-                    // Still deadlocking or failing to serialize after the last attempt: nothing changed, so the
-                    // caller may repeat the request (503 with Retry-After), exactly as for a lock timeout.
-                    throw new BusyTryAgainException(e);
-                }
-                retries.increment();
-                pause(attempt);
-            }
-        }
-    }
-
-    private static void pause(int attempt) {
-        try {
-            Thread.sleep(ThreadLocalRandom.current().nextLong(5, 25) * attempt);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while retrying a transaction", ie);
-        }
     }
 }

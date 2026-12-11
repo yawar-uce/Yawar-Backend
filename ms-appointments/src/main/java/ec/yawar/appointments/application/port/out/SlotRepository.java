@@ -45,9 +45,11 @@ public interface SlotRepository {
     int upsertFreeFuture(Collection<Slot> slots);
 
     /**
-     * Deletes future slots of the point (starting at or after {@code from}, and never in the past of the database clock) that have no bookings and whose id is not
-     * in {@code keep} (the regenerated set), after a point edit. Slots with bookings are kept and their appointments
-     * honoured (ADR-048, "Editing a point").
+     * Deletes future slots of the point (starting at or after {@code from}, and never in the past of the database
+     * clock) that have no bookings, that no appointment references (whatever its status) and whose id is not in
+     * {@code keep} (the regenerated set), after a point edit or a close. Slots with bookings are kept and their
+     * appointments honoured; so are slots that only cancelled appointments point at, so those keep their
+     * {@code slotId} (ADR-048, "Editing a point").
      *
      * @return the number of slots deleted
      */
@@ -55,8 +57,9 @@ public interface SlotRepository {
 
     /**
      * Edit path, after {@link #deleteFreeFutureNotIn}: marks as retired every future slot of the point (starting at or
-     * after {@code from}, and never in the past of the database clock) that still has bookings and is not in
-     * {@code keep}, the set the new schedule produces; and clears the mark of a retired slot that is in {@code keep}
+     * after {@code from}, and never in the past of the database clock) that is still there and not in {@code keep},
+     * the set the new schedule produces (it has bookings, or appointments that were cancelled); and clears the mark
+     * of a retired slot that is in {@code keep}
      * again. A retired slot is not listed, takes no new place (booking or reschedule into it) and keeps honouring the
      * appointments it already has: they can be cancelled or moved out. Runs in the caller's transaction, after the
      * point row was updated, so a booking either committed before the edit (and is counted here) or waits for it.

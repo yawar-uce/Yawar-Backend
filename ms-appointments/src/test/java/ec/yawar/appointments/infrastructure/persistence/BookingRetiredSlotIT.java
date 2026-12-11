@@ -153,18 +153,41 @@ class BookingRetiredSlotIT extends AbstractBookingIT {
     }
 
     @Test
-    void aRetiredSlotWhoseLastAppointmentIsCancelledIsDeletedByTheNextEdit() {
+    void aRetiredSlotWhoseLastAppointmentIsCancelledIsKeptByTheNextEditAndStaysRetired() {
         RetiredScenario s = morningSlotWithABookingThenScheduleMovesToTheAfternoon();
         booking.cancel(s.holder(), s.held().getId());
-        assertThat(slots.findById(s.retired().id())).isPresent(); // retired and empty, but only an edit removes it
+        assertThat(slots.findById(s.retired().id())).isPresent(); // retired and empty
         assertThat(booked(s.retired())).isZero();
 
         edit(schedule(14, 18));
 
-        assertThat(slots.findById(s.retired().id())).isEmpty();
+        // The cancelled appointment still references the slot, so the edit does not delete it (the appointment keeps
+        // its slotId); it stays retired, so it is still not offered.
+        assertThat(slots.findById(s.retired().id())).isPresent();
+        assertThat(retired(s.retired())).isTrue();
+        assertThat(slots.findFree(point.getId(), T0, T0.plusSeconds(86400))).extracting(Slot::id)
+                .doesNotContain(s.retired().id());
         Appointment stored = appointments.findById(s.held().getId()).orElseThrow();
         assertThat(stored.getStatus()).isEqualTo(AppointmentStatus.CANCELLED);
-        assertThat(stored.getSlotId()).isNull(); // the appointment keeps its record without the slot
+        assertThat(stored.getSlotId()).isEqualTo(s.retired().id());
+    }
+
+    @Test
+    void aFreeSlotWithOnlyACancelledAppointmentThatTheScheduleNoLongerProducesIsRetiredNotOffered() {
+        edit(schedule(8, 12));
+        Slot slot = generatedSlotAt(T0);
+        String user = donor();
+        Appointment appointment = booking.book(user, slot.id(), key());
+        booking.cancel(user, appointment.getId());
+        assertThat(booked(slot)).isZero();
+
+        edit(schedule(14, 18));
+
+        assertThat(slots.findById(slot.id())).isPresent();
+        assertThat(retired(slot)).isTrue();
+        assertThat(slots.findFree(point.getId(), T0, T0.plusSeconds(86400))).extracting(Slot::id)
+                .doesNotContain(slot.id());
+        assertThatThrownBy(() -> booking.book(donor(), slot.id(), key())).isInstanceOf(SlotFullException.class);
     }
 
     @Test
