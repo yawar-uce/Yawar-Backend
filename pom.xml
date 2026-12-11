@@ -25,6 +25,7 @@
         <module>ms-donors</module>
         <module>ms-appointments</module>
         <module>ms-cold-chain</module>
+        <module>coldchain-simulator</module>
     </modules>
 
     <profiles>
