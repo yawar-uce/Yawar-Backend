@@ -372,22 +372,7 @@ jobs:
         if: ${{ github.ref_name == 'qa' }}
         run: make load PROFILE=gate ENV_FILE=deploy/local/qa.env
 
-      # V-05 (100 users) and the limit of the node: reported, they do not block the promotion.
-      - name: Load test (100 users)
-        id: load100
-        if: ${{ github.ref_name == 'qa' }}
-        continue-on-error: true
-        run: |
-          mv load-tests/results load-tests/results.gate
-          make load PROFILE=load ENV_FILE=deploy/local/qa.env
-
-      - name: Stress test (up to 300 users)
-        id: stress
-        if: ${{ github.ref_name == 'qa' }}
-        continue-on-error: true
-        run: |
-          mv load-tests/results load-tests/results.load
-          make load PROFILE=stress ENV_FILE=deploy/local/qa.env
+      # The 100-user, stress and throughput tests are not part of the deployment: stress.yml runs them by hand.
 
       # Waits for the outbox of ms-donors (up to 15 minutes), empties the queue and only then starts n8n.
       - name: Resume the donor notifications
@@ -438,8 +423,6 @@ jobs:
           URL: ${{ steps.infra.outputs.public_url }}
           IP: ${{ steps.infra.outputs.public_ips }}
           HOST: ${{ vars.PUBLIC_HOST }}
-          LOAD100: ${{ steps.load100.outcome }}
-          STRESS: ${{ steps.stress.outcome }}
           RESULT: ${{ job.status }}
         run: |
           {
@@ -453,6 +436,4 @@ jobs:
               echo "| DNS for a domain (YAW-230) | ${HOST:-<domain>}: one A record per IP: ${IP} |"
             fi
             echo "| Commit | \`$GITHUB_SHA\` |"
-            if [ "$ENVIRONMENT" = qa ] && [ -n "$LOAD100" ]; then echo "| Load test, 100 users (not blocking) | $LOAD100 |"; fi
-            if [ "$ENVIRONMENT" = qa ] && [ -n "$STRESS" ]; then echo "| Stress test (not blocking) | $STRESS |"; fi
           } >> "$GITHUB_STEP_SUMMARY"

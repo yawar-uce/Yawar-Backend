@@ -71,5 +71,19 @@ eq "release-ci.yml: the Maven reports are copied for unit, functional and e2e" "
 eq "release-ci.yml: the load report is the k6 one, with a case per threshold" 1 "$(count 'cp load-tests/results/junit.xml reports/load-junit.xml' <"$rel")"
 eq "release-ci.yml: load runs the gate profile" 1 "$(count 'make load PROFILE=gate' <"$rel")"
 
+# --- the stress tests are apart from the deployment ---
+dep=$scripts/../workflows/deploy.yml
+str=$scripts/../workflows/stress.yml
+eq "deploy.yml: only the 50-user load gate runs in the deployment" "1 0 0" \
+  "$(count 'make load PROFILE=gate' <"$dep") $(count 'PROFILE=stress' <"$dep") $(count 'PROFILE=load' <"$dep")"
+eq "stress.yml: it only runs by hand, from qa" "1 0 1" \
+  "$(count 'workflow_dispatch:' <"$str") $(grep -cE '^  (push|pull_request|schedule|workflow_run):' "$str" || true) $(count "if: \${{ github.ref_name == 'qa' }}" <"$str")"
+eq "stress.yml: it refuses to start while a deployment to qa runs, and pauses and resumes the notifications" "1 1 1" \
+  "$(count 'No deployment is running' <"$str") $(count 'ACTION=pause' <"$str") $(count 'ACTION=resume' <"$str")"
+eq "stress.yml: it runs the profile that was chosen and applies no infrastructure" "1 0" \
+  "$(count 'make load PROFILE="$PROFILE"' <"$str") $(count 'tf apply' <"$str")"
+eq "no workflow or ruleset requires the stress workflow" 0 \
+  "$(grep -rlE 'stress\.yml' "$scripts/../workflows/ci.yml" "$scripts/../workflows/release-ci.yml" "$scripts/../workflows/branch-guard.yml" "$scripts/../rulesets" 2>/dev/null | wc -l)"
+
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "A test job of a part is never green without tests."
