@@ -20,3 +20,8 @@ dependencies:
     alias: ms-donors
     version: 0.1.0
     repository: file://../yawar-service
+  - name: yawar-service
+    alias: ms-appointments
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-appointments.enabled     # off until its database and Secret exist in the cluster (README.md)

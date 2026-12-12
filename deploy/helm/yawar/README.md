@@ -11,6 +11,7 @@ namespace per environment.
 |---|---|---|
 | `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit for Keycloak, one replica of everything; n8n sends real email (Secret `n8n-smtp`) |
 | `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, real email: Keycloak from the Secret `keycloak-smtp` |
+| (all) `ms-appointments` | same namespace | `ms-appointments.enabled: false` in `values.yaml` (YAW-237): the Deployment is not rendered. Before enabling it, the cluster needs `appointments_db` and its owner role in PostgreSQL (the init script only runs on an empty volume) and the Secret `ms-appointments-secrets` (`APPOINTMENTS_DB_URL`, `_USER`, `_PASSWORD`, `RABBITMQ_*`, `CONFIG_SERVER_*`, `EUREKA_*`), which `create-secrets.sh` does not create yet |
 | `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n, no observability |
 
 ## Required values

@@ -15,6 +15,10 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | Path | Access | Goes to |
 |---|---|---|
 | `/api/v1/donors/**` | role `donor` | `lb://ms-donors`, path unchanged (no StripPrefix), `Authorization` forwarded unchanged |
+| `GET /api/v1/donation-points`, `GET /api/v1/donation-points/{id}` | any valid token | `lb://ms-appointments`, same rules as ms-donors |
+| `POST /api/v1/donation-points`, `PUT /api/v1/donation-points/{id}` | role `recruitment` or `administrator` | `lb://ms-appointments` |
+| `POST /api/v1/appointments`, `GET /api/v1/appointments/me`, `GET`, `PUT`, `DELETE /api/v1/appointments/{id}` | role `donor` | `lb://ms-appointments` |
+| `POST /api/v1/appointments/{id}/donation`, `GET /api/v1/appointments?pointId&date` | role `recruitment` only (not `administrator`) | `lb://ms-appointments` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |
 | anything else | denied (401 without a token, 403 with one) | - |
@@ -28,7 +32,8 @@ one `hasRole` line in `SecurityConfig`, plus a fallback mapping in `FallbackCont
 | 401 | no token, malformed, bad signature, expired (30 s skew), wrong issuer or audience `yawar-api` | `WWW-Authenticate: Bearer` (no token) or `Bearer error="invalid_token"` |
 | 403 | valid token without the role, or path not allowed | - |
 | 429 | more than 60 requests/minute for the user | `X-RateLimit-Remaining`, `-Replenish-Rate`, `-Burst-Capacity`, `-Requested-Tokens`, `Retry-After` |
-| 503 | ms-donors answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
+| 503 | ms-donors or ms-appointments answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
+| 503 | the route's bulkhead is full (more calls in flight than its limit, see Bulkhead; the service is not at fault) | `Retry-After: 1` |
 
 The body carries `status`, `title`, `detail`, `instance` and the `correlationId`. The reason a token failed is
 never revealed. Every response, errors included, has an `X-Correlation-Id`.
@@ -48,12 +53,62 @@ bucket of the same size instead (YAW-DOC-07 §9.5). While Redis is down every po
 limit is up to `replicas x 60`. Redis is **not** part of readiness. Metric `yawar.gateway.ratelimit.fallback`.
 
 ## Circuit breaker
-Instance `ms-donors`: 20-call window, opens at 50 % failures, stays open 30 s, 3 trial calls; time limit 2 s,
-connect timeout 1 s, response timeout 2 s. Responses 500/502/503/504 count as failures. The fallback is
+One instance per service (`ms-donors`, `ms-appointments`, same limits): 20-call window, opens at 50 % failures, stays
+open 30 s, 3 trial calls; time limit 2 s, connect timeout 1 s, response timeout 2 s. Only the responses 502/503/504
+(`statusCodes: 502,503,504` of the route filter) and timeouts count as failures and get the fallback; a 500 of a
+service is not a failure of the circuit and passes through with its own problem+json. The fallback is
 `503 + Retry-After: 30` (no stale data: there is nothing safe to serve for donor profiles). No retry filter: POSTs
 are not idempotent, and a retried request would be counted against the user's rate limit.
-Only 502/503/504 and timeouts count as failures and get the fallback; a 500 of ms-donors passes through with its
-own problem+json. `Retry-After: 30` is sent only when the circuit is open.
+`Retry-After: 30` is sent only when the circuit is open.
+
+### Bulkhead (calls in flight per route)
+Spring Cloud CircuitBreaker wraps every route in a semaphore bulkhead and, unless it is configured, gives it the
+Resilience4j default of **25 concurrent calls** (`enableSemaphoreDefaultBulkhead=false` does not remove it). With
+that, 26 simultaneous requests were enough to get rejections, the rejections counted as failures of the service and the
+circuit opened for 30 s for everybody (found by the k6 last-place test, YAW-48/239). `ResilienceConfig` now sets the
+bulkhead explicitly:
+
+| Property (`yawar.gateway.circuit-breaker.`) | Default | Meaning |
+|---|---|---|
+| `max-concurrent-calls` (env `GATEWAY_BULKHEAD_DEFAULT`) | 200 | default of every route without its own limit: the gateway's memory guard |
+| `max-concurrent-calls-by-service.ms-donors` (env `GATEWAY_BULKHEAD_MS_DONORS`) | 50 | calls in flight to ms-donors before the next one is rejected |
+| `max-concurrent-calls-by-service.ms-appointments` (env `GATEWAY_BULKHEAD_MS_APPOINTMENTS`) | 50 | the same for ms-appointments |
+| `bulkhead-max-wait` | 0s | must stay 0: a non-zero value stops the startup (see below) |
+| `bulkhead-retry-after` | 1s | `Retry-After` of the rejection (whole seconds, at least 1) |
+
+**All limits are per route and per gateway replica**, not shared: production runs 2 gateway replicas, so a service can
+see up to twice the value in flight. The bulkhead has to shed load in the gateway, before the service, instead of
+queueing the calls there. A service runs on virtual threads, takes a database connection from a Hikari pool of 10 and
+waits at most 2 s for it, and the gateway's 2 s time limit ends every call. A call beyond the pool therefore only waits
+for a connection, so the limit is sized from the pool, not from the gateway:
+
+    limit = service replicas x Hikari pool x small factor = 2 x 10 x 2.5 = 50   (ms-donors and ms-appointments)
+
+2 is the number of replicas of a service in production, 10 the Hikari pool (`maximum-pool-size`), 2.5 the factor: the
+calls in flight may be two and a half times the connections available, because most calls hold a connection for a few
+milliseconds, not the 2 s of the time limit. Across the 2 gateway replicas that is up to 100 calls toward 20
+connections (an estimate, not a measurement under load). In qa (1 replica of the service, 10 connections) the
+same 50 is five times the pool; set `GATEWAY_BULKHEAD_MS_DONORS` / `GATEWAY_BULKHEAD_MS_APPOINTMENTS` per environment
+(for the Helm chart as `env` values of the `api-gateway` release; this chart does not set them yet, so the defaults
+above apply) if a service or a pool changes. The 200 default is not a capacity figure: it only bounds the memory of
+the gateway for a route nobody sized. Each route gets the default through `configureDefault`, so a route added later
+(`ms-cold-chain`) never falls back to the library's 25; a name in `max-concurrent-calls-by-service` that is not a route
+id stops the startup, and so does a non-zero `bulkhead-max-wait`: Resilience4j's reactive bulkhead blocks the Netty
+event loop while it waits, so a full bulkhead must reject at once.
+
+Every rejection increments the Micrometer counter `yawar.gateway.bulkhead.rejected{service}` (the route id), the same
+way as `yawar.gateway.ratelimit.fallback` counts the limiter's fallbacks: alert on its rate, not on the circuit.
+**The per-user rate limiter runs before the breaker and the bulkhead**, so a rejected attempt still consumes one token of
+the user's 60 requests/minute; a client that gets the 503 should retry after `Retry-After` **with jitter** instead of in
+a loop, or it exhausts its own quota and gets 429.
+
+A call rejected by a full bulkhead says nothing about the service: `BulkheadFullException` is **ignored** by the circuit
+breaker (neither failure nor success), so the circuit stays closed. The answer is `503` problem+json ("Too many requests
+are being processed...") with `Retry-After: 1` and the `correlationId`. 503 and not 429 because 429 means "this user
+used up their own 60 requests/minute" (`Retry-After` = refill time, the client must slow down), while here the route
+is saturated by everybody and the next attempt may well fit: it is the same retry-soon semantics as the other 503
+of the gateway, with a short `Retry-After` instead of the 30 s of an open circuit.
+
 The Keycloak fallback is the JWKS cache (`ThrottledJwkSource`): tokens signed with a cached key keep validating while
 Keycloak is down. The key set is refetched at most once per 30 s when a token names an unknown `kid` (Spring's
 default would refetch per request, letting anyone hammer Keycloak) and once per 5 min; the fetch has a 1 s connect /
@@ -147,5 +202,5 @@ cd api-gateway && ./mvnw verify       # standalone; tests need Docker (Redis con
 ```
 Unit tests (`*Test`): role converter, token validators, key resolver, local bucket, resilient limiter, problem
 handlers, correlation filter. Integration tests (`*IT`, WireMock for the Keycloak JWKS and for ms-donors, real Redis
-by Testcontainers): `JwtValidationIT`, `RbacIT`, `RateLimitIT`, `AnonymousRateLimitIT`, `RateLimitRedisDownIT`, `ServiceErrorPassThroughIT`, `CircuitBreakerIT`,
+by Testcontainers): `JwtValidationIT`, `RbacIT`, `RateLimitIT`, `AnonymousRateLimitIT`, `RateLimitRedisDownIT`, `ServiceErrorPassThroughIT`, `CircuitBreakerIT`, `BulkheadFullIT`, `BulkheadDefaultIT`, `BulkheadLibraryDefaultControlIT`,
 `SlowServiceIT`, `CorsIT`, `TracingIT`.

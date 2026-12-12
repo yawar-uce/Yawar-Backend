@@ -6,6 +6,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
@@ -48,7 +49,9 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
 
         final E2eConfig config = E2eConfig.fromEnvironment();
         private final KeycloakAdmin keycloak = new KeycloakAdmin(config);
-        private final List<String> userIds = new ArrayList<>();
+        private final List<String> userIds = Collections.synchronizedList(new ArrayList<>());
+        private final String secret = random();
+        private Account recruitment;
         private String clientId;
         private boolean closed;
 
@@ -59,7 +62,6 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
 
         Stack() {
             try {
-                String secret = random();
                 clientId = keycloak.createClient(secret);
                 this.donorToken = login(secret);
                 this.noDonorToken = loginWithoutDonorRole(secret);
@@ -72,6 +74,48 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
 
         public String gateway() {
             return config.gatewayUrl();
+        }
+
+        /** A user of this run, with a token on demand (tokens last minutes; long flows ask for a new one). */
+        public final class Account {
+            public final String id;
+            public final String email;
+            private final String password;
+
+            private Account(String id, String email, String password) {
+                this.id = id;
+                this.email = email;
+                this.password = password;
+            }
+
+            /** A fresh access token (password grant on the test client). */
+            public String token() {
+                return keycloak.token(secret, email, password);
+            }
+        }
+
+        /** A new donor (role donor, verified, consent accepted) with a random name and password; deleted at the end. */
+        public Account newDonor() {
+            return newAccount("e2e-donor-", null);
+        }
+
+        /** The staff account of the run: the donor defaults plus the realm role {@code recruitment}. Created once. */
+        public synchronized Account recruitment() {
+            if (recruitment == null) {
+                recruitment = newAccount("e2e-staff-", "recruitment");
+            }
+            return recruitment;
+        }
+
+        private Account newAccount(String prefix, String realmRole) {
+            String email = prefix + random().substring(0, 10) + "@example.test";
+            String password = "E2e-" + random();
+            String id = keycloak.createUser(email, password);
+            userIds.add(id);
+            if (realmRole != null) {
+                keycloak.assignRealmRole(id, realmRole);
+            }
+            return new Account(id, email, password);
         }
 
         private String login(String secret) {

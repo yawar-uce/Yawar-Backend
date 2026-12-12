@@ -48,6 +48,32 @@ protocol mappers and default scopes **copied from `yawar-web` at run time** (API
 | `e2e_gateway_corsPreflightFromUnknownOrigin_rejected` | other origin -> 403, no `Access-Control-Allow-Origin` |
 | `e2e_gateway_unknownRoute_isDenied` | `/api/v1/does-not-exist` -> 401 without token, 403 with a donor token. `/fallback/**` -> 403 from the gateway; behind an Ingress (`KEYCLOAK_URL` below `GATEWAY_URL`, as in qa) it is the web app that answers (200 HTML), because only `/api`, `/ws` and `/auth` leave the web |
 
+ms-appointments and the eligibility chain (YAW-239, YAW-240, YAW-43), through the gateway with real tokens. A fourth
+user, the staff account, is created per run with the realm role `recruitment` (`KeycloakAdmin.assignRealmRole`) and
+deleted with the others; every test donor is its own Keycloak user. Each class creates its own donation point
+(random name) and closes it at the end, so a run leaves no open point and needs nothing from the stack's data.
+
+| Test | Flow |
+|---|---|
+| `e2e_hu03_sc1_moreDonorsThanPlaces_exactlyCapacityBook_restGetSlotFull` | 7 donors, registered in ms-donors and made bookable (book + cancel of a probe place), book at the same instant a slot of capacity 3 -> exactly 3 x 201 and 4 x `409 slot-full`, no 5xx; the slot is no longer offered; each winner holds that slot |
+| `e2e_hu03_sc1_repeatedPostWithTheSameIdempotencyKey_returnsTheSameAppointment` | same key and slot three more times -> 201, same appointment and `Location`, one BOOKED appointment; same key with another slot -> `422 idempotency-key-reused` |
+| `e2e_hu03_sc2_completeProfile_bookToday_recordDonation_thenNotEligibleUntilTheInterval` (`MALE`, `FEMALE`) | register + complete the profile -> `409 donor-not-ready` + `Retry-After: 5` until `donors.eligibility.changed` is projected -> book a slot of today -> staff record the donation (201, replay with the same key = same donation) -> intake list shows COMPLETED -> booking again ends in `422 not-eligible` with `nextEligibleDate` = donation day + 3 months (male) / 4 months (female), the documented defaults of ms-donors -> the donor's export in ms-donors shows `lastDonationDate` and `nextEligibleDate` |
+| `e2e_hu03_sc3_incompleteProfile_intakeIsRefusedWithProfileIncomplete` | registered donor without birth date and sex books today; recording -> `422 profile-incomplete`, the appointment stays BOOKED |
+| `e2e_hu03_intakeEndpoints_withADonorToken_return403` | donor token on `POST /appointments/{id}/donation` and `GET /appointments?pointId=..` -> 403 |
+
+**A slot for today.** The API only offers slots after "now" and generates them from the weekly schedule when a point is
+created, so the intake tests give the point a window 00:00-23:55 in 5-minute slots for today's weekday and book the first
+slot at least 4 minutes ahead (intake only needs the appointment to be dated today, not the slot to have started).
+No slot of today can be produced from 23:50 on (Ecuador time). Each test that books today (not only the class) checks,
+before it starts, that the local day still has its time budget (4 minutes ahead + two waits of up to 90 s for the
+projection + 2 minutes of margin = 9 minutes, so about 23:51) and is skipped by an assumption otherwise; nothing is
+written to the database to get around it. The booking test uses slots six days ahead and runs at any hour. The tests
+poll the donor's readiness every 3 s (the `Retry-After` is 5 s and the per-user limit is 60 requests per minute).
+
+The interval between donations is not read from the environment of the test JVM: the expectation defaults to the
+documented P3M (male) and P4M (female) and can be changed with `-De2e.donors.min-interval.male=P3M` and
+`-De2e.donors.min-interval.female=P4M` if the stack runs with other `DONORS_MIN_INTERVAL_*` values.
+
 Not covered yet: the `DonorRegistered` event on RabbitMQ (`yawar.events` has no queue bound to it until a consumer
 exists; the outbox row is already checked by `Hu01Sc1AcceptanceIT` in ms-donors).
 
