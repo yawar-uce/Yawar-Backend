@@ -4,6 +4,7 @@ import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ChangeConsentUseCase;
 import ec.yawar.donors.application.DeleteMyAccountUseCase;
 import ec.yawar.donors.application.DonorProfile;
+import ec.yawar.donors.application.EligibilityService;
 import ec.yawar.donors.application.ExportMyDataUseCase;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
@@ -62,10 +63,12 @@ class DonorController {
 
     private final DeleteMyAccountUseCase deleteMyAccount;
 
+    private final EligibilityService eligibility;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
                     UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections,
                     ChangeConsentUseCase changeConsent, ExportMyDataUseCase exportMyData,
-                    DeleteMyAccountUseCase deleteMyAccount) {
+                    DeleteMyAccountUseCase deleteMyAccount, EligibilityService eligibility) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
@@ -73,6 +76,7 @@ class DonorController {
         this.changeConsent = changeConsent;
         this.exportMyData = exportMyData;
         this.deleteMyAccount = deleteMyAccount;
+        this.eligibility = eligibility;
     }
 
     @GetMapping("/me")
@@ -108,7 +112,7 @@ class DonorController {
         if (matches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304).eTag(etag).build();
         }
-        return ResponseEntity.ok().eTag(etag).body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag(etag).body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PutMapping("/me")
@@ -142,7 +146,7 @@ class DonorController {
         }
         DonorProfile profile = updateDonor.execute(UserId.fromSubject(jwt.getSubject()),
                 version -> strongMatch(ifMatch, "\"" + version + "\""), request.toProfile());
-        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PostMapping("/me/consents")
@@ -170,7 +174,7 @@ class DonorController {
                                           @Valid @RequestBody ChangeConsentRequest request) {
         DonorProfile profile = changeConsent.execute(UserId.fromSubject(jwt.getSubject()), request.purpose(),
                 request.granted());
-        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PostMapping("/me/blood-type-correction")

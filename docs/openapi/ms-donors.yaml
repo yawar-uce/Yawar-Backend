@@ -164,6 +164,14 @@ components:
           items:
             type: string
           type: array
+        nextEligibleDate:
+          description: First date (America/Guayaquil) the donor may donate again while
+            the minimum interval between donations (RN-01) is running; null when the
+            donor may donate now
+          format: date
+          type:
+          - string
+          - "null"
         phone:
           description: Phone; null until provided
           type:
@@ -214,6 +222,7 @@ components:
       - consents
       - id
       - missingFields
+      - nextEligibleDate
       - phone
       - preferredChannel
       - preferredPointId
