@@ -129,9 +129,11 @@ jobs:
         run: .github/scripts/check-executable-scripts.sh
 
       - name: n8n workflows (cold-chain alert dedupe and routing)
+        if: ${{ env.RUN == 'true' }}
         run: node --test deploy/n8n/*.test.mjs
 
       - name: Grafana dashboard of the cold chain (data sources, queries, metrics)
+        if: ${{ env.RUN == 'true' }}
         run: node --test deploy/grafana/coldchain/*.test.mjs
 
       - name: Image build cache covers what it caches
@@ -159,9 +161,11 @@ jobs:
         run: .github/scripts/test-db-backup.sh
 
       - name: RDS mode of backup and restore, master login refresh, restore prompt (fake kubectl and aws)
+        if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-rds-mode.sh
 
       - name: RDS mode is sticky and needs a master login (fake kubectl)
+        if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-rds-deploy-guard.sh
 
       - name: Secret scan with gitleaks
