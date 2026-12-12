@@ -14,9 +14,10 @@ import org.springframework.context.annotation.Configuration;
         info = @Info(title = "ms-cold-chain API", version = "0.1.0",
                 description = "Fridges, temperature readings and excursions. Reached through the API Gateway. Errors produced by the API Gateway itself, before a request reaches "
                         + "this service, are `application/problem+json` with `type` `about:blank` (no error code, "
-                        + "decide by status): 401 without a valid token, 403 without the role, 429 over the rate limit "
-                        + "(with `Retry-After`) and 503 when the service is unavailable, too slow or shedding load "
-                        + "(`Retry-After` only when the gateway knows how long to wait)."),
+                        + "decide by status): 401 without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`), "
+                        + "503 when the service is unavailable or the gateway sheds load (nothing was done; "
+                        + "`Retry-After` only when the gateway knows how long to wait) and 504 when the call was cut "
+                        + "after 2 s (the outcome is unknown: repeat with the same `Idempotency-Key`)."),
         servers = @Server(url = "http://localhost:8000", description = "API Gateway (local; every environment uses its own host)"),
         security = @SecurityRequirement(name = "keycloak"))
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",

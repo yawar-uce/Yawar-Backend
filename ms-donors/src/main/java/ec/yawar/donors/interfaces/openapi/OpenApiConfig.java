@@ -19,9 +19,10 @@ import org.springframework.context.annotation.Configuration;
                         + "The donor's active consents are returned inside the profile.\n\n"
                         + "Errors produced by the API Gateway itself, before a request reaches this service, are "
                         + "`application/problem+json` with `type` `about:blank` (no error code, decide by status): 401 "
-                        + "without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`) "
-                        + "and 503 when the service is unavailable, too slow or shedding load (`Retry-After` only when "
-                        + "the gateway knows how long to wait)."),
+                        + "without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`), "
+                        + "503 when the service is unavailable or the gateway sheds load (nothing was done; "
+                        + "`Retry-After` only when the gateway knows how long to wait) and 504 when the call was cut "
+                        + "after 2 s (the outcome is unknown: repeat with the same `Idempotency-Key`)."),
         servers = @Server(url = "http://localhost:8000", description = "API Gateway (local; every environment uses its own host)"),
         security = @SecurityRequirement(name = "keycloak"))
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",

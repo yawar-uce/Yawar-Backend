@@ -33,7 +33,8 @@ one `hasRole` line in `SecurityConfig`, plus a fallback mapping in `FallbackCont
 | 401 | no token, malformed, bad signature, expired (30 s skew), wrong issuer or audience `yawar-api` | `WWW-Authenticate: Bearer` (no token) or `Bearer error="invalid_token"` |
 | 403 | valid token without the role, or path not allowed | - |
 | 429 | more than 60 requests/minute for the user | `X-RateLimit-Remaining`, `-Replenish-Rate`, `-Burst-Capacity`, `-Requested-Tokens`, `Retry-After` |
-| 503 | ms-donors, ms-appointments or ms-cold-chain answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
+| 503 | ms-donors, ms-appointments or ms-cold-chain answered 502/503/504, or its circuit is open: nothing was done | `Retry-After: 30` only when the circuit is open |
+| 504 | the service took over 2 s and the call was cut: it may still finish the work, so the outcome is unknown (repeat with the same `Idempotency-Key`) | none |
 | 503 | the route's bulkhead is full (more calls in flight than its limit, see Bulkhead; the service is not at fault) | `Retry-After: 1` |
 
 The body carries `status`, `title`, `detail`, `instance` and the `correlationId`. The reason a token failed is
