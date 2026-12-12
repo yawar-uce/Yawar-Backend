@@ -1,4 +1,7 @@
 spring:
+  datasource:
+    hikari:
+      minimum-idle: 1   # every cached Spring context keeps a pool: do not hold idle connections for nothing
   cloud:
     config:
       enabled: false
@@ -7,3 +10,7 @@ spring:
 eureka:
   client:
     enabled: false
+yawar:
+  appointments:
+    slots:
+      initial-delay: PT24H   # tests call the job explicitly

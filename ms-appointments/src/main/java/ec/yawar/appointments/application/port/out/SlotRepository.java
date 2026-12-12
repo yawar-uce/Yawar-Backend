@@ -1,0 +1,48 @@
+package ec.yawar.appointments.application.port.out;
+
+import ec.yawar.appointments.domain.PointId;
+import ec.yawar.appointments.domain.Slot;
+import ec.yawar.appointments.domain.SlotId;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+
+public interface SlotRepository {
+
+    /** Slots of the point with free places and {@code from <= startsAt < to}, ordered by start. */
+    List<Slot> findFree(PointId pointId, Instant from, Instant to);
+
+    /**
+     * Free slots of several points in one query (no N+1 when listing), ordered by start inside each point. A point
+     * without free slots has no entry.
+     */
+    Map<PointId, List<Slot>> findFreeForPoints(Collection<PointId> pointIds, Instant from, Instant to);
+
+    /**
+     * Inserts the slots that do not exist yet, keyed by UNIQUE(point_id, starts_at); existing slots (and their
+     * {@code booked} count) are left untouched, so regeneration is idempotent.
+     *
+     * @return the number of slots actually inserted
+     */
+    int saveAllIfAbsent(Collection<Slot> slots);
+
+    /**
+     * Edit path: inserts missing slots and aligns the capacity of existing future slots with the given one
+     * (ADR-048, "Editing a point"), also for slots that have bookings: their capacity becomes
+     * {@code GREATEST(new capacity, booked)}, so {@code booked} never exceeds it and no appointment is touched. Only
+     * future slots are touched.
+     *
+     * @return the number of slots inserted or updated
+     */
+    int upsertFreeFuture(Collection<Slot> slots);
+
+    /**
+     * Deletes future slots of the point (starting at or after {@code from}, and never in the past of the database clock) that have no bookings and whose id is not
+     * in {@code keep} (the regenerated set), after a point edit. Slots with bookings are kept and their appointments
+     * honoured (ADR-048, "Editing a point").
+     *
+     * @return the number of slots deleted
+     */
+    int deleteFreeFutureNotIn(PointId pointId, Instant from, Collection<SlotId> keep);
+}
