@@ -16,13 +16,20 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** RFC 7807 mapping of the domain errors of this service. Deliberately not a catch-all. */
 @RestControllerAdvice
@@ -138,6 +145,36 @@ class ProblemExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail unreadable(HttpMessageNotReadableException e) {
         return invalidProfile();
+    }
+
+    /**
+     * Spring's own refusals of a request no controller method takes: an unknown path (404), method (405) or body
+     * type (415). Same status and headers (Allow, Accept) as Spring gives them, with a code instead of no body.
+     */
+    @ExceptionHandler({NoResourceFoundException.class, HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeNotSupportedException.class})
+    ResponseEntity<ProblemDetail> notServed(Exception e) {
+        ErrorResponse refusal = (ErrorResponse) e;
+        return ResponseEntity.status(refusal.getStatusCode()).headers(refusal.getHeaders())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON).body(generic(refusal.getStatusCode()));
+    }
+
+    /**
+     * The problem of a status that no rule of this service explains. Fixed texts: nothing of the request or of the
+     * failure goes back. A status without a code of its own gets no type ({@code about:blank}).
+     */
+    static ProblemDetail generic(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 404 -> problem(HttpStatus.NOT_FOUND, "not-found", "No encontrado",
+                    "La dirección solicitada no existe.");
+            case 405 -> problem(HttpStatus.METHOD_NOT_ALLOWED, "method-not-allowed", "Método no permitido",
+                    "Esa operación no existe para esta dirección.");
+            case 415 -> problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported-media-type", "Formato no admitido",
+                    "Envía el cuerpo de la solicitud como application/json.");
+            case 500 -> problem(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Error interno",
+                    "Ocurrió un error inesperado. Inténtalo de nuevo más tarde.");
+            default -> ProblemDetail.forStatus(status);
+        };
     }
 
     private static ProblemDetail invalidProfile() {

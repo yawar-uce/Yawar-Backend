@@ -17,7 +17,11 @@ import org.springframework.context.annotation.Configuration;
                         + "decide by status): 401 without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`), "
                         + "503 when the service is unavailable or the gateway sheds load (nothing was done; "
                         + "`Retry-After` only when the gateway knows how long to wait) and 504 when the call was cut "
-                        + "after 2 s (the outcome is unknown: repeat with the same `Idempotency-Key`)."),
+                        + "after 2 s (the outcome is unknown: repeat with the same `Idempotency-Key`). "
+                        + "The service itself can answer any operation, as `application/problem+json` with these "
+                        + "codes, 404 `not-found` (no such path), 405 `method-not-allowed`, 415 "
+                        + "`unsupported-media-type` and 500 `internal-error` (an unexpected failure; the body "
+                        + "says nothing about it)."),
         servers = @Server(url = "http://localhost:8000", description = "API Gateway (local; every environment uses its own host)"),
         security = @SecurityRequirement(name = "keycloak"))
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",
