@@ -14,3 +14,6 @@ yawar:
   appointments:
     slots:
       initial-delay: PT24H   # tests call the job explicitly
+    no-show:
+      hourly-cron: "-"     # tests call NoShowJob.run() themselves, so no tick can change their appointments
+      midnight-cron: "-"

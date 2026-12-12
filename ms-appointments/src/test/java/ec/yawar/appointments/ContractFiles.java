@@ -15,6 +15,7 @@ final class ContractFiles {
 
     static final Path DOCS = Path.of("..", "docs").toAbsolutePath().normalize();
     static final Path OPENAPI = DOCS.resolve("openapi/ms-appointments.yaml");
+    static final Path ASYNCAPI = DOCS.resolve("asyncapi/ms-appointments.yaml");
 
     /** YAML with alphabetically sorted keys, so the committed file is stable and diffs are small. */
     static final ObjectMapper YAML = YAMLMapper.builder()

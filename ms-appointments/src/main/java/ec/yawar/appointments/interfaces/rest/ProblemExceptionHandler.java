@@ -1,13 +1,27 @@
 package ec.yawar.appointments.interfaces.rest;
 
+import ec.yawar.appointments.application.AppointmentNotFoundException;
+import ec.yawar.appointments.application.BusyTryAgainException;
+import ec.yawar.appointments.application.IntakeDateOutOfRangeException;
 import ec.yawar.appointments.application.InvalidPointException;
 import ec.yawar.appointments.application.PointNotFoundException;
+import ec.yawar.appointments.application.SlotNotFoundException;
+import ec.yawar.appointments.application.port.out.AppointmentRepository.StaleAppointmentVersionException;
 import ec.yawar.appointments.application.port.out.StalePointVersionException;
+import ec.yawar.appointments.domain.AlreadyBookedException;
+import ec.yawar.appointments.domain.AppointmentNotBookableStateException;
+import ec.yawar.appointments.domain.Donation;
+import ec.yawar.appointments.domain.DonorNotReadyException;
+import ec.yawar.appointments.domain.IdempotencyKeyReusedException;
+import ec.yawar.appointments.domain.NotEligibleException;
 import ec.yawar.appointments.domain.PointClosedException;
+import ec.yawar.appointments.domain.SlotFullException;
+import ec.yawar.appointments.domain.SlotInPastException;
 import java.net.URI;
 import java.util.List;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -55,7 +69,106 @@ class ProblemExceptionHandler {
         return problem;
     }
 
-    /** A lock wait that timed out or a deadlock: the transaction was rolled back, so repeating is safe. */
+    // --- appointments (ADR-048). Fixed texts only: no id, slot, donor or date of the request is echoed. ---
+
+    @ExceptionHandler(AppointmentNotFoundException.class)
+    ProblemDetail appointmentNotFound(AppointmentNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, AppointmentNotFoundException.CODE, "Cita no encontrada",
+                "No existe una cita con ese id.");
+    }
+
+    @ExceptionHandler(SlotNotFoundException.class)
+    ProblemDetail slotNotFound(SlotNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, SlotNotFoundException.CODE, "Horario no encontrado",
+                "No existe un horario con ese id.");
+    }
+
+    @ExceptionHandler(SlotFullException.class)
+    ProblemDetail slotFull(SlotFullException e) {
+        return problem(HttpStatus.CONFLICT, "slot-full", "Horario completo", "Ya no quedan lugares en ese horario.");
+    }
+
+    @ExceptionHandler(AlreadyBookedException.class)
+    ProblemDetail alreadyBooked(AlreadyBookedException e) {
+        return problem(HttpStatus.CONFLICT, AlreadyBookedException.CODE, "Ya tienes una cita",
+                "Ya tienes una cita activa o una cita ese día.");
+    }
+
+    @ExceptionHandler(AppointmentNotBookableStateException.class)
+    ProblemDetail notBookableState(AppointmentNotBookableStateException e) {
+        return problem(HttpStatus.CONFLICT, AppointmentNotBookableStateException.CODE, "La cita ya no se puede cambiar",
+                "Solo una cita reservada se puede cancelar, mover o completar con una donación.");
+    }
+
+    /** Intake refused for a reason of the appointment or the donor profile; nothing was written (YAW-240). */
+    @ExceptionHandler(Donation.IntakeRefusedException.class)
+    ProblemDetail intakeRefused(Donation.IntakeRefusedException e) {
+        return switch (e.refusal()) {
+            case ALREADY_RECORDED -> problem(HttpStatus.CONFLICT, e.code(), "Donación ya registrada",
+                    "La donación de esta cita ya fue registrada.");
+            case NOT_TODAY -> problem(HttpStatus.UNPROCESSABLE_CONTENT, e.code(), "La cita no es de hoy",
+                    "Solo se puede registrar la donación de una cita del día de hoy.");
+            case PROFILE_INCOMPLETE -> problem(HttpStatus.UNPROCESSABLE_CONTENT, e.code(), "Perfil incompleto",
+                    "Faltan datos obligatorios del donante. Complétalos antes de registrar la donación.");
+        };
+    }
+
+    /** The profile of the caller has not reached this service yet; it normally does within seconds. */
+    @ExceptionHandler(DonorNotReadyException.class)
+    ResponseEntity<ProblemDetail> donorNotReady(DonorNotReadyException e) {
+        return withRetryAfter(HttpStatus.CONFLICT, 5, problem(HttpStatus.CONFLICT, DonorNotReadyException.CODE,
+                "Perfil aún no disponible", "El perfil todavía no está listo para esta operación. Intenta de nuevo en unos segundos."));
+    }
+
+    /** {@code nextEligibleDate} (ISO local date) is the first day the donor can book for; absent when unknown. */
+    @ExceptionHandler(NotEligibleException.class)
+    ProblemDetail notEligible(NotEligibleException e) {
+        ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, NotEligibleException.CODE, "No puedes donar aún",
+                e.nextEligibleDate() == null ? "No cumples los requisitos para donar en esa fecha."
+                        : "Podrá donar o reservar a partir de la fecha indicada en nextEligibleDate.");
+        if (e.nextEligibleDate() != null) {
+            problem.setProperty("nextEligibleDate", e.nextEligibleDate().toString());
+        }
+        return problem;
+    }
+
+    @ExceptionHandler(SlotInPastException.class)
+    ProblemDetail slotInPast(SlotInPastException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, SlotInPastException.CODE, "Horario ya iniciado",
+                "Ese horario ya comenzó.");
+    }
+
+    @ExceptionHandler(IdempotencyKeyReusedException.class)
+    ProblemDetail keyReused(IdempotencyKeyReusedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, IdempotencyKeyReusedException.CODE, "Idempotency-Key ya usado",
+                "Esa Idempotency-Key ya se usó para otra operación. Usa una nueva clave.");
+    }
+
+    @ExceptionHandler(StaleAppointmentVersionException.class)
+    ProblemDetail staleAppointment(StaleAppointmentVersionException e) {
+        return problem(HttpStatus.PRECONDITION_FAILED, "stale-appointment", "La cita cambió",
+                "La cita cambió desde que la leíste. Vuelve a cargarla y repite el cambio.");
+    }
+
+    /**
+     * A lock was not available in time, or the bounded deadlock/serialization retries ran out; nothing changed, so
+     * the same request may be repeated.
+     */
+    @ExceptionHandler(BusyTryAgainException.class)
+    ResponseEntity<ProblemDetail> busy(BusyTryAgainException e) {
+        return withRetryAfter(HttpStatus.SERVICE_UNAVAILABLE, 1, problem(HttpStatus.SERVICE_UNAVAILABLE,
+                BusyTryAgainException.CODE, "Servicio ocupado", "El recurso está ocupado. Repite la solicitud en un momento."));
+    }
+
+    private static ResponseEntity<ProblemDetail> withRetryAfter(HttpStatus status, int seconds, ProblemDetail problem) {
+        return ResponseEntity.status(status).header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
+    }
+
+    /**
+     * A lock wait that timed out or a deadlock outside the booking service (the point edit): the transaction was
+     * rolled back, so repeating is safe. The appointments operations never end here: they answer 503 busy-try-again.
+     */
     @ExceptionHandler({ConcurrencyFailureException.class, UncategorizedSQLException.class})
     ProblemDetail concurrentChange(DataAccessException e) {
         // Spring leaves PostgreSQL lock timeout (55P03) uncategorized; any other such error stays a 500.
@@ -80,6 +193,14 @@ class ProblemExceptionHandler {
                 .map(r -> r.getMethodParameter().getParameterName()).distinct().sorted().toList();
         ProblemDetail problem = invalidRequest();
         problem.setProperty("fields", parameters);
+        return problem;
+    }
+
+    /** The date of the intake list is out of its range: a parameter problem like a malformed date, so 400. */
+    @ExceptionHandler(IntakeDateOutOfRangeException.class)
+    ProblemDetail intakeDateOutOfRange(IntakeDateOutOfRangeException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setProperty("fields", List.of("date"));
         return problem;
     }
 

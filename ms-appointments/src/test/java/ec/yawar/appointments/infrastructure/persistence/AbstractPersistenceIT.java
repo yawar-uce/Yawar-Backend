@@ -44,6 +44,8 @@ abstract class AbstractPersistenceIT {
 
     @BeforeEach
     void cleanTables() {
+        jdbc.sql("DELETE FROM appointment").update();
+        jdbc.sql("DELETE FROM eligibility").update();
         jdbc.sql("DELETE FROM slot").update();
         jdbc.sql("DELETE FROM donation_point").update(); // schedules cascade
     }

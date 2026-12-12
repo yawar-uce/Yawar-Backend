@@ -1,0 +1,377 @@
+asyncapi: 3.1.0
+info:
+  title: ms-appointments events
+  version: 0.1.0
+  description: |
+    Domain events published by ms-appointments through the transactional outbox (yawar-platform) to the RabbitMQ
+    topic exchange `yawar.events` (YAW-DOC-07 §8, ADR-048). Every message is wrapped in the Yawar envelope; the
+    `payload` field carries only identifiers and the local date of the slot. **No personal data** (name, email,
+    phone, blood type) ever travels in an event (LOPDP); the only identity-related field is the opaque Keycloak
+    subject `userId` of the consumed `donors.eligibility.changed`, described below.
+
+    Routing keys follow `<context>.<entity>.<fact>`. Changes to a published message are additive only; an
+    incompatible change creates `schemaVersion: 2` next to the old one.
+
+    Delivery is at-least-once with NO ordering guarantee between events: consumers deduplicate by `eventId` (inbox)
+    and must not rely on arrival order.
+
+    A reschedule is one transaction that writes two rows: `appointment.cancelled` with reason `RESCHEDULED` for the
+    place that was left (its `slotId`) and `appointment.booked` for the same `appointmentId` in its new place (the
+    new `slotId`). Both carry the same `aggregateVersion`; they may arrive in either order, apart or more than once,
+    and are correlated by `appointmentId` and `slotId`. Contract rule for consumers: a `cancelled` with reason
+    `RESCHEDULED` never changes the state of the appointment (it only frees the slot it names); for an equal
+    `aggregateVersion`, `booked` wins. A replay of a booking (same Idempotency-Key), a repeated cancel and a
+    reschedule to the current slot publish nothing.
+
+    ms-appointments also consumes `donors.eligibility.changed` (ms-donors, YAW-43) on the quorum queue
+    `appointments.eligibility` (retry queue with 30 s TTL, dead-letter queue `appointments.eligibility.dlq` after 5
+    attempts) through the idempotent inbox, to feed its local eligibility projection. The contract of that message is
+    defined here, as the consumer reads it. Unlike every other event it carries the Keycloak subject (`userId`, opaque,
+    no name or e-mail), which is the only link between a token and a donor without a REST call (C-02). ADR-048
+    accepts it as the single documented exception to "identifiers only"; it is null after anonymization, and
+    ms-traceability and ms-analytics must drop it. Pending confirmation by the product owner.
+  x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  appointmentBooked:
+    address: appointments.appointment.booked
+    description: A donor booked a place in a slot, or an appointment moved into a new slot (see the reschedule pair).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      AppointmentBooked:
+        $ref: '#/components/messages/AppointmentBooked'
+  appointmentCancelled:
+    address: appointments.appointment.cancelled
+    description: >-
+      A place was given back: the donor cancelled (`DONOR`), the donation point was closed (`POINT_CLOSED`) or the
+      appointment moved to another slot (`RESCHEDULED`, published in the same transaction as an `appointment.booked`
+      of the same appointment). The slot, point and date are those of the place that was freed. There is no
+      ordering guarantee between events (at-least-once delivery, deduplicate by `eventId`): correlate the pair of a
+      move by `appointmentId` and `slotId`; the cancellation names the freed slot and the booking names the new one,
+      and both carry the same `aggregateVersion`. A `cancelled` with reason `RESCHEDULED` never changes the state of
+      the appointment (it only frees the named slot); for an equal `aggregateVersion`, `booked` wins.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      AppointmentCancelled:
+        $ref: '#/components/messages/AppointmentCancelled'
+  donationRecorded:
+    address: appointments.donation.recorded
+    description: >-
+      Staff recorded the donation of a donor who came to an appointment (intake); the appointment became COMPLETED.
+      Consumed by ms-donors (last donation and eligibility, queue `donors.donations`), ms-traceability and
+      ms-analytics. Identifiers, the instant and the local date only: no clinical data, no staff identity. A replay of
+      the request (same Idempotency-Key) publishes nothing.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DonationRecorded:
+        $ref: '#/components/messages/DonationRecorded'
+  eligibilityChanged:
+    address: donors.eligibility.changed
+    description: >-
+      The eligibility of a donor changed. Triggers: registration, profile completed or made incomplete, sex change of a
+      donor with a last donation, donation recorded, the release job (the minimum interval elapsed), the backfill of
+      existing donors, and anonymization. Produced by ms-donors, consumed from the queue `appointments.eligibility`
+      bound to this routing key.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      EligibilityChanged:
+        $ref: '#/components/messages/EligibilityChanged'
+operations:
+  receiveEligibilityChanged:
+    action: receive
+    summary: Consume EligibilityChanged from ms-donors into the eligibility projection (queue appointments.eligibility)
+    channel:
+      $ref: '#/channels/eligibilityChanged'
+    messages:
+      - $ref: '#/channels/eligibilityChanged/messages/EligibilityChanged'
+  publishAppointmentBooked:
+    action: send
+    summary: Publish AppointmentBooked (consumers ms-notifications, ms-analytics)
+    channel:
+      $ref: '#/channels/appointmentBooked'
+    messages:
+      - $ref: '#/channels/appointmentBooked/messages/AppointmentBooked'
+  publishAppointmentCancelled:
+    action: send
+    summary: Publish AppointmentCancelled (consumers ms-notifications, ms-analytics)
+    channel:
+      $ref: '#/channels/appointmentCancelled'
+    messages:
+      - $ref: '#/channels/appointmentCancelled/messages/AppointmentCancelled'
+  publishDonationRecorded:
+    action: send
+    summary: Publish DonationRecorded (consumers ms-donors, ms-traceability, ms-analytics)
+    channel:
+      $ref: '#/channels/donationRecorded'
+    messages:
+      - $ref: '#/channels/donationRecorded/messages/DonationRecorded'
+components:
+  messages:
+    EligibilityChanged:
+      name: EligibilityChanged
+      title: Eligibility changed
+      summary: The eligibility of a donor changed; replaces the stored projection row when its version is newer.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: donors.eligibility.changed
+              producer:
+                const: ms-donors
+              payload:
+                $ref: '#/components/schemas/EligibilityChanged'
+    AppointmentBooked:
+      name: AppointmentBooked
+      title: Appointment booked
+      summary: A place of a slot was taken for a donor.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.appointment.booked
+              producer:
+                const: ms-appointments
+              payload:
+                $ref: '#/components/schemas/AppointmentBooked'
+    AppointmentCancelled:
+      name: AppointmentCancelled
+      title: Appointment cancelled
+      summary: A place of a slot was given back.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.appointment.cancelled
+              producer:
+                const: ms-appointments
+              payload:
+                $ref: '#/components/schemas/AppointmentCancelled'
+    DonationRecorded:
+      name: DonationRecorded
+      title: Donation recorded
+      summary: Staff recorded the donation of a donor at intake; the appointment is COMPLETED.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: appointments.donation.recorded
+              producer:
+                const: ms-appointments
+              payload:
+                $ref: '#/components/schemas/DonationRecorded'
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id; consumers deduplicate with it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the event.
+        aggregateId:
+          type: string
+          description: >-
+            Id of the aggregate that produced the event: the appointment id in the events of this service, the donor
+            id in donors.eligibility.changed.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: >-
+            Version of the aggregate after the change; projections ignore older ones. For an appointment 0 is a new
+            booking, and both messages of a reschedule carry the same, new version.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type: [string, 'null']
+          description: Id of the message or request that caused this one.
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service; each message below fixes it.
+        payload:
+          type: object
+    EligibilityChanged:
+      type: object
+      description: >-
+        Payload of donors.eligibility.changed (YAW-43), produced by ms-donors. The aggregate version is the envelope's
+        `aggregateVersion` (the version of the donor): an event whose version is not greater than the stored one is
+        ignored, so redelivery and out-of-order delivery are harmless. Unknown fields are ignored (additive
+        evolution). A message that does not fit this schema is moved to the dead-letter queue at once, without retries.
+        `eventType` must be donors.eligibility.changed, `schemaVersion` 1 and the envelope `aggregateId` the `donorId`.
+      required: [donorId, eligible, profileComplete]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        userId:
+          type: [string, 'null']
+          pattern: '\S'
+          description: >-
+            Keycloak subject (`sub`) of the donor, the link between a token and the donor. Absent or null after the
+            donor was anonymized (nobody can book as that donor any more). When another donor holds the subject, it
+            moves to this donor.
+        eligible:
+          type: boolean
+        nextEligibleDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            First local date (America/Guayaquil) the donor can book for when `eligible` is false; null or absent
+            when there is none. A date that is not in the future does not lift a deferral: ms-donors sends a new
+            event with `eligible` true.
+        profileComplete:
+          type: boolean
+          description: Enforced at intake (YAW-240), not when booking.
+    AppointmentBooked:
+      type: object
+      description: Payload of appointments.appointment.booked. Identifiers and the local date only.
+      additionalProperties: false
+      required: [appointmentId, donorId, slotId, pointId, date]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of the slot, the day RN-02 counts.
+    AppointmentCancelled:
+      type: object
+      description: >-
+        Payload of appointments.appointment.cancelled. Slot, point and date are those of the place that was freed
+        (for RESCHEDULED, the place the appointment left).
+      additionalProperties: false
+      required: [appointmentId, donorId, slotId, pointId, date, reason]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of the freed slot.
+        reason:
+          $ref: '#/components/schemas/CancelReason'
+    DonationRecorded:
+      type: object
+      description: >-
+        Payload of appointments.donation.recorded. The envelope `aggregateId` is the `appointmentId` and its
+        `aggregateVersion` the version of the appointment after it became COMPLETED. Identifiers, the instant and the
+        local date only: no blood type, volume or other clinical data, no staff identity, no names.
+      additionalProperties: false
+      required: [donationId, appointmentId, donorId, pointId, donatedAt, date]
+      properties:
+        donationId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        pointId:
+          type: string
+          format: uuid
+        donatedAt:
+          type: string
+          format: date-time
+          description: When the donation was recorded, by the database clock of the recording transaction.
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil) of `donatedAt`, the day ms-donors counts for the minimum interval.
+    CancelReason:
+      type: string
+      enum: [DONOR, POINT_CLOSED, RESCHEDULED]
+      description: >-
+        Why the place was given back. RESCHEDULED is only the reason of the event; the appointment itself stays
+        BOOKED in its new slot.
