@@ -31,8 +31,10 @@ class UpdateDonorProfileUseCaseTest {
     private final DonorRepository donors = mock(DonorRepository.class);
     private final Outbox outbox = mock(Outbox.class);
     private final ProfileAudit audit = mock(ProfileAudit.class);
+    private final EligibilityService eligibility = mock(EligibilityService.class);
     private final UpdateDonorProfileUseCase useCase =
-            new UpdateDonorProfileUseCase(donors, mock(ConsentRepository.class), outbox, Clock.systemUTC(), audit);
+            new UpdateDonorProfileUseCase(donors, mock(ConsentRepository.class), outbox, Clock.systemUTC(), audit,
+                    eligibility);
 
     private final UserId user = new UserId(UUID.randomUUID());
     private final ProfileData complete = new ProfileData(LocalDate.of(2000, 1, 1), Sex.MALE, null, null, null, null);
@@ -48,6 +50,58 @@ class UpdateDonorProfileUseCaseTest {
         assertThat(saved.donor().profileComplete()).isTrue();
         verify(outbox).append(any());
         verify(audit).record(eq(saved.donor().id()), eq(user), argThat(changes -> changes.size() == 2), any());
+        // The profile became complete: one snapshot, after the save.
+        verify(eligibility).publish(saved.donor().id());
+    }
+
+    @Test
+    void aSaveThatDoesNotMoveTheEligibilityPublishesNoSnapshot() {
+        Donor complete = Donor.register(user).edit(this.complete);
+        registered(complete);
+        when(donors.update(any(), anyLong())).thenReturn(true);
+
+        useCase.execute(user, v -> v == 1, new ProfileData(complete.profile().birthDate(), Sex.MALE,
+                new java.math.BigDecimal("70"), null, null, null));
+
+        verify(eligibility, never()).publish(any());
+    }
+
+    @Test
+    void aNewSexThatMovesTheNextDonationPublishesOneSnapshot() {
+        Donor complete = Donor.register(user).edit(this.complete);
+        registered(complete);
+        when(donors.update(any(), anyLong())).thenReturn(true);
+        when(eligibility.recalculate(complete.id(), Sex.FEMALE)).thenReturn(true);
+
+        useCase.execute(user, v -> v == 1, new ProfileData(complete.profile().birthDate(), Sex.FEMALE, null, null,
+                null, null));
+
+        verify(eligibility).publish(complete.id());
+    }
+
+    @Test
+    void aNewSexThatChangesNothingPublishesNoSnapshot() {
+        Donor complete = Donor.register(user).edit(this.complete);
+        registered(complete);
+        when(donors.update(any(), anyLong())).thenReturn(true);
+        when(eligibility.recalculate(complete.id(), Sex.FEMALE)).thenReturn(false);
+
+        useCase.execute(user, v -> v == 1, new ProfileData(complete.profile().birthDate(), Sex.FEMALE, null, null,
+                null, null));
+
+        verify(eligibility, never()).publish(any());
+    }
+
+    @Test
+    void aSaveThatMakesTheProfileIncompleteAgainPublishesASnapshot() {
+        Donor complete = Donor.register(user).edit(this.complete);
+        registered(complete);
+        when(donors.update(any(), anyLong())).thenReturn(true);
+
+        useCase.execute(user, v -> v == 1, new ProfileData(complete.profile().birthDate(), null, null, null, null,
+                null));
+
+        verify(eligibility).publish(complete.id());
     }
 
     @Test
@@ -58,7 +112,7 @@ class UpdateDonorProfileUseCaseTest {
         assertThatThrownBy(() -> useCase.execute(user, v -> v == 0, complete))
                 .isInstanceOf(StaleProfileException.class);
         verify(outbox, never()).append(any());
-        verifyNoInteractions(audit);
+        verifyNoInteractions(audit, eligibility);
     }
 
     @Test

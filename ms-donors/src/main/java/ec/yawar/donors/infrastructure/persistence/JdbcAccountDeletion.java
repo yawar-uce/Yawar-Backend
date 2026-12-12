@@ -59,9 +59,17 @@ class JdbcAccountDeletion implements AccountDeletion {
         jdbc.sql("UPDATE donor SET user_id = ?, blood_type = NULL, blood_type_key_id = NULL, "
                         + "blood_type_confirmed_at = NULL, birth_date = NULL, sex = NULL, weight = NULL, "
                         + "preferred_point_id = NULL, phone = NULL, telegram_username = NULL, "
-                        + "preferred_channel = NULL, profile_complete = false, anonymized_at = ?, "
-                        + "version = version + 1, updated_at = now() WHERE id = ?")
+                        + "preferred_channel = NULL, profile_complete = false, eligible = false, "
+                        + "next_eligible_date = NULL, anonymized_at = ?, version = version + 1, updated_at = now() "
+                        + "WHERE id = ?")
                 .params(UUID.randomUUID(), utc(at), donor.value())
+                .update();
+        // The snapshots of the eligibility named the account (ADR-052); the account is gone, so they do not any more.
+        // What a consumer already received is theirs to drop.
+        jdbc.sql("UPDATE outbox SET payload = jsonb_set(payload, '{userId}', 'null'::jsonb) "
+                        + "WHERE aggregate_id = ? AND event_type = 'donors.eligibility.changed' "
+                        + "AND payload ->> 'userId' IS NOT NULL")
+                .param(donor.value().toString())
                 .update();
         // Which field changed and when stays (RNF-03), and so does the member of staff who did it.
         jdbc.sql("UPDATE profile_audit SET previous_value = NULL, key_id = NULL, "

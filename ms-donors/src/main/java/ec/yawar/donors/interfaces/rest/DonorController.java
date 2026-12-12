@@ -151,8 +151,9 @@ class DonorController {
     @Operation(operationId = "changeMyConsent", summary = "Grant or revoke one of the caller's consents",
             description = "States the wanted state of a consent (HU-05), so repeating the request changes nothing. "
                     + "`COMMUNICATIONS` is opt-in: off until the donor grants it. `DATA_PROCESSING` cannot be revoked "
-                    + "here, because that means deleting the account. A change moves the profile version, and a "
-                    + "revocation publishes `donors.consent.revoked`. No If-Match needed.")
+                    + "here, because that means deleting the account. A change moves the profile version and "
+                    + "publishes `donors.consent.granted` or `donors.consent.revoked`; repeating a request publishes "
+                    + "nothing. No If-Match needed.")
     @ApiResponse(responseCode = "200", description = "The profile with its active consents after the request",
             headers = @Header(name = HttpHeaders.ETAG, description = "Current version", schema = @Schema(type = "string")),
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = DonorResponse.class)))

@@ -38,7 +38,11 @@ class DonorsMeIT extends AbstractDonorsIT {
 
         String id = JsonPath.read(first, "$.id");
         assertThat((String) JsonPath.read(second, "$.id")).isEqualTo(id);
-        assertThat(count("outbox", "aggregate_id = ?", id)).isEqualTo(1);
+        // The sign-up wrote one DonorRegistered and one first eligibility snapshot; the second call wrote nothing.
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.donor.registered'", id)).isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.eligibility.changed'", id))
+                .isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ?", id)).isEqualTo(2);
         assertThat(count("consent", "donor_id = ?", UUID.fromString(id))).isEqualTo(1);
     }
 
@@ -50,8 +54,9 @@ class DonorsMeIT extends AbstractDonorsIT {
                         .authorities(new SimpleGrantedAuthority("ROLE_donor"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.consents.length()").value(1));
 
-        String payload = jdbc.sql("SELECT payload::text FROM outbox WHERE aggregate_id = "
-                + "(SELECT id::text FROM donor WHERE user_id = ?)").param(sub).query(String.class).single();
+        String payload = jdbc.sql("SELECT payload::text FROM outbox WHERE event_type = 'donors.donor.registered' "
+                + "AND aggregate_id = (SELECT id::text FROM donor WHERE user_id = ?)").param(sub)
+                .query(String.class).single();
         assertThat(payload).contains("GOOGLE");
     }
 

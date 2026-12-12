@@ -38,6 +38,9 @@ class GetOrCreateDonorConcurrencyIT extends AbstractDonorsIT {
 
         UUID donorId = jdbc.sql("SELECT id FROM donor WHERE user_id = ?").param(sub).query(UUID.class).single();
         assertThat(count("consent", "donor_id = ?", donorId)).isEqualTo(1);
-        assertThat(count("outbox", "aggregate_id = ?", donorId.toString())).isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.donor.registered'", donorId.toString()))
+                .isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.eligibility.changed'", donorId.toString()))
+                .isEqualTo(1);
     }
 }

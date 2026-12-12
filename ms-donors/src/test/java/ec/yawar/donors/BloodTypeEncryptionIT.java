@@ -62,7 +62,8 @@ class BloodTypeEncryptionIT extends AbstractDonorsIT {
         UUID sub = UUID.randomUUID();
         mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andExpect(status().isOk());
 
-        String payload = jdbc.sql("SELECT payload::text FROM outbox WHERE aggregate_id = "
+        // Every event of the donor, the eligibility snapshot included.
+        String payload = jdbc.sql("SELECT string_agg(payload::text, ' ') FROM outbox WHERE aggregate_id = "
                 + "(SELECT id::text FROM donor WHERE user_id = ?)").param(sub).query(String.class).single();
 
         assertThat(payload).doesNotContainIgnoringCase("blood");

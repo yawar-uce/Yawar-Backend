@@ -61,7 +61,7 @@ class ChangeConsentIT extends AbstractDonorsIT {
 
         changeConsent.execute(user, COMMUNICATIONS, false);
 
-        String published = jdbc.sql("SELECT payload ->> 'revokedAt' FROM outbox WHERE aggregate_id = ?")
+        String published = jdbc.sql("SELECT payload ->> 'revokedAt' FROM outbox WHERE aggregate_id = ? AND event_type = 'donors.consent.revoked'")
                 .param(donor.toString()).query(String.class).single();
         Instant stored = consents.findByDonor(donor).getFirst().revokedAt();
         assertThat(Instant.parse(published)).isCloseTo(stored, within(1, ChronoUnit.MICROS));
@@ -76,7 +76,10 @@ class ChangeConsentIT extends AbstractDonorsIT {
 
         assertThat(versions).hasSize(PARALLEL).containsOnly(2L);
         assertThat(donors.findById(donor).orElseThrow().version()).isEqualTo(2);
-        assertThat(count("outbox", "aggregate_id = ?", donor.toString())).isEqualTo(1);
+        // One grant, one revocation: the racing repeats added nothing.
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.consent.revoked'", donor.toString()))
+                .isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ?", donor.toString())).isEqualTo(2);
     }
 
     @Test
@@ -88,6 +91,8 @@ class ChangeConsentIT extends AbstractDonorsIT {
         assertThat(versions).hasSize(PARALLEL).containsOnly(1L);
         assertThat(consents.findByDonor(donor)).singleElement().matches(Consent::isActive);
         assertThat(donors.findById(donor).orElseThrow().version()).isEqualTo(1);
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.consent.granted'", donor.toString()))
+                .isEqualTo(1);
     }
 
     private DonorId newDonor() {

@@ -72,6 +72,20 @@ components:
           description: When this file was produced
           format: date-time
           type: string
+        lastDonationDate:
+          description: Date of the latest donation recorded at a donation point; null
+            if there is none
+          format: date
+          type:
+          - string
+          - "null"
+        nextEligibleDate:
+          description: First date the donor may donate again while the minimum interval
+            between donations (RN-01) is running; null when the donor may donate now
+          format: date
+          type:
+          - string
+          - "null"
         profile:
           $ref: "#/components/schemas/ExportedProfile"
           description: The donor profile
@@ -662,8 +676,9 @@ paths:
       description: "States the wanted state of a consent (HU-05), so repeating the\
         \ request changes nothing. `COMMUNICATIONS` is opt-in: off until the donor\
         \ grants it. `DATA_PROCESSING` cannot be revoked here, because that means\
-        \ deleting the account. A change moves the profile version, and a revocation\
-        \ publishes `donors.consent.revoked`. No If-Match needed."
+        \ deleting the account. A change moves the profile version and publishes `donors.consent.granted`\
+        \ or `donors.consent.revoked`; repeating a request publishes nothing. No If-Match\
+        \ needed."
       operationId: changeMyConsent
       requestBody:
         content:

@@ -38,9 +38,11 @@ class DeleteMyAccountUseCaseTest {
     private final Outbox outbox = mock(Outbox.class);
     private final IdentityAccounts identity = mock(IdentityAccounts.class);
     private final KeycloakAccountRemoval removal = mock(KeycloakAccountRemoval.class);
+    private final EligibilityService eligibility = mock(EligibilityService.class);
     private final Instant now = Instant.parse("2026-12-08T10:00:00Z");
     private final DeleteMyAccountUseCase useCase = new DeleteMyAccountUseCase(donors, consents, deletion, outbox,
-            Clock.fixed(now, ZoneOffset.UTC), identity, removal, TransactionOperations.withoutTransaction());
+            Clock.fixed(now, ZoneOffset.UTC), identity, removal, TransactionOperations.withoutTransaction(),
+            eligibility);
     private final UserId user = new UserId(UUID.randomUUID());
     private final Donor donor = Donor.register(user);
 
@@ -56,7 +58,7 @@ class DeleteMyAccountUseCaseTest {
                     .hasMessage(null);
         }
 
-        verifyNoInteractions(donors, consents, deletion, outbox, identity, removal);
+        verifyNoInteractions(donors, consents, deletion, outbox, identity, removal, eligibility);
     }
 
     @Test
@@ -89,13 +91,15 @@ class DeleteMyAccountUseCaseTest {
 
         useCase.execute(user, "  ANA@Example.test ", "ana@example.test");
 
-        var order = inOrder(identity, deletion, donors, consents, removal);
+        var order = inOrder(identity, deletion, donors, consents, eligibility, removal);
         order.verify(identity).mayBeDeleted(user);
         order.verify(deletion).lock(user);
         order.verify(donors).lockForChange(donor.id());
         order.verify(consents).revokeActive(donor.id(), ConsentPurpose.COMMUNICATIONS, now);
         order.verify(consents).revokeActive(donor.id(), ConsentPurpose.DATA_PROCESSING, now);
         order.verify(deletion).anonymize(donor.id(), user, now);
+        // The snapshot of the anonymized donor is read after the last change, and so carries the final version.
+        order.verify(eligibility).publish(donor.id());
         order.verify(deletion).remember(user, now);
         order.verify(deletion).requestKeycloakDeletion(user, donor.id(), now);
         order.verify(removal).attemptSoon(user);
@@ -119,6 +123,6 @@ class DeleteMyAccountUseCaseTest {
         verify(deletion).requestKeycloakDeletion(user, null, now);
         verify(removal).attemptSoon(user);
         verify(deletion, never()).anonymize(any(), any(), any());
-        verifyNoInteractions(consents, outbox);
+        verifyNoInteractions(consents, outbox, eligibility);
     }
 }
