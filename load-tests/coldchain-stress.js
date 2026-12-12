@@ -8,7 +8,7 @@
 // Every request carries the tag stage=sN and a recorder threshold per stage (always true) makes k6 keep one sub-metric of
 // p95, errors and shed per stage. The summary names the first stage in which p95 reached 1.5 s, more than 1 % of the
 // requests were errors or more than 5 % were shed by the bulkhead: that stage is the breaking point. 1.5 s is below the
-// gateway's own cut of 2 s (RNF-05): the limit is crossed before the gateway starts answering 503 on its own. The global
+// gateway's own cut of 2 s (RNF-05): the limit is crossed before the gateway starts answering 504 on its own. The global
 // thresholds (the same limits over the whole run) fail the run (exit code 99) as soon as any stage broke them, so a stress
 // run that finds the limit ends with FAILED thresholds; that is the finding, not a defect of the script. A run that stays
 // green says the highest stage was held.
