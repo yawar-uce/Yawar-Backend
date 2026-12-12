@@ -90,7 +90,7 @@ Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`
 and `preferredChannel` (`TELEGRAM`/`EMAIL`/`PUSH`). A field left out or `null` is cleared. Nothing is
 mandatory to save; `birthDate` and `sex` make the profile complete (`missingFields` says which are empty), and the save
 that completes it publishes `donors.profile.completed` with the field names. `If-Match` carries the `ETag` read:
-`428` without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before
+`428` (`if-match-required`) without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before
 the first `GET`.
 ```bash
 curl -i -X PUT http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" \

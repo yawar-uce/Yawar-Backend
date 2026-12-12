@@ -45,6 +45,13 @@ class ProblemExceptionHandler {
                 "Aún no tienes un perfil de donante: vuelve a iniciar sesión.");
     }
 
+    /** Without a handler Spring answers the bare status through /error, which is not a problem document. */
+    @ExceptionHandler(IfMatchRequiredException.class)
+    ProblemDetail ifMatchRequired(IfMatchRequiredException e) {
+        return problem(HttpStatus.PRECONDITION_REQUIRED, "if-match-required", "Falta If-Match",
+                "Envía en If-Match la versión que estás editando.");
+    }
+
     @ExceptionHandler(StaleProfileException.class)
     ProblemDetail stale(StaleProfileException e) {
         return problem(HttpStatus.PRECONDITION_FAILED, "stale-profile", "El perfil cambió",

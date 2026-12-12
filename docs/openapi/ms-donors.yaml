@@ -635,7 +635,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: If-Match is missing
+          description: "`if-match-required`: If-Match is missing"
       summary: Save the caller's complementary profile
       tags:
       - Donors
