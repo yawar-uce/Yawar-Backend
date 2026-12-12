@@ -31,11 +31,11 @@ components:
       description: "A donor's appointment, with its point and the start of its slot"
       properties:
         cancelReason:
-          description: Why it was cancelled; null unless CANCELLED
+          description: "Why it was cancelled; null unless CANCELLED. A rescheduled\
+            \ appointment stays BOOKED, so RESCHEDULED never appears here"
           enum:
           - DONOR
           - POINT_CLOSED
-          - RESCHEDULED
           type:
           - string
           - "null"
@@ -108,7 +108,7 @@ components:
           items:
             $ref: "#/components/schemas/PointSchedule"
           maxItems: 28
-          minItems: 0
+          minItems: 1
           type: array
         type:
           description: FIXED is permanent and has no validity dates; TEMPORARY needs
@@ -179,11 +179,10 @@ components:
           format: uuid
           type: string
         donationId:
-          description: "The donation, once recorded (status COMPLETED)"
+          description: "The donation, once recorded (status COMPLETED); the field\
+            \ is left out until then"
           format: uuid
-          type:
-          - string
-          - "null"
+          type: string
         donorId:
           format: uuid
           type: string
@@ -285,12 +284,16 @@ components:
           description: First day of a TEMPORARY point (local date); null for a FIXED
             point
           format: date
-          type: string
+          type:
+          - string
+          - "null"
         validTo:
           description: Last day of a TEMPORARY point (local date); null for a FIXED
             point
           format: date
-          type: string
+          type:
+          - string
+          - "null"
       type: object
     PointSchedule:
       description: "Weekly opening window, cut in slots of slotMinutes with capacity\
@@ -415,7 +418,7 @@ components:
           items:
             $ref: "#/components/schemas/PointSchedule"
           maxItems: 28
-          minItems: 0
+          minItems: 1
           type: array
         status:
           description: ACTIVE (default) keeps the point open; CLOSED closes it for
@@ -449,7 +452,12 @@ components:
       type: http
 info:
   description: "Donation points, slots, appointments and the recorded donation. Reached\
-    \ through the API Gateway."
+    \ through the API Gateway. Errors produced by the API Gateway itself, before a\
+    \ request reaches this service, are `application/problem+json` with `type` `about:blank`\
+    \ (no error code, decide by status): 401 without a valid token, 403 without the\
+    \ role, 429 over the rate limit (with `Retry-After`) and 503 when the service\
+    \ is unavailable, too slow or shedding load (`Retry-After` only when the gateway\
+    \ knows how long to wait)."
   title: ms-appointments API
   version: 0.1.0
 openapi: 3.1.0
@@ -1133,12 +1141,14 @@ paths:
       - Donation points
     put:
       description: "Replaces the editable data and regenerates the free future slots:\
-        \ slots with bookings are kept, so existing appointments are honoured. With\
-        \ `status` CLOSED the point is closed for good and no longer offered. When\
-        \ the point is already CLOSED and the request says CLOSED, the body is ignored\
-        \ and 200 is returned with the point as it is, whatever `If-Match` says. Send\
-        \ the ETag of the last read in `If-Match`; only the strong single form `\"\
-        <version>\"` matches (`*`, weak validators and lists answer 412)."
+        \ slots with bookings are kept, so an edit honours the existing appointments.\
+        \ With `status` CLOSED the point is closed for good and no longer offered,\
+        \ and every future BOOKED appointment of the point is cancelled with `cancelReason`\
+        \ POINT_CLOSED (the donor sees it in `GET /appointments/me`). When the point\
+        \ is already CLOSED and the request says CLOSED, the body is ignored and 200\
+        \ is returned with the point as it is, whatever `If-Match` says. Send the\
+        \ ETag of the last read in `If-Match`; only the strong single form `\"<version>\"\
+        ` matches (`*`, weak validators and lists answer 412)."
       operationId: updateDonationPoint
       parameters:
       - in: path

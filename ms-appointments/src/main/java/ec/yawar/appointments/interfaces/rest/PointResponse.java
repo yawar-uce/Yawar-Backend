@@ -19,8 +19,10 @@ record PointResponse(
         String address,
         @Schema(description = "Latitude of the point") double lat,
         @Schema(description = "Longitude of the point") double lon,
-        @Schema(description = "First day of a TEMPORARY point (local date); null for a FIXED point") LocalDate validFrom,
-        @Schema(description = "Last day of a TEMPORARY point (local date); null for a FIXED point") LocalDate validTo,
+        @Schema(description = "First day of a TEMPORARY point (local date); null for a FIXED point", nullable = true)
+        LocalDate validFrom,
+        @Schema(description = "Last day of a TEMPORARY point (local date); null for a FIXED point", nullable = true)
+        LocalDate validTo,
         PointStatus status,
         List<ScheduleDto> schedules,
         @Schema(description = "Slots with free places in the next days, by start; always empty for a closed point")

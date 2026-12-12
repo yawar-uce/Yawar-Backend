@@ -16,7 +16,12 @@ import org.springframework.context.annotation.Configuration;
                         + "Implemented: `GET` and `PUT /api/v1/donors/me` (If-Match), "
                         + "`POST /api/v1/donors/me/consents`, `GET /api/v1/donors/me/export` (data download), "
                         + "`DELETE /api/v1/donors/me` (account deletion) and the staff confirmation of the blood type. "
-                        + "The donor's active consents are returned inside the profile."),
+                        + "The donor's active consents are returned inside the profile.\n\n"
+                        + "Errors produced by the API Gateway itself, before a request reaches this service, are "
+                        + "`application/problem+json` with `type` `about:blank` (no error code, decide by status): 401 "
+                        + "without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`) "
+                        + "and 503 when the service is unavailable, too slow or shedding load (`Retry-After` only when "
+                        + "the gateway knows how long to wait)."),
         servers = @Server(url = "http://localhost:8000", description = "API Gateway (local; every environment uses its own host)"),
         security = @SecurityRequirement(name = "keycloak"))
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",

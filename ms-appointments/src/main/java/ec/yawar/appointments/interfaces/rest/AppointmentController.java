@@ -217,7 +217,8 @@ class AppointmentController {
             @Schema(description = "Whether the donor may donate today: the eligibility projection says so and this "
                     + "service holds no donation of the donor within the minimum interval, the same rules as "
                     + "recording the donation") boolean eligibleToday,
-            @Schema(description = "The donation, once recorded (status COMPLETED)", nullable = true) UUID donationId) {
+            @Schema(description = "The donation, once recorded (status COMPLETED); the field is left out until then")
+            UUID donationId) {
 
         static IntakeAppointmentResponse from(ListIntakeAppointmentsUseCase.Item i) {
             return new IntakeAppointmentResponse(i.appointmentId().value(), i.donorId().value(), i.startsAt(),

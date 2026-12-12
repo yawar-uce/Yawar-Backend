@@ -415,6 +415,8 @@ info:
     Donor profile, consents (LOPDP) and eligibility. Reached through the API Gateway.
 
     Implemented: `GET` and `PUT /api/v1/donors/me` (If-Match), `POST /api/v1/donors/me/consents`, `GET /api/v1/donors/me/export` (data download), `DELETE /api/v1/donors/me` (account deletion) and the staff confirmation of the blood type. The donor's active consents are returned inside the profile.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, are `application/problem+json` with `type` `about:blank` (no error code, decide by status): 401 without a valid token, 403 without the role, 429 over the rate limit (with `Retry-After`) and 503 when the service is unavailable, too slow or shedding load (`Retry-After` only when the gateway knows how long to wait).
   title: ms-donors API
   version: 0.1.0
 openapi: 3.1.0
