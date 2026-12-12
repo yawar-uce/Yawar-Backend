@@ -7,7 +7,7 @@ SHELL := /bin/bash
 
 LOCAL_DIR := deploy/local
 ENV_FILE  := $(LOCAL_DIR)/.env
-COMPOSE   := docker compose --env-file $(ENV_FILE) -f $(LOCAL_DIR)/docker-compose.yml
+COMPOSE   := docker compose --env-file $(ENV_FILE) -f $(LOCAL_DIR)/compose.yaml
 
 # Optional compose profile(s), e.g. `make up PROFILE=ad` or `make up PROFILE="ad gateway"`.
 PROFILE ?=

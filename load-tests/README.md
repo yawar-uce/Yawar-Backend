@@ -178,7 +178,7 @@ to `DRAIN_S` (120 s) for the backlog and gives up earlier when nothing new arriv
 late). The SQL equivalent, run by hand against the database (the primary key is `(sensor_id, ts)`, so the two numbers can
 differ only if the key were broken):
 ```bash
-docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile coldchain exec -T timescaledb \
+docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile coldchain exec -T timescaledb \
   psql -U postgres -d coldchain_db -At -c "SELECT count(*), count(DISTINCT (r.sensor_id, r.ts)) FROM reading r JOIN fridge f ON f.id = r.sensor_id WHERE f.label LIKE 'load-cc-fridge-%' AND r.ts >= '<from>' AND r.ts < '<to>'"
 ```
 **The sustained rate.** The report does not divide the readings stored in the window of a stage by the length of that
