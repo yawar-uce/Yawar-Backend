@@ -32,9 +32,13 @@ touched() { [ "$all" = true ] || grep -qE "$1" <<<"$files"; }
 case $mode in
   --maven)
     if [ "$all" = true ] || grep -qE '^(pom\.xml|mvnw|mvnw\.cmd|\.mvn/)' <<<"$files"; then echo ALL; exit 0; fi
+    # Only the modules of the root reactor can go to "mvnw -pl": a folder with a pom.xml of its own that the root pom
+    # lists only under a profile (e2e-tests) is built by its own job, and naming it here fails the whole build
+    # ("Could not find the selected project in the reactor").
+    mapfile -t reactor < <(sed '/<profiles>/,$d' pom.xml | sed -n 's:.*<module>\(.*\)</module>.*:\1:p')
     changed=()
     for m in "${java_modules[@]}"; do
-      if touched "^$m/"; then changed+=("$m"); fi
+      if printf '%s\n' "${reactor[@]}" | grep -qx "$m" && touched "^$m/"; then changed+=("$m"); fi
     done
     (IFS=,; echo "${changed[*]}")
     ;;
