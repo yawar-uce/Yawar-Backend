@@ -81,7 +81,7 @@ jobs:
       KIND: ${{ matrix.kind }}
       MODULES: ${{ matrix.modules }}
       SCRIPTS: ${{ matrix.scripts }}
-      COMPOSE: docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml
+      COMPOSE: docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml
     steps:
       - name: Nothing in this part has tests
         if: ${{ matrix.kind == 'none' }}

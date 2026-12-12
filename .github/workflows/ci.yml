@@ -523,7 +523,7 @@ jobs:
       - name: Pull the images of the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml \
             --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
@@ -630,7 +630,7 @@ jobs:
       - name: Pull the images of the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml \
             --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack

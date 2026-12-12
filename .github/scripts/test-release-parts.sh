@@ -162,7 +162,7 @@ eq "OpenAPI and AsyncAPI files: contracts" "contracts" "$(kinds docs/openapi/don
 eq "Documentation without contracts has no test" "none" "$(kinds docs/BRANCHING.md)"
 eq "load-tests: load (k6) only" "load" "$(kinds load-tests/donors-me.js)"
 eq "Terraform: terraform only, no e2e and no load" "terraform" "$(kinds infra/terraform/main.tf)"
-eq "deploy/local and deploy/kind: their smoke tests" "local,kind" "$(kinds deploy/local/docker-compose.yml deploy/kind/kind-up.sh)"
+eq "deploy/local and deploy/kind: their smoke tests" "local,kind" "$(kinds deploy/local/compose.yaml deploy/kind/kind-up.sh)"
 eq "api-gateway: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds api-gateway/pom.xml)"
 eq "api-gateway: only its own module" "api-gateway" "$(plan api-gateway/pom.xml | jq -r '.[0].modules')"
 eq "config-server and discovery-service: unit, functional and e2e, no load" "unit,functional,e2e" "$(kinds config-server/pom.xml discovery-service/pom.xml)"
