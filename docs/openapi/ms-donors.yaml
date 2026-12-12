@@ -139,6 +139,7 @@ components:
           - B+
           - AB-
           - AB+
+          - null
           example: O+
           type:
           - string
@@ -174,6 +175,7 @@ components:
           - TELEGRAM
           - EMAIL
           - PUSH
+          - null
           type:
           - string
           - "null"
@@ -191,6 +193,7 @@ components:
           enum:
           - FEMALE
           - MALE
+          - null
           type:
           - string
           - "null"
@@ -305,6 +308,7 @@ components:
           - TELEGRAM
           - EMAIL
           - PUSH
+          - null
           type:
           - string
           - "null"
@@ -318,6 +322,7 @@ components:
           enum:
           - FEMALE
           - MALE
+          - null
           type:
           - string
           - "null"
@@ -430,6 +435,7 @@ components:
           - TELEGRAM
           - EMAIL
           - PUSH
+          - null
           type:
           - string
           - "null"
@@ -444,6 +450,7 @@ components:
           enum:
           - FEMALE
           - MALE
+          - null
           type:
           - string
           - "null"

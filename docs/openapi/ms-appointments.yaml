@@ -41,6 +41,7 @@ components:
           enum:
           - DONOR
           - POINT_CLOSED
+          - null
           type:
           - string
           - "null"
