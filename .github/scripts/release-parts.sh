@@ -57,12 +57,12 @@ groups() {
   printf '%s\t%s\t%s\t%s\t%s\n' \
     1 ci none 'CI' '.github/' \
     2 maven none 'root Maven, docs, load-tests, local and kind' '. .mvn/ docs/ load-tests/ deploy/local/ deploy/kind/' \
-    3 terraform terraform 'Terraform' 'infra/ deploy/aws/' \
+    3 terraform terraform 'Terraform' 'infra/' \
     4 gateway none 'api-gateway' 'api-gateway/' \
     5 services none 'config-server, discovery-service and e2e-tests' 'config-server/ discovery-service/ e2e-tests/' \
     6 n8n none 'n8n and AD' 'deploy/n8n/ deploy/ad/' \
     7 platform none 'yawar-platform' 'yawar-platform/' \
-    8 helm platform 'Helm and Keycloak' 'deploy/helm/ deploy/keycloak/' \
+    8 helm platform 'AWS scripts, Helm and Keycloak' 'deploy/aws/ deploy/helm/ deploy/keycloak/' \
     9 donors none 'ms-donors' 'ms-donors/' \
     10 other none 'other files' '*'
 }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven settings of the CI workflows (MAVEN_ARGS=-s .mvn/ci-settings.xml): Maven Central answers 429 to the busy
+  addresses of the shared runners, and even 6 retries per download (aether.connector.http.retryHandler.count) do not
+  help when the address stays limited. Central is read from Google's mirror of it (the same files and checksums, and
+  the strict checksum check of maven.config stays on) so that a build does not depend on that limit. Nobody needs
+  this file locally.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>central-mirror</id>
+      <name>Google mirror of Maven Central</name>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

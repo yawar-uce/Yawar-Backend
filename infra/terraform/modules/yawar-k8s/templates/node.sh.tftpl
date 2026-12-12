@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# First boot of a Yawar Kubernetes node (Terraform module yawar-k8s). Log: /var/log/yawar-bootstrap.log
+# The control plane writes /var/lib/yawar/bootstrap.done once the cluster add-ons are ready.
+set -euo pipefail
+exec > >(tee -a /var/log/yawar-bootstrap.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive HOME=/root
+
+fetch() { curl -fsSL --retry 10 --retry-delay 6 --retry-all-errors "$1" -o "$2"; }
+# The automatic updates of the first boot may hold the package lock.
+apt() { apt-get -o DPkg::Lock::Timeout=600 "$@"; }
+
+# Private nodes (production) go out through the NAT of the bastion, which may still be booting: wait up to 15 min.
+for _ in $(seq 1 90); do
+  if curl -fsS -o /dev/null --max-time 5 https://pkgs.k8s.io/; then break; fi
+  sleep 10
+done
+
+# Swap: head room on 8 GiB nodes (the kubelet is allowed to use it below).
+if [ ! -f /swapfile ]; then
+  fallocate -l 4G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >>/etc/fstab
+fi
+swapon -a
+
+printf 'overlay\nbr_netfilter\n' >/etc/modules-load.d/kubernetes.conf
+modprobe overlay
+modprobe br_netfilter
+printf 'net.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\nnet.ipv4.ip_forward=1\n' >/etc/sysctl.d/kubernetes.conf
+sysctl --system >/dev/null
+
+# containerd (Docker repository) and Kubernetes packages.
+apt update
+apt install -y ca-certificates curl gpg git
+install -d -m 0755 /etc/apt/keyrings
+fetch https://download.docker.com/linux/ubuntu/gpg /etc/apt/keyrings/docker.asc
+echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable' >/etc/apt/sources.list.d/docker.list
+fetch https://pkgs.k8s.io/core:/stable:/v${v.kubernetes}/deb/Release.key /tmp/kubernetes.key
+gpg --batch --yes --dearmor -o /etc/apt/keyrings/kubernetes.gpg /tmp/kubernetes.key
+echo 'deb [signed-by=/etc/apt/keyrings/kubernetes.gpg] https://pkgs.k8s.io/core:/stable:/v${v.kubernetes}/deb/ /' >/etc/apt/sources.list.d/kubernetes.list
+apt update
+apt install -y containerd.io kubelet kubeadm kubectl
+apt-mark hold containerd.io kubelet kubeadm kubectl
+containerd config default >/etc/containerd/config.toml
+sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
+systemctl restart containerd
+
+# Pull from Amazon ECR with the instance role (no registry password in the cluster).
+install -d /opt/yawar/credential-providers /etc/kubernetes
+fetch https://artifacts.k8s.io/binaries/cloud-provider-aws/${v.ecr_provider}/linux/amd64/ecr-credential-provider-linux-amd64 /tmp/ecr-credential-provider
+echo '${v.ecr_sha256}  /tmp/ecr-credential-provider' | sha256sum -c -
+install -m 0755 /tmp/ecr-credential-provider /opt/yawar/credential-providers/ecr-credential-provider
+cat >/etc/kubernetes/credential-provider.yaml <<'CONFIG'
+apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+  - name: ecr-credential-provider
+    apiVersion: credentialprovider.kubelet.k8s.io/v1
+    matchImages: ["*.dkr.ecr.*.amazonaws.com"]
+    defaultCacheDuration: 12h
+CONFIG
+echo 'KUBELET_EXTRA_ARGS=--image-credential-provider-config=/etc/kubernetes/credential-provider.yaml --image-credential-provider-bin-dir=/opt/yawar/credential-providers' >/etc/default/kubelet
+systemctl enable kubelet
+
+%{ if role == "worker" ~}
+# Worker: join as soon as the control plane answers.
+for attempt in $(seq 1 90); do
+  if kubeadm join ${control_plane_ip}:6443 --token '${token}' --discovery-token-unsafe-skip-ca-verification; then
+    break
+  fi
+  [ "$attempt" -lt 90 ] || { echo "yawar: could not join the cluster" >&2; exit 1; }
+  kubeadm reset -f >/dev/null 2>&1 || true
+  sleep 20
+done
+%{ else ~}
+cat >/etc/kubernetes/kubeadm.yaml <<'CONFIG'
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+bootstrapTokens:
+  - token: "${token}"
+    ttl: 24h0m0s
+localAPIEndpoint:
+  advertiseAddress: "${control_plane_ip}"
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+networking:
+  podSubnet: 192.168.0.0/16
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+failSwapOn: false
+memorySwap:
+  swapBehavior: LimitedSwap
+CONFIG
+kubeadm init --config /etc/kubernetes/kubeadm.yaml
+export KUBECONFIG=/etc/kubernetes/admin.conf
+
+# Pod network with NetworkPolicy, and a default storage class on the node disks.
+kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/${v.calico}/manifests/calico.yaml
+%{ if single_node ~}
+kubectl taint nodes --all node-role.kubernetes.io/control-plane-
+%{ endif ~}
+kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/${v.local_path}/deploy/local-path-storage.yaml
+kubectl annotate storageclass local-path storageclass.kubernetes.io/is-default-class=true --overwrite
+kubectl wait --for=condition=Ready nodes --all --timeout=10m
+
+fetch https://get.helm.sh/helm-${v.helm}-linux-amd64.tar.gz /tmp/helm.tar.gz
+echo '${v.helm_sha256}  /tmp/helm.tar.gz' | sha256sum -c -
+tar -xzf /tmp/helm.tar.gz -C /tmp linux-amd64/helm
+install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+
+# Ingress controller on ports 80/443 of every node, then certificates (Let's Encrypt).
+helm upgrade --install ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx \
+  --version ${v.ingress_nginx} --namespace ingress-nginx --create-namespace \
+  --set controller.kind=DaemonSet --set controller.hostPort.enabled=true --set controller.service.type=ClusterIP \
+%{ if proxy_protocol ~}
+  --set-string controller.config.use-proxy-protocol=true --set-string controller.config.proxy-real-ip-cidr=${vpc_cidr} \
+%{ endif ~}
+  --set 'controller.tolerations[0].key=node-role.kubernetes.io/control-plane' \
+  --set 'controller.tolerations[0].operator=Exists' --wait --timeout 10m
+helm upgrade --install cert-manager cert-manager --repo https://charts.jetstack.io \
+  --version ${v.cert_manager} --namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 10m
+for pair in letsencrypt-prod=acme-v02 letsencrypt-staging=acme-staging-v02; do
+  issuer=$(echo "$pair" | cut -d= -f1)
+  host=$(echo "$pair" | cut -d= -f2)
+  for attempt in $(seq 1 30); do
+    if kubectl apply -f - <<ISSUER; then break; fi
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: $issuer
+spec:
+  acme:
+    server: https://$host.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: $issuer-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx
+ISSUER
+    [ "$attempt" -lt 30 ] || exit 1
+    sleep 10
+  done
+done
+install -d /var/lib/yawar
+touch /var/lib/yawar/bootstrap.done
+%{ endif ~}
+echo "yawar: node bootstrap finished"

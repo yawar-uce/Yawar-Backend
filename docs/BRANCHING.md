@@ -29,12 +29,12 @@ and cut in parts of about the same size (planned up to 48 files, so that a small
 |---|---|---|
 | 1 | CI: workflows and scripts | `.github/` |
 | 2 | root Maven, docs, load-tests, local and kind | root files, `.mvn/`, `docs/`, `load-tests/`, `deploy/local/`, `deploy/kind/` |
-| 3 | Terraform | `infra/`, `deploy/aws/` (all of it in one part, with nothing of other groups) |
+| 3 | Terraform | `infra/` (all of it in one part, with nothing of other groups) |
 | 4 | api-gateway | `api-gateway/` |
 | 5 | config-server, discovery-service and e2e-tests | their folders |
 | 6 | n8n and AD | `deploy/n8n/`, `deploy/ad/` |
 | 7 | yawar-platform | `yawar-platform/` |
-| 8 | Helm and Keycloak | `deploy/helm/`, `deploy/keycloak/` |
+| 8 | AWS scripts, Helm and Keycloak | `deploy/aws/` (what runs on the node), `deploy/helm/`, `deploy/keycloak/` |
 | 9 | ms-donors | `ms-donors/` |
 | 10 | anything else | the rest |
 
@@ -47,9 +47,9 @@ with their number of files, what each one deploys and its contents:
 part   files  deploys   contents
 2 of 10     40  verifies  CI + root Maven, docs, load-tests, local and kind
 ...
-3 of 10     44  terraform Terraform
+3 of 10     44  terraform CI + root Maven, docs, load-tests, local and kind + Terraform
 ...
-8 of 10     44  platform  Helm and Keycloak + ms-donors
+8 of 10     47  platform  AWS scripts, Helm and Keycloak + ms-donors
 10 of 10    44  full + tag ms-donors
 ```
 
@@ -62,7 +62,7 @@ merged `release/production-<n>`), so the plan is recomputed from what production
 |---|---|---|
 | verifies | most parts | nothing: it waits for `ci` and checks that a qa run verified those files (no environment approval, no secrets) |
 | `terraform` | the part that carries the **last file** of the Terraform group | Terraform only (needs the lab of account B and the credentials) |
-| `platform` | the part that carries the **last file** of the Helm and Keycloak group | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
+| `platform` | the part that carries the **last file** of the AWS scripts, Helm and Keycloak group | the platform services (config-server, discovery-service, api-gateway) from the verified qa image bundle; ms-donors and the web stay at 0 replicas |
 | `full` + tag | the last part, from `qa` | the normal flow, then the tag `v1.0.0` and the Release |
 
 The decision is taken from the files of the part's pull request, not from its number: the group has to be complete in
