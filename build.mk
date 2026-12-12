@@ -83,7 +83,7 @@ blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub 
 blood-key-new: ## Generate a blood type key for an ENV without data and store it in GitHub
 	@ENV=$(ENV) .github/scripts/blood-key.sh new
 
-##@ Promotion to production in parts of 40 to 50 files (YAW-29, docs/BRANCHING.md)
+##@ Promotion to production, one part per microservice (YAW-29, docs/BRANCHING.md)
 
 .PHONY: release-part
 release-part: ## Local branch release/production-<PART> (a number of make release-parts): origin/production plus that part's files from origin/qa
