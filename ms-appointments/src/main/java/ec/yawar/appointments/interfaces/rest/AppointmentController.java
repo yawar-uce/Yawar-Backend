@@ -75,7 +75,8 @@ class AppointmentController {
     }
 
     /** The recorded donation: identifiers and the instant only. No clinical data, no staff identity. */
-    @Schema(name = "DonationResponse", description = "A donation recorded at intake")
+    @Schema(name = "DonationResponse", description = "A donation recorded at intake",
+            requiredProperties = {"donationId", "appointmentId", "donorId", "pointId", "donatedAt"})
     record DonationResponse(UUID donationId, UUID appointmentId, UUID donorId, UUID pointId,
             @Schema(description = "When it was recorded (UTC instant, the database clock)") Instant donatedAt) {
 
@@ -208,7 +209,8 @@ class AppointmentController {
 
     /** One line of the intake list: ids, start, status and two flags. No name and no contact data of the donor. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    @Schema(name = "IntakeAppointmentResponse", description = "An appointment on the intake list of a point and day")
+    @Schema(name = "IntakeAppointmentResponse", description = "An appointment on the intake list of a point and day",
+            requiredProperties = {"appointmentId", "donorId", "startsAt", "status", "profileComplete", "eligibleToday"})
     record IntakeAppointmentResponse(UUID appointmentId, UUID donorId,
             @Schema(description = "Start of the slot (UTC instant), kept on the appointment itself") Instant startsAt,
             @Schema(allowableValues = {"BOOKED", "COMPLETED", "NO_SHOW"},
@@ -226,7 +228,8 @@ class AppointmentController {
         }
     }
 
-    @Schema(name = "IntakePageResponse", description = "One page of the intake list, by start time")
+    @Schema(name = "IntakePageResponse", description = "One page of the intake list, by start time",
+            requiredProperties = {"items", "page", "size", "hasNext"})
     record IntakePageResponse(List<IntakeAppointmentResponse> items, int page, int size,
             @Schema(description = "True when a next page exists") boolean hasNext) {
     }

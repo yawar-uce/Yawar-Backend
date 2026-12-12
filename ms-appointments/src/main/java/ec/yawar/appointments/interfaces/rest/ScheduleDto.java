@@ -10,7 +10,8 @@ import java.time.DayOfWeek;
 import java.time.LocalTime;
 
 /** Weekly opening window of a point, in the request and in the response. Times are local to Ecuador. */
-@Schema(name = "PointSchedule", description = "Weekly opening window, cut in slots of slotMinutes with capacity places each")
+@Schema(name = "PointSchedule", description = "Weekly opening window, cut in slots of slotMinutes with capacity places each",
+        requiredProperties = {"dayOfWeek", "opens", "closes", "slotMinutes", "capacity"})
 record ScheduleDto(
         @Schema(description = "Day of the week", example = "MONDAY")
         @NotNull DayOfWeek dayOfWeek,

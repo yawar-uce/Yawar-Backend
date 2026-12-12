@@ -10,7 +10,10 @@ import java.util.List;
 import java.util.UUID;
 
 /** The donor as returned to its owner by the {@code /api/v1/donors/me} endpoints. */
-@Schema(description = "The caller's donor profile with its active consents")
+@Schema(description = "The caller's donor profile with its active consents",
+        requiredProperties = {"id", "bloodType", "bloodTypeConfirmed", "birthDate", "sex", "weightKg",
+                "preferredPointId", "phone", "telegramUsername", "preferredChannel", "profileComplete",
+                "missingFields", "consents"})
 public record DonorResponse(
         @Schema(description = "Donor id") UUID id,
         @Schema(description = "Blood type of the caller; null until it is provided", example = "O+",
@@ -33,7 +36,8 @@ public record DonorResponse(
                 example = "[\"sex\"]") List<String> missingFields,
         @Schema(description = "Active consents, one per purpose") List<ConsentView> consents) {
 
-    @Schema(description = "An active consent")
+    @Schema(description = "An active consent",
+            requiredProperties = {"purpose", "policyVersion", "grantedAt"})
     public record ConsentView(
             @Schema(description = "Purpose the donor consented to", allowableValues = {"DATA_PROCESSING", "COMMUNICATIONS"})
             String purpose,

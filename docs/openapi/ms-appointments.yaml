@@ -16,6 +16,11 @@ components:
         size:
           format: int32
           type: integer
+      required:
+      - hasNext
+      - items
+      - page
+      - size
       type: object
     AppointmentRequest:
       description: "The slot to book, or to move the appointment to"
@@ -75,6 +80,16 @@ components:
           - COMPLETED
           - NO_SHOW
           type: string
+      required:
+      - cancelReason
+      - etag
+      - id
+      - pointAddress
+      - pointId
+      - pointName
+      - slotId
+      - startsAt
+      - status
       type: object
     CreatePointRequest:
       description: A new donation point
@@ -154,6 +169,12 @@ components:
         pointId:
           format: uuid
           type: string
+      required:
+      - appointmentId
+      - donatedAt
+      - donationId
+      - donorId
+      - pointId
       type: object
     FreeSlot:
       properties:
@@ -171,6 +192,11 @@ components:
           description: Start of the slot (UTC instant; the point works in America/Guayaquil)
           format: date-time
           type: string
+      required:
+      - capacity
+      - free
+      - id
+      - startsAt
       type: object
     IntakeAppointmentResponse:
       description: An appointment on the intake list of a point and day
@@ -206,6 +232,13 @@ components:
           - COMPLETED
           - NO_SHOW
           type: string
+      required:
+      - appointmentId
+      - donorId
+      - eligibleToday
+      - profileComplete
+      - startsAt
+      - status
       type: object
     IntakePageResponse:
       description: "One page of the intake list, by start time"
@@ -223,6 +256,11 @@ components:
         size:
           format: int32
           type: integer
+      required:
+      - hasNext
+      - items
+      - page
+      - size
       type: object
     PointPageResponse:
       description: "One page of open donation points, ordered by name"
@@ -240,6 +278,11 @@ components:
         size:
           format: int32
           type: integer
+      required:
+      - hasNext
+      - items
+      - page
+      - size
       type: object
     PointResponse:
       description: A donation point with its schedule and the free slots of the next
@@ -294,6 +337,18 @@ components:
           type:
           - string
           - "null"
+      required:
+      - address
+      - freeSlots
+      - id
+      - lat
+      - lon
+      - name
+      - schedules
+      - status
+      - type
+      - validFrom
+      - validTo
       type: object
     PointSchedule:
       description: "Weekly opening window, cut in slots of slotMinutes with capacity\
@@ -336,9 +391,11 @@ components:
           minimum: 5
           type: integer
       required:
+      - capacity
       - closes
       - dayOfWeek
       - opens
+      - slotMinutes
       type: object
     Problem:
       description: RFC 7807 problem details. `type` ends with the stable error code;

@@ -7,7 +7,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.UUID;
 
-@Schema(name = "AppointmentResponse", description = "A donor's appointment, with its point and the start of its slot")
+@Schema(name = "AppointmentResponse", description = "A donor's appointment, with its point and the start of its slot",
+        requiredProperties = {"id", "slotId", "pointId", "pointName", "pointAddress", "startsAt", "status",
+                "cancelReason", "etag"})
 record AppointmentResponse(
         UUID id,
         @Schema(description = "Slot of the appointment; null only for a CANCELLED appointment whose slot no longer exists",

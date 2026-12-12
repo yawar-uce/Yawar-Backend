@@ -43,6 +43,10 @@ components:
           - DATA_PROCESSING
           - COMMUNICATIONS
           type: string
+      required:
+      - grantedAt
+      - policyVersion
+      - purpose
       type: object
     DataExportResponse:
       description: Everything held about the caller
@@ -94,6 +98,16 @@ components:
           items:
             $ref: "#/components/schemas/ExportedProfileChange"
           type: array
+      required:
+      - account
+      - bloodTypeConfirmedAt
+      - bloodTypeCorrectionRequests
+      - consents
+      - exportedAt
+      - lastDonationDate
+      - nextEligibleDate
+      - profile
+      - profileChanges
       type: object
     DeleteAccountRequest:
       description: Confirmation of the deletion
@@ -190,6 +204,20 @@ components:
           type:
           - number
           - "null"
+      required:
+      - birthDate
+      - bloodType
+      - bloodTypeConfirmed
+      - consents
+      - id
+      - missingFields
+      - phone
+      - preferredChannel
+      - preferredPointId
+      - profileComplete
+      - sex
+      - telegramUsername
+      - weightKg
       type: object
     ExportedAccount:
       properties:
@@ -203,6 +231,9 @@ components:
           type:
           - string
           - "null"
+      required:
+      - email
+      - name
       type: object
     ExportedConsent:
       properties:
@@ -224,6 +255,11 @@ components:
           type:
           - string
           - "null"
+      required:
+      - grantedAt
+      - policyVersion
+      - purpose
+      - revokedAt
       type: object
     ExportedCorrectionRequest:
       properties:
@@ -236,6 +272,9 @@ components:
           type:
           - string
           - "null"
+      required:
+      - requestedAt
+      - resolvedAt
       type: object
     ExportedProfile:
       properties:
@@ -292,6 +331,17 @@ components:
           type:
           - number
           - "null"
+      required:
+      - birthDate
+      - bloodType
+      - bloodTypeConfirmed
+      - id
+      - phone
+      - preferredChannel
+      - preferredPointId
+      - sex
+      - telegramUsername
+      - weightKg
       type: object
     ExportedProfileChange:
       properties:
@@ -314,6 +364,11 @@ components:
           type:
           - string
           - "null"
+      required:
+      - changedAt
+      - changedBy
+      - field
+      - previousValue
       type: object
     PendingCorrection:
       properties:
@@ -323,6 +378,9 @@ components:
         requestedAt:
           format: date-time
           type: string
+      required:
+      - donorId
+      - requestedAt
       type: object
     ProblemDetail:
       properties:
