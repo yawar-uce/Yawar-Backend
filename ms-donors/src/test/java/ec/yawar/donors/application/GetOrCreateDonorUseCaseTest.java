@@ -36,8 +36,9 @@ class GetOrCreateDonorUseCaseTest {
     private final Outbox outbox = mock(Outbox.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-25T10:00:00Z"), ZoneOffset.UTC);
     private final AccountDeletion deletion = mock(AccountDeletion.class);
+    private final EligibilityService eligibility = mock(EligibilityService.class);
     private final GetOrCreateDonorUseCase useCase =
-            new GetOrCreateDonorUseCase(donors, consents, outbox, clock, "2026-1", deletion);
+            new GetOrCreateDonorUseCase(donors, consents, outbox, clock, "2026-1", deletion, eligibility);
     private final UserId user = new UserId(UUID.randomUUID());
 
     @Test
@@ -55,6 +56,8 @@ class GetOrCreateDonorUseCaseTest {
         assertThat(sent.getValue().aggregateVersion()).isZero();
         assertThat(sent.getValue().payload()).isInstanceOf(DonorRegistered.class);
         verify(consents).insert(any(), any(Consent.class));
+        // The first snapshot of the eligibility is read from the stored donor, after the insert.
+        verify(eligibility).publish(profile.donor().id());
     }
 
     @Test
@@ -77,7 +80,7 @@ class GetOrCreateDonorUseCaseTest {
                 .isInstanceOf(ConsentRequiredException.class);
 
         verify(donors, never()).insertIfAbsent(any());
-        verifyNoInteractions(consents, outbox);
+        verifyNoInteractions(consents, outbox, eligibility);
     }
 
     @Test
@@ -90,7 +93,7 @@ class GetOrCreateDonorUseCaseTest {
         DonorProfile profile = useCase.execute(user, false, RegistrationSource.PASSWORD, false, clock.instant());
 
         assertThat(profile.donor()).isEqualTo(donor);
-        verifyNoInteractions(outbox);
+        verifyNoInteractions(outbox, eligibility);
     }
 
     @Test
@@ -129,7 +132,7 @@ class GetOrCreateDonorUseCaseTest {
         DonorProfile profile = useCase.execute(user, true, RegistrationSource.PASSWORD, false, clock.instant());
 
         assertThat(profile.donor()).isEqualTo(winner);
-        verifyNoInteractions(outbox);
+        verifyNoInteractions(outbox, eligibility);
         verify(consents, never()).insert(any(), any());
     }
 }

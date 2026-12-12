@@ -36,10 +36,12 @@ public class DeleteMyAccountUseCase {
     private final IdentityAccounts identity;
     private final KeycloakAccountRemoval removal;
     private final TransactionOperations transaction;
+    private final EligibilityService eligibility;
 
     public DeleteMyAccountUseCase(DonorRepository donors, ConsentRepository consents, AccountDeletion deletion,
                                   Outbox outbox, Clock clock, IdentityAccounts identity,
-                                  KeycloakAccountRemoval removal, TransactionOperations transaction) {
+                                  KeycloakAccountRemoval removal, TransactionOperations transaction,
+                                  EligibilityService eligibility) {
         this.donors = donors;
         this.consents = consents;
         this.deletion = deletion;
@@ -48,6 +50,7 @@ public class DeleteMyAccountUseCase {
         this.identity = identity;
         this.removal = removal;
         this.transaction = transaction;
+        this.eligibility = eligibility;
     }
 
     /**
@@ -94,6 +97,8 @@ public class DeleteMyAccountUseCase {
             }
         }
         deletion.anonymize(id, userId, now);
+        // Last: the snapshot of the anonymized donor (no account, not eligible, profile incomplete) has the final version.
+        eligibility.publish(id);
         deletion.remember(userId, now);
         deletion.requestKeycloakDeletion(userId, id, now);
     }

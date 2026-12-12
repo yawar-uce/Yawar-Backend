@@ -29,14 +29,16 @@ public class UpdateDonorProfileUseCase {
     private final Outbox outbox;
     private final Clock clock;
     private final ProfileAudit audit;
+    private final EligibilityService eligibility;
 
     public UpdateDonorProfileUseCase(DonorRepository donors, ConsentRepository consents, Outbox outbox, Clock clock,
-                                     ProfileAudit audit) {
+                                     ProfileAudit audit, EligibilityService eligibility) {
         this.donors = donors;
         this.consents = consents;
         this.outbox = outbox;
         this.clock = clock;
         this.audit = audit;
+        this.eligibility = eligibility;
     }
 
     @Transactional
@@ -54,6 +56,14 @@ public class UpdateDonorProfileUseCase {
         if (!before.profileComplete() && after.profileComplete()) {
             outbox.append(OutboxMessage.event(EVENT_TYPE, "donor", after.id().toString(), after.version(),
                     ProfileCompleted.of(before, clock.instant())));
+        }
+        // The snapshot is due when the profile became complete or incomplete, or when a new sex moved the date of the
+        // next donation. It is read after both changes and carries this save's version.
+        boolean completenessChanged = before.profileComplete() != after.profileComplete();
+        boolean sexChanged = before.profile().sex() != after.profile().sex();
+        boolean eligibilityChanged = sexChanged && eligibility.recalculate(after.id(), after.profile().sex());
+        if (completenessChanged || eligibilityChanged) {
+            eligibility.publish(after.id());
         }
         return new DonorProfile(after, consents.findByDonor(after.id()));
     }

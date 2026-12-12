@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 import ec.yawar.donors.application.port.ConsentRepository;
 import ec.yawar.donors.application.port.DonorRepository;
 import ec.yawar.donors.domain.Consent;
+import ec.yawar.donors.domain.ConsentGranted;
 import ec.yawar.donors.domain.ConsentNotRevocableException;
 import ec.yawar.donors.domain.ConsentRevoked;
 import ec.yawar.donors.domain.Donor;
@@ -46,7 +47,7 @@ class ChangeConsentUseCaseTest {
     private final DonorId id = donor.id();
 
     @Test
-    void aNewGrantMovesTheVersionAndPublishesNothing() {
+    void aNewGrantMovesTheVersionAndPublishesItWithThatVersion() {
         registered();
         Consent consent = Consent.grant(COMMUNICATIONS, "2026-2", NOW);
         when(consents.grantIfAbsent(id, consent)).thenReturn(true);
@@ -59,7 +60,31 @@ class ChangeConsentUseCaseTest {
         order.verify(donors).lockForChange(id);
         order.verify(consents).grantIfAbsent(id, consent);
         order.verify(donors).bumpVersion(id);
-        verifyNoInteractions(outbox);
+        ArgumentCaptor<OutboxMessage> message = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outbox).append(message.capture());
+        assertThat(message.getValue().routingKey()).isEqualTo("donors.consent.granted");
+        assertThat(message.getValue().aggregateId()).isEqualTo(id.toString());
+        assertThat(message.getValue().aggregateVersion()).isEqualTo(5);
+        assertThat(message.getValue().payload())
+                .isEqualTo(new ConsentGranted(id.value(), COMMUNICATIONS, "2026-2", NOW));
+    }
+
+    @Test
+    void theGrantInstantIsCutToMicrosecondsSoTheEventAndTheStoredRowAgree() {
+        Instant nanos = Instant.parse("2026-12-08T10:00:00.123456789Z");
+        Instant micros = Instant.parse("2026-12-08T10:00:00.123456Z");
+        var preciseClock = new ChangeConsentUseCase(donors, consents, outbox, Clock.fixed(nanos, ZoneOffset.UTC),
+                "2026-2");
+        registered();
+        when(consents.grantIfAbsent(id, Consent.grant(COMMUNICATIONS, "2026-2", micros))).thenReturn(true);
+        when(donors.bumpVersion(id)).thenReturn(5L);
+
+        preciseClock.execute(user, COMMUNICATIONS, true);
+
+        ArgumentCaptor<OutboxMessage> message = ArgumentCaptor.forClass(OutboxMessage.class);
+        verify(outbox).append(message.capture());
+        assertThat(message.getValue().payload())
+                .isEqualTo(new ConsentGranted(id.value(), COMMUNICATIONS, "2026-2", micros));
     }
 
     @Test

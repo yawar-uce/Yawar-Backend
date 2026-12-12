@@ -30,8 +30,12 @@ class Hu01Sc1AcceptanceIT extends AbstractDonorsIT {
         assertThat(count("consent", "donor_id = ? AND purpose = 'DATA_PROCESSING' AND revoked_at IS NULL", donorId))
                 .isEqualTo(1);
         List<Map<String, Object>> events = jdbc.sql("SELECT event_type, aggregate_type, payload::text AS payload "
-                + "FROM outbox WHERE aggregate_id = ?").param(donorId.toString()).query().listOfRows();
+                + "FROM outbox WHERE aggregate_id = ? AND event_type = 'donors.donor.registered'")
+                .param(donorId.toString()).query().listOfRows();
         assertThat(events).hasSize(1);
+        // And the first snapshot of the eligibility, for ms-appointments.
+        assertThat(count("outbox", "aggregate_id = ? AND event_type = 'donors.eligibility.changed'",
+                donorId.toString())).isEqualTo(1);
         assertThat(events.get(0)).containsEntry("event_type", "donors.donor.registered")
                 .containsEntry("aggregate_type", "donor");
         String payload = (String) events.get(0).get("payload");

@@ -18,6 +18,7 @@ import ec.yawar.donors.domain.ProfileChange;
 import ec.yawar.donors.domain.UserId;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -32,8 +33,9 @@ class ExportMyDataUseCaseTest {
     private final ConsentRepository consents = mock(ConsentRepository.class);
     private final ProfileAudit audit = mock(ProfileAudit.class);
     private final BloodTypeCorrections corrections = mock(BloodTypeCorrections.class);
+    private final EligibilityService eligibility = mock(EligibilityService.class);
     private final ExportMyDataUseCase useCase = new ExportMyDataUseCase(donors, consents, audit, corrections,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC), eligibility);
     private final UserId account = new UserId(UUID.randomUUID());
     private final Donor donor = Donor.register(account);
 
@@ -46,6 +48,8 @@ class ExportMyDataUseCaseTest {
         when(donors.bloodTypeConfirmedAt(donor.id())).thenReturn(Optional.of(NOW.minusSeconds(90)));
         when(consents.findByDonor(donor.id())).thenReturn(List.of(revoked));
         when(corrections.findByDonor(donor.id())).thenReturn(List.of(request));
+        when(eligibility.lastDonationDate(donor.id())).thenReturn(Optional.of(LocalDate.of(2026, 12, 1)));
+        when(eligibility.nextEligibleDate(donor.id())).thenReturn(LocalDate.of(2027, 3, 1));
 
         var export = useCase.execute(account);
 
@@ -53,6 +57,8 @@ class ExportMyDataUseCaseTest {
         assertThat(export.bloodTypeConfirmedAt()).isEqualTo(NOW.minusSeconds(90));
         assertThat(export.consents()).containsExactly(revoked);
         assertThat(export.corrections()).containsExactly(request);
+        assertThat(export.lastDonationDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(export.nextEligibleDate()).isEqualTo(LocalDate.of(2027, 3, 1));
         assertThat(export.exportedAt()).isEqualTo(NOW);
     }
 
