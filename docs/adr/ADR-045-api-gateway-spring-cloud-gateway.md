@@ -24,7 +24,9 @@ Every service validates the token again (T01), so the gateway must not hide the 
    client's value, so the id in logs cannot be chosen (or used for log injection) by a caller; it is returned on
    every response including errors. W3C `traceparent` is propagated by Micrometer tracing (ADR-039).
 4. **CORS at the gateway only**, from the list `yawar.gateway.cors.allowed-origin-patterns` (one list per
-   environment, set in yawar-config; defaults are the local dev origins including `capacitor://localhost`).
+   environment, set through the variable `CORS_ALLOWED_ORIGINS`: the Helm values in Kubernetes, the default of
+   `application.yml` locally, which are the local dev origins including `capacitor://localhost`; it is not in
+   yawar-config).
    Credentials are not allowed because the API uses bearer tokens, not cookies. Services do not add CORS headers; if
    they do, the gateway's win.
 5. **Rate limit in Redis with a local fallback**: token bucket 1/s, burst 60, key `user:<sub>` else the address
