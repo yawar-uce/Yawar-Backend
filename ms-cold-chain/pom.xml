@@ -26,6 +26,8 @@
         <jacoco.version>0.8.16</jacoco.version>
         <!-- Not managed by the Spring Boot or Spring Integration BOMs: spring-integration-mqtt declares it optional at 1.2.5. -->
         <paho.version>1.2.5</paho.version>
+        <lz4-java.version>1.11.4</lz4-java.version>
+        <snappy-java.version>1.1.10.9</snappy-java.version>
         <!-- -DskipTests skips every test; -DskipUTs=true (make test-it / acceptance) skips only unit tests.
              skipUTs must default to skipTests: surefire's explicit <skipTests> would otherwise ignore -DskipTests. -->
         <skipTests>false</skipTests>
@@ -188,6 +190,19 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- kafka-clients brings both compression libraries; these are the versions with the fixes of
+                 CVE-2026-106451 (lz4-java) and CVE-2026-108106, CVE-2026-93451 (snappy-java), required by the image
+                 scan (V-03). Remove them when the Kafka client of Spring Boot brings them itself. -->
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>${lz4-java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>${snappy-java.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>
