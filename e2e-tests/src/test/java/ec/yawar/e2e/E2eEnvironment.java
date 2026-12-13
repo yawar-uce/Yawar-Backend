@@ -46,6 +46,8 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
     public static final class Stack implements AutoCloseable {
 
         private static final SecureRandom RANDOM = new SecureRandom();
+        /** The sliding window of the circuit breakers of the gateway (yawar.gateway.circuit-breaker.sliding-window-size). */
+        private static final int WARM_UP_CALLS = 20;
 
         final E2eConfig config = E2eConfig.fromEnvironment();
         private final KeycloakAdmin keycloak = new KeycloakAdmin(config);
@@ -143,13 +145,16 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
         }
 
         /**
-         * The gateway answers 401 before it knows its routes, so readiness is proven with a real call: a throwaway
-         * donor calls /donors/me until ms-donors is registered in Eureka, the gateway has refreshed its load
-         * balancer cache and the circuit is closed (200). The call creates that throwaway donor only.
+         * Waits until the gateway serves ms-donors and its circuit is clean. A first 200 is not enough: while the gateway
+         * does not know the service yet (Eureka) every attempt is a 503 that its circuit breaker counts, and with a window
+         * of 20 calls and a threshold of 50 % the circuit opened a few calls later, in the middle of the tests, and
+         * answered 503 for 30 seconds. {@value #WARM_UP_CALLS} answers of 200 in a row fill the window with successes
+         * (and outlast an open circuit, which closes with a new window). Paced under the limit of 60 requests a minute.
          */
         private void awaitDonorsReachable(String warmUpToken) {
-            Instant deadline = Instant.now().plus(Duration.ofSeconds(150));
+            Instant deadline = Instant.now().plus(Duration.ofSeconds(240));
             int last = -1;
+            int inARow = 0;
             while (Instant.now().isBefore(deadline)) {
                 try {
                     last = given().baseUri(config.gatewayUrl()).auth().oauth2(warmUpToken)
@@ -157,18 +162,20 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
                 } catch (RuntimeException e) {
                     last = -1;   // gateway not listening yet
                 }
-                if (last == 200) {
+                inARow = last == 200 ? inARow + 1 : 0;
+                if (inARow >= WARM_UP_CALLS) {
                     return;
                 }
                 try {
-                    Thread.sleep(2_000);
+                    Thread.sleep(last == 200 ? 1_100 : 2_000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    throw new IllegalStateException("Interrupted while waiting for the stack", e);
+                    throw new IllegalStateException("interrupted while waiting for ms-donors", e);
                 }
             }
-            throw new IllegalStateException("GET " + config.gatewayUrl() + "/api/v1/donors/me never returned 200 in "
-                    + "150 s (last status " + last + "): is ms-donors registered in Eureka and the realm imported?");
+            throw new IllegalStateException("GET /api/v1/donors/me through the gateway did not answer 200 "
+                    + WARM_UP_CALLS + " times in a row within 240 s (last status " + last + ", " + inARow
+                    + " in a row): is the stack up (make up PROFILE=platform)?");
         }
 
         private static String random() {
