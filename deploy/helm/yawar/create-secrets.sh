@@ -108,6 +108,12 @@ if [ -n "$login_given" ]; then # checked before anything is written
   N8N_OWNER_EMAIL=$n8n_email N8N_OWNER_PASSWORD=$n8n_password "$here/../../n8n/check-owner.sh"
 fi
 
+# Cold chain (ADR-049): TimescaleDB and the two MQTT accounts.
+timescale_admin=$(keep timescaledb-secrets POSTGRES_PASSWORD "$(random)")
+coldchain_db=$(keep timescaledb-secrets COLDCHAIN_DB_PASSWORD "$(random)")
+mqtt_ingestor=$(keep mosquitto-secrets MQTT_INGESTOR_PASSWORD "$(random)")
+mqtt_sensor=$(keep mosquitto-secrets MQTT_SENSOR_PASSWORD "$(random)")
+
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
   KEYCLOAK_DB_NAME keycloak KEYCLOAK_DB_USER keycloak KEYCLOAK_DB_PASSWORD "$keycloak_db"
@@ -142,6 +148,15 @@ create config-server-secrets CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$
 create discovery-service-secrets EUREKA_USER eureka EUREKA_PASSWORD "$eureka" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config"
 create api-gateway-secrets REDIS_PASSWORD "$redis" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create timescaledb-secrets POSTGRES_PASSWORD "$timescale_admin" COLDCHAIN_DB_USER coldchain_app COLDCHAIN_DB_PASSWORD "$coldchain_db"
+create mosquitto-secrets MQTT_INGESTOR_USER ms-cold-chain MQTT_INGESTOR_PASSWORD "$mqtt_ingestor" \
+  MQTT_SENSOR_USER sensor MQTT_SENSOR_PASSWORD "$mqtt_sensor"
+create ms-appointments-secrets APPOINTMENTS_DB_URL jdbc:postgresql://postgres:5432/appointments_db \
+  APPOINTMENTS_DB_USER appointments_app APPOINTMENTS_DB_PASSWORD "$appointments_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create ms-cold-chain-secrets COLDCHAIN_DB_USER coldchain_app COLDCHAIN_DB_PASSWORD "$coldchain_db" \
+  MQTT_USER ms-cold-chain MQTT_PASSWORD "$mqtt_ingestor" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
 # upsert: a cluster created before YAW-42 gets the new key; the other values are the ones it already had.
 upsert ms-donors-secrets DONORS_DB_URL jdbc:postgresql://postgres:5432/donors_db DONORS_DB_USER donors_app \

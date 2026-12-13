@@ -98,3 +98,20 @@ run "instances_over_the_lab_limit_are_refused" {
   }
   expect_failures = [var.instance_type]
 }
+
+run "one_node_per_service" {
+  command = plan
+
+  variables {
+    service_nodes = [{ name = "ms-donors", instance_type = "t3.medium" }]
+  }
+
+  assert {
+    condition     = length(aws_instance.node) == var.node_count + 1
+    error_message = "A service node must be added after the node_count nodes."
+  }
+  assert {
+    condition     = aws_instance.node[var.node_count].instance_type == "t3.medium"
+    error_message = "The service node takes its own instance type."
+  }
+}

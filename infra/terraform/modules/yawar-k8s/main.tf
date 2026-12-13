@@ -20,7 +20,8 @@ locals {
   private_cidrs = var.private_nodes ? [for i in range(var.availability_zones) : cidrsubnet(var.vpc_cidr, 8, 11 + i)] : []
   # Node i goes to zone i % zones: the control plane in the first zone, the workers alternate.
   node_cidrs       = var.private_nodes ? local.private_cidrs : local.public_cidrs
-  node_ips         = [for i in range(var.node_count) : cidrhost(local.node_cidrs[i % var.availability_zones], 10 + i)]
+  total_nodes      = var.node_count + length(var.service_nodes)
+  node_ips         = [for i in range(local.total_nodes) : cidrhost(local.node_cidrs[i % var.availability_zones], 10 + i)]
   control_plane_ip = local.node_ips[0]
 
   # Versions installed by templates/node.sh.tftpl.
@@ -205,9 +206,9 @@ resource "random_password" "token_secret" {
 }
 
 resource "aws_instance" "node" {
-  count                  = var.node_count
+  count                  = local.total_nodes
   ami                    = data.aws_ssm_parameter.ubuntu.insecure_value
-  instance_type          = var.instance_type
+  instance_type          = count.index < var.node_count ? var.instance_type : var.service_nodes[count.index - var.node_count].instance_type
   subnet_id              = (var.private_nodes ? aws_subnet.private[*].id : aws_subnet.public[*].id)[count.index % var.availability_zones]
   private_ip             = local.node_ips[count.index]
   vpc_security_group_ids = [aws_security_group.nodes.id]
@@ -240,6 +241,11 @@ resource "aws_instance" "node" {
   # The data lives on the node disks: a newer AMI or script must not replace a running node.
   lifecycle {
     ignore_changes = [ami, user_data]
+
+    precondition {
+      condition     = local.total_nodes <= 8
+      error_message = "node_count plus service_nodes must be at most 8 (the lab allows 9 instances, one may be the bastion)."
+    }
   }
 
   # Private nodes download their packages at first boot: the NAT route and the bastion must exist first.
@@ -273,7 +279,7 @@ resource "aws_instance" "bastion" {
 
 # The lab stops the instances at the end of a session (and the nightly Lambda in production): apply starts them again.
 resource "aws_ec2_instance_state" "node" {
-  count       = var.node_count
+  count       = local.total_nodes
   instance_id = aws_instance.node[count.index].id
   state       = "running"
 }

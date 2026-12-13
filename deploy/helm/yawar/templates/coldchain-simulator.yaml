@@ -16,6 +16,9 @@ spec:
     metadata:
       labels: {{- include "yawar.labels" "coldchain-simulator" | nindent 8 }}
     spec:
+      {{- with include "yawar.placement" .Values.coldchainSimulator }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: { runAsNonRoot: true, runAsUser: 10001 }

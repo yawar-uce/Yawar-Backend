@@ -326,7 +326,8 @@ jobs:
             "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER" \
             "RDS_ADDRESS=$RDS_ADDRESS" "RDS_MASTER_SECRET_ARN=$RDS_MASTER_SECRET_ARN" "RDS_MASTER_USERNAME=$RDS_MASTER_USERNAME" \
             "RDS_MASTER_PASSWORD_PARAMETER=$RDS_MASTER_PASSWORD_PARAMETER" "RDS_ENGINE_MAJOR=$RDS_ENGINE_MAJOR" \
-            "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS"
+            "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS" \
+            "NODE_ROLES=$(terraform -chdir="infra/terraform/envs/$ENVIRONMENT" output -raw node_roles 2>/dev/null || true)"
 
       # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
       # the platform services is what `helm --wait` verifies.
