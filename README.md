@@ -25,10 +25,10 @@ Makefile                     single entry point (`make help`)
 |---|---|---|---|
 | Identity (Keycloak + [`api-gateway`](api-gateway/README.md)) | Login, roles, AD federation; JWT validation, RBAC, rate limit, CORS | EP-07 | qa and production |
 | [`ms-donors`](ms-donors/README.md) | Donor registration, profile, consents and eligibility | EP-01 | qa and production |
-| `ms-appointments` | Donation points, slots, bookings and intake | EP-02 | qa; not yet in production |
-| `ms-cold-chain` and [`coldchain-simulator`](coldchain-simulator/README.md) | Sensor readings, temperature excursions and the cold-chain dashboard | EP-03 | qa; not yet in production |
+| `ms-appointments` | Donation points, slots, bookings and intake | EP-02 | qa and production |
+| `ms-cold-chain` and [`coldchain-simulator`](coldchain-simulator/README.md) | Sensor readings, temperature excursions and the cold-chain dashboard | EP-03 | qa and production (the simulator only in qa) |
 
-`config-server` and `discovery-service` are platform services and are deployed with the gateway. In qa, ms-donors,
+`config-server` and `discovery-service` are platform services and are deployed with the gateway. In both environments ms-donors,
 ms-appointments and ms-cold-chain run each on its own node ([deploy/helm/yawar](deploy/helm/yawar/README.md)).
 
 ## Build and test
@@ -103,7 +103,7 @@ Nothing is applied from a laptop.
 | | qa | production |
 |---|---|---|
 | AWS Academy account | A | B |
-| Nodes | one for the platform and one per microservice + bastion | three `t3.large` + bastion |
+| Nodes | one for the platform and one per microservice + bastion | three for the platform and one per microservice + bastion |
 | Entry point | Elastic IP of the node | network load balancer with the Elastic IP |
 | Helm values | `deploy/helm/yawar/values-qa.yaml` | `deploy/helm/yawar/values-prod.yaml` |
 | Email | Mailpit inside the cluster | real SMTP |

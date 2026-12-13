@@ -525,9 +525,9 @@ verify_paths() { # <mode> <pr>
   esac
 }
 
-# Platform deployment: only the platform services. ms-donors and the web come with later parts and stay at 0 replicas.
+# Platform deployment: only the platform services. The microservices and the web come with later parts and stay at 0 replicas.
 # deploy.yml passes these arguments to Helm and test-platform-release.sh renders the chart with them.
-platform_helm_args() { echo "--set ms-donors.replicaCount=0 --set web.replicaCount=0"; }
+platform_helm_args() { echo "--set ms-donors.replicaCount=0 --set ms-appointments.replicaCount=0 --set ms-cold-chain.replicaCount=0 --set web.replicaCount=0"; }
 
 # "true" when ci builds and tests nothing on the commit itself: a PR from release/production-<n> into production (from
 # this repository) or the push that merged one into production. Their files are checked against qa by branch-guard

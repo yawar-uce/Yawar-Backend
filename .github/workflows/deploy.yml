@@ -186,9 +186,18 @@ jobs:
           tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
           tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
           tf apply -input=false -auto-approve
-          for name in public_url public_ip public_ips control_plane_instance_id ecr_registry; do
+          for name in public_url public_ip public_ips control_plane_instance_id ecr_registry node_roles; do
             echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
+
+      # YAW-219: in every mode, also the one that only applies Terraform: a new node tries to join for 30 minutes only.
+      - name: Join the service nodes
+        if: ${{ steps.infra.outputs.node_roles != '' }}
+        env:
+          TIMEOUT_S: "2700"
+        run: |
+          deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-join.sh \
+            "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "NODE_ROLES=${{ steps.infra.outputs.node_roles }}"
 
       # YAW-103 (ADR-050): where the database is. The outputs are null while rds_enabled is false (the default): then
       # every value stays empty, nothing fails and the deployment is the one of today. No secret is read here: the ARN
@@ -327,7 +336,7 @@ jobs:
             "RDS_ADDRESS=$RDS_ADDRESS" "RDS_MASTER_SECRET_ARN=$RDS_MASTER_SECRET_ARN" "RDS_MASTER_USERNAME=$RDS_MASTER_USERNAME" \
             "RDS_MASTER_PASSWORD_PARAMETER=$RDS_MASTER_PASSWORD_PARAMETER" "RDS_ENGINE_MAJOR=$RDS_ENGINE_MAJOR" \
             "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS" \
-            "NODE_ROLES=$(terraform -chdir="infra/terraform/envs/$ENVIRONMENT" output -raw node_roles 2>/dev/null || true)"
+            "NODE_ROLES=${{ steps.infra.outputs.node_roles }}"
 
       # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
       # the platform services is what `helm --wait` verifies.

@@ -49,8 +49,8 @@ variables {
 run "production" {
   command = apply
   assert {
-    condition     = length(output.node_instance_ids) == 3
-    error_message = "production has three nodes"
+    condition     = length(output.node_instance_ids) == 6 && length(split(",", output.node_roles)) == 3
+    error_message = "production has three platform nodes and one node per microservice"
   }
   assert {
     condition     = output.public_url == "https://yawar-production-203-0-113-10.sslip.io" && output.public_ip == "203.0.113.10"
