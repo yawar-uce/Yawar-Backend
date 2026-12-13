@@ -10,7 +10,10 @@ import java.util.List;
 import java.util.UUID;
 
 /** The donor as returned to its owner by the {@code /api/v1/donors/me} endpoints. */
-@Schema(description = "The caller's donor profile with its active consents")
+@Schema(description = "The caller's donor profile with its active consents",
+        requiredProperties = {"id", "bloodType", "bloodTypeConfirmed", "birthDate", "sex", "weightKg",
+                "preferredPointId", "phone", "telegramUsername", "preferredChannel", "profileComplete",
+                "missingFields", "nextEligibleDate", "consents"})
 public record DonorResponse(
         @Schema(description = "Donor id") UUID id,
         @Schema(description = "Blood type of the caller; null until it is provided", example = "O+",
@@ -31,9 +34,13 @@ public record DonorResponse(
         @Schema(description = "True when no mandatory field is missing") boolean profileComplete,
         @Schema(description = "Mandatory fields still empty; needed only to record a donation",
                 example = "[\"sex\"]") List<String> missingFields,
+        @Schema(description = "First date (America/Guayaquil) the donor may donate again while the minimum interval "
+                + "between donations (RN-01) is running; null when the donor may donate now", nullable = true)
+        LocalDate nextEligibleDate,
         @Schema(description = "Active consents, one per purpose") List<ConsentView> consents) {
 
-    @Schema(description = "An active consent")
+    @Schema(description = "An active consent",
+            requiredProperties = {"purpose", "policyVersion", "grantedAt"})
     public record ConsentView(
             @Schema(description = "Purpose the donor consented to", allowableValues = {"DATA_PROCESSING", "COMMUNICATIONS"})
             String purpose,
@@ -41,7 +48,8 @@ public record DonorResponse(
             @Schema(description = "When the consent was granted") Instant grantedAt) {
     }
 
-    static DonorResponse from(DonorProfile p) {
+    /** @param nextEligibleDate null unless a deferral is running */
+    static DonorResponse from(DonorProfile p, LocalDate nextEligibleDate) {
         ProfileData data = p.donor().profile();
         return new DonorResponse(p.donor().id().value(),
                 data.bloodType() == null ? null : data.bloodType().label(), p.donor().bloodTypeConfirmed(),
@@ -49,7 +57,7 @@ public record DonorResponse(
                 data.sex() == null ? null : data.sex().name(), data.weightKg(), data.preferredPointId(),
                 data.contact().phone(), data.contact().telegramUsername(),
                 data.contact().preferredChannel() == null ? null : data.contact().preferredChannel().name(),
-                data.isComplete(), data.missingFields(),
+                data.isComplete(), data.missingFields(), nextEligibleDate,
                 p.consents().stream().filter(c -> c.isActive())
                         .map(c -> new ConsentView(c.purpose().name(), c.policyVersion(), c.grantedAt())).toList());
     }

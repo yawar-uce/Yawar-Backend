@@ -153,7 +153,7 @@ Keycloak user of the token's `sub` with the Admin API (ADR-047). Keycloak offers
   After the upgrade, check the existing accounts for identity links, passwords and emails nobody expects. Both are
   detailed in ADR-047.
 - **Rotating it:** change the value, run the import and restart ms-donors. Locally the import skips an unchanged realm
-  file: `docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml run --rm -e
+  file: `docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml run --rm -e
   IMPORT_CACHE_ENABLED=false keycloak-config`, then `make up PROFILE=platform`. In qa and production see
   [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md).
 

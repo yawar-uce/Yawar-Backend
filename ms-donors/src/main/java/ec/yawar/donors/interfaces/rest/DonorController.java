@@ -4,6 +4,7 @@ import ec.yawar.donors.application.BloodTypeCorrectionUseCase;
 import ec.yawar.donors.application.ChangeConsentUseCase;
 import ec.yawar.donors.application.DeleteMyAccountUseCase;
 import ec.yawar.donors.application.DonorProfile;
+import ec.yawar.donors.application.EligibilityService;
 import ec.yawar.donors.application.ExportMyDataUseCase;
 import ec.yawar.donors.application.GetOrCreateDonorUseCase;
 import ec.yawar.donors.application.TestAccounts;
@@ -31,7 +32,6 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,10 +63,12 @@ class DonorController {
 
     private final DeleteMyAccountUseCase deleteMyAccount;
 
+    private final EligibilityService eligibility;
+
     DonorController(GetOrCreateDonorUseCase getOrCreateDonor, TestAccounts testAccounts,
                     UpdateDonorProfileUseCase updateDonor, BloodTypeCorrectionUseCase corrections,
                     ChangeConsentUseCase changeConsent, ExportMyDataUseCase exportMyData,
-                    DeleteMyAccountUseCase deleteMyAccount) {
+                    DeleteMyAccountUseCase deleteMyAccount, EligibilityService eligibility) {
         this.getOrCreateDonor = getOrCreateDonor;
         this.testAccounts = testAccounts;
         this.updateDonor = updateDonor;
@@ -74,6 +76,7 @@ class DonorController {
         this.changeConsent = changeConsent;
         this.exportMyData = exportMyData;
         this.deleteMyAccount = deleteMyAccount;
+        this.eligibility = eligibility;
     }
 
     @GetMapping("/me")
@@ -109,7 +112,7 @@ class DonorController {
         if (matches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304).eTag(etag).build();
         }
-        return ResponseEntity.ok().eTag(etag).body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag(etag).body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PutMapping("/me")
@@ -132,19 +135,18 @@ class DonorController {
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "422", description = "Another blood type than the confirmed one: only staff change it",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "428", description = "If-Match is missing",
+    @ApiResponse(responseCode = "428", description = "`if-match-required`: If-Match is missing",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
     ResponseEntity<DonorResponse> update(@Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt,
                                          @Parameter(description = "ETag of the version being edited", required = true)
                                          @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
                                          @Valid @RequestBody UpdateDonorRequest request) {
         if (ifMatch == null || ifMatch.isBlank()) {
-            throw new ErrorResponseException(HttpStatus.PRECONDITION_REQUIRED, ProblemDetail.forStatusAndDetail(
-                    HttpStatus.PRECONDITION_REQUIRED, "Envía en If-Match la versión que estás editando."), null);
+            throw new IfMatchRequiredException();
         }
         DonorProfile profile = updateDonor.execute(UserId.fromSubject(jwt.getSubject()),
                 version -> strongMatch(ifMatch, "\"" + version + "\""), request.toProfile());
-        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PostMapping("/me/consents")
@@ -172,7 +174,7 @@ class DonorController {
                                           @Valid @RequestBody ChangeConsentRequest request) {
         DonorProfile profile = changeConsent.execute(UserId.fromSubject(jwt.getSubject()), request.purpose(),
                 request.granted());
-        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile));
+        return ResponseEntity.ok().eTag("\"" + profile.donor().version() + "\"").body(DonorResponse.from(profile, eligibility.nextEligibleDate(profile.donor().id())));
     }
 
     @PostMapping("/me/blood-type-correction")

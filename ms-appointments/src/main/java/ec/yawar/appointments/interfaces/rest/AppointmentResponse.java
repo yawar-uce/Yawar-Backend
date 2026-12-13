@@ -7,7 +7,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.UUID;
 
-@Schema(name = "AppointmentResponse", description = "A donor's appointment, with its point and the start of its slot")
+@Schema(name = "AppointmentResponse", description = "A donor's appointment, with its point and the start of its slot",
+        requiredProperties = {"id", "slotId", "pointId", "pointName", "pointAddress", "startsAt", "status",
+                "cancelReason", "etag"})
 record AppointmentResponse(
         UUID id,
         @Schema(description = "Slot of the appointment; null only for a CANCELLED appointment whose slot no longer exists",
@@ -17,7 +19,9 @@ record AppointmentResponse(
         @Schema(description = "Address of the donation point") String pointAddress,
         @Schema(description = "Start of the slot (UTC instant; the point works in America/Guayaquil)") Instant startsAt,
         AppointmentStatus status,
-        @Schema(description = "Why it was cancelled; null unless CANCELLED", nullable = true) CancelReason cancelReason,
+        @Schema(description = "Why it was cancelled; null unless CANCELLED. A rescheduled appointment stays BOOKED, so "
+                + "RESCHEDULED never appears here", allowableValues = {"DONOR", "POINT_CLOSED"}, nullable = true)
+        CancelReason cancelReason,
         @Schema(description = "The ETag of this appointment (what to send in If-Match), also repeated in the ETag header "
                 + "of single-appointment answers; present here so a list needs no second call",
                 example = "\"0\"") String etag) {

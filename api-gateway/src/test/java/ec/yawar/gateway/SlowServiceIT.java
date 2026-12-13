@@ -15,13 +15,13 @@ import org.springframework.test.context.TestPropertySource;
 class SlowServiceIT extends GatewayRedisITSupport {
 
     @Test
-    void slowMsDonors_returns503() {
+    void slowMsDonors_returns504BecauseTheOutcomeIsUnknown() {
         DONORS.stubFor(get(urlPathEqualTo("/api/v1/donors/me")).willReturn(ok().withFixedDelay(6000)));
         long start = System.nanoTime();
 
         client.mutate().responseTimeout(Duration.ofSeconds(12)).build()
                 .get().uri("/api/v1/donors/me").header("Authorization", "Bearer " + donorToken())
-                .exchange().expectStatus().isEqualTo(503)
+                .exchange().expectStatus().isEqualTo(504)
                 .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON);
 
         // Cut at about 2 s (response timeout and time limiter), not after the 6 s of the service.

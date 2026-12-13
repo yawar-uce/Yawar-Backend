@@ -87,8 +87,9 @@ class SecurityConfig {
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "If-Match", "If-None-Match",
                 "traceparent", "tracestate"));
+        // Date is not a CORS-safelisted response header: the web client reads it as the server clock.
         cors.setExposedHeaders(List.of("ETag", "Location", "X-Correlation-Id", "X-RateLimit-Remaining", "Retry-After",
-                "X-Data-Age", "Content-Disposition"));
+                "X-Data-Age", "Content-Disposition", "Date"));
         // Bearer tokens travel in the Authorization header, never in cookies.
         cors.setAllowCredentials(false);
         cors.setMaxAge(3600L);

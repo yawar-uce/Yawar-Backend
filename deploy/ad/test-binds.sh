@@ -7,7 +7,7 @@ set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 ENV_FILE="${ENV_FILE:-deploy/local/.env}"; case "$ENV_FILE" in /*) ;; *) ENV_FILE="$ROOT/$ENV_FILE" ;; esac
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$ROOT/deploy/local/docker-compose.yml")
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$ROOT/deploy/local/compose.yaml")
 PWFILE="$DIR/.secrets/passwords.env"
 [ -f "$PWFILE" ] || { echo "no $PWFILE: run make ad-seed first" >&2; exit 1; }
 

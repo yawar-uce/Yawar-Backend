@@ -6,6 +6,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.reactive.CorsConfigurationSource;
+import org.springframework.web.cors.reactive.CorsProcessor;
+import org.springframework.web.cors.reactive.CorsUtils;
+import org.springframework.web.cors.reactive.DefaultCorsProcessor;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -21,6 +26,10 @@ import reactor.core.publisher.Mono;
  * a shared office IP must not lock its users out); requests with a bearer header are not counted here, they are
  * limited per user once authenticated, and the cost of invalid tokens is bounded by the signature check and the
  * throttled JWKS refresh ({@link ThrottledJwkSource}).
+ *
+ * <p>The 429 is written before Spring Security, where the CORS filter lives, so this filter adds the CORS headers of
+ * the gateway's own configuration itself: without them a browser hides the response and the web client sees a network
+ * failure instead of "too many requests". An origin that is not allowed still gets the 429, without those headers.
  */
 @Component
 public class AnonymousRateLimitWebFilter implements WebFilter, Ordered {
@@ -29,9 +38,12 @@ public class AnonymousRateLimitWebFilter implements WebFilter, Ordered {
     public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 30;
 
     private final ResilientRateLimiter limiter;
+    private final CorsConfigurationSource corsSource;
+    private final CorsProcessor corsProcessor = new DefaultCorsProcessor();
 
-    public AnonymousRateLimitWebFilter(ResilientRateLimiter limiter) {
+    public AnonymousRateLimitWebFilter(ResilientRateLimiter limiter, CorsConfigurationSource corsSource) {
         this.limiter = limiter;
+        this.corsSource = corsSource;
     }
 
     @Override
@@ -50,9 +62,22 @@ public class AnonymousRateLimitWebFilter implements WebFilter, Ordered {
                         response.getHeaders().forEach(exchange.getResponse().getHeaders()::add);
                         return chain.filter(exchange);
                     }
+                    addCorsHeaders(exchange);
                     return Problems.write(exchange, HttpStatus.TOO_MANY_REQUESTS,
                             "Too many requests: retry after the time given in Retry-After.", response.getHeaders());
                 });
+    }
+
+    /** What the CORS filter of Spring Security would have added had the request reached it. */
+    private void addCorsHeaders(ServerWebExchange exchange) {
+        if (!CorsUtils.isCorsRequest(exchange.getRequest())) {
+            return;
+        }
+        CorsConfiguration cors = corsSource.getCorsConfiguration(exchange);
+        if (cors != null) {
+            // A rejected origin gets no CORS headers; the status it sets is replaced by the 429 written next.
+            corsProcessor.process(cors, exchange);
+        }
     }
 
     private static boolean applies(ServerWebExchange exchange) {

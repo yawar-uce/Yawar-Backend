@@ -22,10 +22,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The first promotion to production comes in parts of 40 to 50 files (docs/BRANCHING.md); the pull request that brought
-  # the commit decides what runs: a part only verifies, except the one that completes Terraform (it applies Terraform
-  # only) and the one that completes the Helm chart and Keycloak (it deploys the platform services); the last part (the
-  # merge from qa) and qa are the normal flow.
+  # The first promotion to production comes one part per microservice (docs/BRANCHING.md); the pull request that brought
+  # the commit decides what runs: a part only verifies, except the one that brings Terraform (it applies Terraform only)
+  # and the one that completes the platform, the chart with Keycloak and the code of its services, whichever of those
+  # parts is merged last (it deploys the platform services); the last part (the merge from qa) and qa are the normal flow.
   plan:
     if: ${{ github.ref_name == 'qa' || github.ref_name == 'production' }}
     runs-on: ubuntu-latest

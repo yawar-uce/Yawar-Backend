@@ -173,6 +173,19 @@ class Hu05DataExportIT extends AbstractDonorsIT {
     }
 
     @Test
+    void theProfileSaysWhenTheDonorMayDonateAgainAndNullWhenItMayNow() throws Exception {
+        mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextEligibleDate").value(nullValue()));
+        save(sub, "0", """
+                {"birthDate":"1996-03-14","sex":"MALE"}""");
+        LocalDate donated = eligibility.today().minusDays(10);
+        recordDonation.execute(new DonorId(UUID.fromString(donor)), UUID.randomUUID(), donated);
+
+        mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextEligibleDate").value(donated.plusMonths(3).toString()));
+    }
+
+    @Test
     void hu05_anAccountWithoutAProfileGetsNotFoundAndNoneIsCreated() throws Exception {
         UUID unknown = UUID.randomUUID();
 

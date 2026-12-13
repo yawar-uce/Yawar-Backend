@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.UUID;
 
 /** The file of {@code GET /api/v1/donors/me/export}. Every part with personal data keeps it out of {@code toString}. */
-@Schema(description = "Everything held about the caller")
+@Schema(description = "Everything held about the caller",
+        requiredProperties = {"exportedAt", "account", "profile", "bloodTypeConfirmedAt", "lastDonationDate",
+                "nextEligibleDate", "consents", "profileChanges", "bloodTypeCorrectionRequests"})
 public record DataExportResponse(
         @Schema(description = "When this file was produced") Instant exportedAt,
         @Schema(description = "Account data from the access token; this service does not store it") Account account,
@@ -26,7 +28,8 @@ public record DataExportResponse(
         @Schema(description = "Blood type correction requests, oldest first")
         List<CorrectionRequest> bloodTypeCorrectionRequests) {
 
-    @Schema(name = "ExportedAccount")
+    @Schema(name = "ExportedAccount",
+            requiredProperties = {"email", "name"})
     public record Account(
             @Schema(description = "Email of the account; null if the token has none", nullable = true) String email,
             @Schema(description = "Name of the account; null if none was given", nullable = true) String name) {
@@ -37,7 +40,9 @@ public record DataExportResponse(
         }
     }
 
-    @Schema(name = "ExportedProfile")
+    @Schema(name = "ExportedProfile",
+            requiredProperties = {"id", "bloodType", "bloodTypeConfirmed", "birthDate", "sex", "weightKg",
+                    "preferredPointId", "phone", "telegramUsername", "preferredChannel"})
     public record Profile(
             @Schema(description = "Donor id") UUID id,
             @Schema(description = "Blood type; null if never provided", example = "O+", nullable = true)
@@ -57,7 +62,8 @@ public record DataExportResponse(
         }
     }
 
-    @Schema(name = "ExportedConsent")
+    @Schema(name = "ExportedConsent",
+            requiredProperties = {"purpose", "policyVersion", "grantedAt", "revokedAt"})
     public record ConsentEntry(
             @Schema(allowableValues = {"DATA_PROCESSING", "COMMUNICATIONS"}) String purpose,
             @Schema(description = "Version of the privacy policy that was accepted", example = "2026-1")
@@ -66,7 +72,8 @@ public record DataExportResponse(
             @Schema(description = "Null while the consent is active", nullable = true) Instant revokedAt) {
     }
 
-    @Schema(name = "ExportedProfileChange")
+    @Schema(name = "ExportedProfileChange",
+            requiredProperties = {"field", "previousValue", "changedBy", "changedAt"})
     public record Change(
             @Schema(description = "Field that changed", example = "phone") String field,
             @Schema(description = "Value it had before; null if it was empty", nullable = true) String previousValue,
@@ -80,7 +87,8 @@ public record DataExportResponse(
         }
     }
 
-    @Schema(name = "ExportedCorrectionRequest")
+    @Schema(name = "ExportedCorrectionRequest",
+            requiredProperties = {"requestedAt", "resolvedAt"})
     public record CorrectionRequest(
             Instant requestedAt,
             @Schema(description = "When staff answered it; null while open", nullable = true) Instant resolvedAt) {

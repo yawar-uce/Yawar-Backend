@@ -112,7 +112,7 @@ transaction (`user_id` is nullable and unique), so that event does not end in th
 with no bookings and no appointment at all that are no longer produced by the new schedule are deleted, and the rest go through an upsert: a new
 slot is inserted and a future one the schedule still produces takes the new capacity, also when it has bookings, but
 never below them (`ON CONFLICT (point_id, starts_at) DO UPDATE SET capacity = GREATEST(new capacity, booked) WHERE
-starts_at > now()`). Existing appointments are always honoured; staff cancel them explicitly if needed. A slot that any appointment
+starts_at > now()`). Existing appointments are always honoured by an edit. No operation lets staff cancel a single appointment: only closing the point (`status` CLOSED) cancels its future BOOKED appointments, with `cancelReason` `POINT_CLOSED`. A slot that any appointment
 references is never deleted (also when it is free again after a cancellation). A kept slot
 that the new schedule or validity window no longer produces is marked `retired` in the same transaction (and unmarked
 if a later edit produces it again): it is not listed and takes no new place, neither by booking nor by a reschedule

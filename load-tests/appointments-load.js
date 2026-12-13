@@ -15,7 +15,7 @@ import { outputs, DURATION_KEY, FAILED_KEY, REQS_KEY } from './lib/report.js';
 const VUS = y.intEnv('VUS', y.SHORT ? 10 : 100);
 const HOLD = y.durationEnv('DURATION', y.SHORT ? '30s' : '5m');
 const RAMP = y.SHORT ? '10s' : '1m';
-const P95_MS = 2000;   // the gateway cuts every call at 2 s (RNF-05); a slower call is a 503, counted as an error
+const P95_MS = 2000;   // the gateway cuts every call at 2 s (RNF-05); a slower call is a 504, counted as an error
 
 export const options = {
   scenarios: {

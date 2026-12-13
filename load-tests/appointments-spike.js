@@ -7,7 +7,7 @@
 //
 // Requests carry the tag phase=baseline|spike|recovery. Thresholds: during the spike p95 < 2 s and errors < 5 % (it may
 // degrade, not collapse); before and after it p95 < 2 s and errors < 1 %, so a recovery that does not happen fails the
-// run. 2 s is the gateway's own cut (RNF-05): it answers 503 to any call that takes longer, and that 503 counts as an
+// run. 2 s is the gateway's own cut (RNF-05): it answers 504 to any call that takes longer, and that 504 counts as an
 // error, so above 2 s latency is enforced by the error rate; the p95 limit is what the answers that do arrive must keep.
 // Same traffic as appointments-load.js (lib/mix.js).
 //
