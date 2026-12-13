@@ -131,6 +131,9 @@ services:
       KEYCLOAK_AVAILABILITYCHECK_TIMEOUT: 120s
       IMPORT_FILES_LOCATIONS: /config/${KC_IMPORT_REALM:-yawar-dev}.yaml
       IMPORT_VARSUBSTITUTION_ENABLED: "true"
+      # The file does not change when only a variable of .env does (KC_AD_ENABLED, KC_AD_BIND_PASSWORD): without this
+      # a second import is skipped as "unchanged". Same as the Helm Job.
+      IMPORT_CACHE_ENABLED: "false"
       IMPORT_MANAGED_REQUIRED_ACTION: no-delete
       # Without this, the import that first declares groups deletes every group made by hand.
       IMPORT_MANAGED_GROUP: no-delete
