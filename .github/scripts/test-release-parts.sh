@@ -178,7 +178,7 @@ eq "OpenAPI and AsyncAPI files: contracts" "contracts" "$(kinds docs/openapi/don
 eq "Documentation without contracts has no test" "none" "$(kinds docs/BRANCHING.md)"
 eq "load-tests: load (k6) only" "load" "$(kinds load-tests/donors-me.js)"
 eq "Terraform: terraform only, no e2e and no load" "terraform" "$(kinds infra/terraform/main.tf)"
-eq "deploy/local and deploy/kind: their smoke tests" "local,kind" "$(kinds deploy/local/compose.yaml deploy/kind/kind-up.sh)"
+eq "deploy/local and deploy/kind: their smoke tests, and e2e and load on that stack" "local,kind,e2e,load" "$(kinds deploy/local/compose.yaml deploy/kind/kind-up.sh)"
 eq "api-gateway: unit, functional, e2e and load" "unit,functional,e2e,load" "$(kinds api-gateway/pom.xml)"
 eq "api-gateway: only its own module" "api-gateway" "$(plan api-gateway/pom.xml | jq -r '.[0].modules')"
 eq "config-server and discovery-service: unit, functional and e2e, no load" "unit,functional,e2e" "$(kinds config-server/pom.xml discovery-service/pom.xml)"
@@ -199,7 +199,7 @@ eq "a part with the two files that test it also runs the shell tests" "unit,func
 eq "deploy/n8n: n8n" "n8n" "$(kinds deploy/n8n/check.mjs)"
 eq "deploy/ad: ad" "ad" "$(kinds deploy/ad/test-binds.sh)"
 eq "deploy/helm: helm" "helm" "$(kinds deploy/helm/yawar/Chart.yaml)"
-eq "deploy/keycloak: keycloak" "keycloak" "$(kinds deploy/keycloak/test_realm.py)"
+eq "deploy/keycloak: e2e and load with that realm, and its checks" "e2e,load,keycloak" "$(kinds deploy/keycloak/test_realm.py)"
 eq "a module and the CI: its jobs with the modules and the shell tests" "unit,functional,e2e,load:ms-donors:true" \
   "$(kinds ms-donors/pom.xml .github/ci.yml):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].modules'):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].scripts')"
 eq "a part with nothing that has tests gets the job that fails" "none" "$(kinds README.md)"
@@ -222,6 +222,12 @@ for n in 1 2 3 4 5; do
     "$(m=$(grep -oE '^(api-gateway|config-server|discovery-service|yawar-platform|ms-donors|ms-appointments|ms-cold-chain|coldchain-simulator)/' "$tmp/part-$n" | tr -d / | sort -u | paste -sd, -); \
        w=$("$parts" test-plan <"$tmp/part-$n" | jq -r '[.[] | select(.kind == "unit") | .modules] | first // ""' | tr , '\n' | sort | paste -sd, -); \
        [ "$m" = "$w" ] && echo ok || echo "$m != $w")"
+done
+# The four kinds of tests of the course (unit, functional, e2e, load) run in every part that is a branch. The last part is
+# the pull request qa -> production, which ci.yml tests whole, with the same four.
+for n in 1 2 3 4; do
+  eq "part $n runs unit, functional, e2e and load tests" "unit,functional,e2e,load" \
+    "$("$parts" test-plan <"$tmp/part-$n" | jq -r '[.[].kind | select(. == "unit" or . == "functional" or . == "e2e" or . == "load")] | join(",")')"
 done
 
 # --- make release-part ---
