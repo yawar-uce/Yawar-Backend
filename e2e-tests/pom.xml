@@ -23,6 +23,8 @@
         <assertj.version>3.27.7</assertj.version>
         <awaitility.version>4.3.0</awaitility.version>
         <rest-assured.version>6.2.0</rest-assured.version>
+        <!-- The version the ingestor and the simulator use: the sensors of the cold-chain tests speak the same MQTT 5. -->
+        <paho.version>1.2.5</paho.version>
         <jackson.version>2.21.9</jackson.version>
         <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.5.6</maven-surefire-plugin.version>
@@ -34,6 +36,13 @@
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
             <version>${rest-assured.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- A sensor of the cold-chain tests: publishes readings to Mosquitto with the sensor account. -->
+        <dependency>
+            <groupId>org.eclipse.paho</groupId>
+            <artifactId>org.eclipse.paho.mqttv5.client</artifactId>
+            <version>${paho.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- JSON bodies of the Keycloak admin calls (REST Assured serialises maps with Jackson). -->

@@ -146,6 +146,38 @@ ms-appointments:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
 
+ms-cold-chain:
+  enabled: false                          # YAW-241: nothing is rendered until an environment sets it to true
+  image: { repository: yawar/ms-cold-chain }
+  containerPort: 8083
+  service: { port: 8083 }                 # reached only through the API Gateway
+  replicaCount: 1                         # one MQTT session: the client id is fixed (MqttProperties), a second replica would evict it
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    # coldchain_db is on the in-cluster TimescaleDB below (ADR-049), never on RDS, so global.database does not apply.
+    COLDCHAIN_DB_URL: jdbc:postgresql://timescaledb:5432/coldchain_db
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    MQTT_URL: tcp://mosquitto:1883
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # COLDCHAIN_DB_USER / _PASSWORD (the owner role of timescaledb-secrets), MQTT_USER / _PASSWORD (the ingestor account of
+  # mosquitto-secrets), RABBITMQ_*, CONFIG_SERVER_* and EUREKA_*; create-secrets.sh does not create it yet.
+  envFromSecret: ms-cold-chain-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
 # ---- Infrastructure (single instance each, in the cluster) ----
 postgres:
   enabled: true           # false: PostgreSQL runs outside the cluster (RDS, values-rds.yaml); see global.database
@@ -165,6 +197,34 @@ redis:                    # rate limiter of the API Gateway; no persistence
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { memory: 128Mi }
+# Cold chain (YAW-241, ADR-049): all off until an environment enables them together with ms-cold-chain. The Secrets
+# timescaledb-secrets (POSTGRES_PASSWORD, COLDCHAIN_DB_USER, COLDCHAIN_DB_PASSWORD) and mosquitto-secrets
+# (MQTT_INGESTOR_USER/_PASSWORD, MQTT_SENSOR_USER/_PASSWORD) are created outside the chart. Memory: the three together
+# request 784 Mi and ms-cold-chain 512 Mi more, measured idle at about 0.9 GiB in all (ADR-049, QA memory budget).
+timescaledb:
+  enabled: false
+  image: timescale/timescaledb:2.32.3-pg16   # PostgreSQL 16 + TimescaleDB; backups use the same extension version
+  storage: 2Gi
+  tuneMemory: 384MB                          # what timescaledb-tune sizes the server for (about the limit minus the connections)
+  tuneCpus: "1"
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+kafka:                                       # one KRaft node, replication 1; only the topic coldchain.readings
+  enabled: false
+  image: apache/kafka:4.2.2
+  storage: 2Gi                               # 7 days of readings
+  heap: "-Xms256m -Xmx256m"
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+mosquitto:                                   # MQTT broker for the sensors, accounts from mosquitto-secrets, never anonymous
+  enabled: false
+  image: eclipse-mosquitto:2.0.23
+  storage: 256Mi                             # the persistent sessions of the ingestor
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
 keycloak:
   image: quay.io/keycloak/keycloak:26.8.2
   resources:
@@ -180,6 +240,16 @@ sambaAd:
   resources:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { memory: 768Mi }
+coldchainSimulator:       # simulated fridge sensors (YAW-242, ADR-049): test environments only, never in production
+  enabled: false
+  image: { repository: yawar/coldchain-simulator, registry: "", tag: "" }
+  allowQa: false          # qa refuses to start it unless this is true (a production render fails outright)
+  env:                    # SIMULATOR_* of coldchain-simulator/README: fridge ids, rate, scenario, seed...
+    SIMULATOR_FRIDGES: "1"
+    SIMULATOR_RATE: "0.2"
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 128Mi }
 mailpit:                  # test mailbox, never in production
   enabled: false
   image: axllent/mailpit:v1.34.0
@@ -202,6 +272,10 @@ observability:            # used when global.observability is true (YAW-19); Gra
   metricsMaxSize: 1GB
   storage: 5Gi
   disabledPlugins: [cloudwatch, elasticsearch, grafana-postgresql-datasource, influxdb, jaeger, mssql, mysql, opentsdb, stackdriver, zipkin]
+  coldChain:                          # dashboard of the cold chain in this Grafana (YAW-244, ADR-049); off by default
+    enabled: false                    # needs timescaledb.enabled; unlists grafana-postgresql-datasource from disabledPlugins
+                                      # and adds a read-only role (post-install Job). Secret coldchain-grafana-secrets:
+                                      # COLDCHAIN_GRAFANA_DB_PASSWORD (create-secrets.sh makes it)
   resources:
     requests: { cpu: 100m, memory: 640Mi }   # about 500 MiB measured
     limits: { memory: 1536Mi }

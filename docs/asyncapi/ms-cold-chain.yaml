@@ -1,0 +1,366 @@
+asyncapi: 3.1.0
+info:
+  title: ms-cold-chain events
+  version: 0.2.0
+  description: |
+    Domain events published by ms-cold-chain through the transactional outbox (yawar-platform) to the RabbitMQ topic
+    exchange `yawar.events` (YAW-DOC-07 §8, ADR-049). Every message is wrapped in the Yawar envelope; the `payload`
+    carries identifiers, the label of the fridge and measurements only. **No personal data** ever travels in an event
+    (LOPDP).
+
+    Routing keys follow `<context>.<entity>.<fact>`. Three facts, because the documents ask for two different things
+    when a fridge goes out of range: RF-29 / HU-14 want an *alert* within 30 s of the out-of-range reading arriving,
+    and RF-30 / HU-15 want `TemperatureExcursionDetected` to *quarantine* units only when the excursion exceeds the
+    allowed time.
+
+    | Routing key | Message | When | For |
+    |---|---|---|---|
+    | `coldchain.excursion.started` | `ExcursionStarted` | the first out-of-range reading of a run (alert threshold, 0 s by default) | alerts: n8n, ms-notifications |
+    | `coldchain.excursion.detected` | `TemperatureExcursionDetected` | the excursion has lasted the allowed time (30 s by default, ASSUMPTION: the documents give no value) | ms-inventory (quarantine), ms-traceability |
+    | `coldchain.excursion.closed` | `ExcursionClosed` | the first reading back in range | everyone |
+
+    (Jira says `TemperatureExcursion` and `TemperatureRecovered`; `ExcursionStarted` is new, see ADR-049.) Changes to a
+    message are additive only; an incompatible change creates `schemaVersion: 2` next to the old one.
+
+    Times are sensor time. An excursion opens at the first out-of-range reading of a run and closes at the first
+    reading back in range that is later than its start. There is at most one open excursion per fridge (partial unique
+    index) and one message per transition: a duplicated, redelivered or late reading publishes nothing more. A fridge
+    that flaps around its limit produces one excursion (one alert, one resolution) per run; none of them exceeds the
+    allowed time unless it lasts that long.
+
+    **Nothing is dropped for being old.** If the ingestion lagged, or a backlog is replayed, the excursion is still
+    recorded and its events are still published, with `detectedLate: true` when the reading that caused the
+    transition was older than 15 minutes when it was processed. `detectedAt` is when ms-cold-chain recorded the
+    transition and `startedAt` is sensor time, so a consumer can see the delay. The flag is for whoever *alerts*: it
+    may word the alert as late or suppress it (n8n does both). Whoever *quarantines* acts on every event, late or
+    not.
+
+    **Delivery and ordering.** Delivery is at-least-once with NO ordering guarantee: consumers deduplicate by `eventId`
+    (inbox). The envelope's `aggregateId` is the excursion id and `aggregateVersion` is 1 for `started`, 2 for
+    `detected` and 3 for `closed`; a projection keeps the highest. **`ExcursionClosed` implies the excursion existed
+    and carries everything needed to act on it** (`startedAt`, `endedAt`, `exceededAllowedTime`, the extremes), so a
+    consumer that acts on detection MUST also act on a closed event for an excursion whose `started` or `detected` it
+    never saw (lost, or delivered after the closing): `exceededAllowedTime: true` means the units must be
+    quarantined even if `detected` never arrives, and an alert consumer that sees `closed` first alerts once, as
+    already resolved, and ignores a `started` or `detected` that arrives afterwards. It must never emit "resolved"
+    and then "alert" for the same excursion.
+
+    **SensorSilent (RF-31, HU-16) is not built.** An excursion whose sensor goes silent stays OPEN: no `closed` is
+    published until a reading back in range arrives, and no `ExcursionClosed` is invented for the silence. Silence
+    detection is a later story.
+
+    The relay publishes to the exchange whether or not anyone is bound: an event with no bound queue is dropped by
+    the broker. Consumers declare their durable queue and binding before they are needed (n8n alerts: queue
+    `n8n.coldchain-alerts`, YAW-243).
+  x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  excursionStarted:
+    address: coldchain.excursion.started
+    description: >-
+      A fridge's reading left its range (RF-29, HU-14): the alert. Consumers: n8n and ms-notifications (alert
+      logistics), ms-traceability.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ExcursionStarted:
+        $ref: '#/components/messages/ExcursionStarted'
+  excursionDetected:
+    address: coldchain.excursion.detected
+    description: >-
+      The excursion of a fridge exceeded the allowed time (RF-30, HU-15). Consumers: ms-inventory (quarantine the
+      units of the fridge, regardless of `detectedLate`), ms-traceability.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      TemperatureExcursionDetected:
+        $ref: '#/components/messages/TemperatureExcursionDetected'
+  excursionClosed:
+    address: coldchain.excursion.closed
+    description: >-
+      The temperature of the fridge is back in range. Consumers: ms-inventory (also quarantines when
+      `exceededAllowedTime` and no `detected` was seen), ms-notifications and n8n (the "resolved" alert, or the only
+      alert if `started` was never seen).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ExcursionClosed:
+        $ref: '#/components/messages/ExcursionClosed'
+operations:
+  publishExcursionStarted:
+    action: send
+    summary: Publish ExcursionStarted
+    channel:
+      $ref: '#/channels/excursionStarted'
+    messages:
+      - $ref: '#/channels/excursionStarted/messages/ExcursionStarted'
+  publishTemperatureExcursionDetected:
+    action: send
+    summary: Publish TemperatureExcursionDetected
+    channel:
+      $ref: '#/channels/excursionDetected'
+    messages:
+      - $ref: '#/channels/excursionDetected/messages/TemperatureExcursionDetected'
+  publishExcursionClosed:
+    action: send
+    summary: Publish ExcursionClosed
+    channel:
+      $ref: '#/channels/excursionClosed'
+    messages:
+      - $ref: '#/channels/excursionClosed/messages/ExcursionClosed'
+components:
+  messages:
+    ExcursionStarted:
+      name: ExcursionStarted
+      title: Excursion started
+      summary: A fridge reading left its range (the alert).
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: coldchain.excursion.started
+              producer:
+                const: ms-cold-chain
+              aggregateVersion:
+                const: 1
+              payload:
+                $ref: '#/components/schemas/ExcursionStarted'
+    TemperatureExcursionDetected:
+      name: TemperatureExcursionDetected
+      title: Temperature excursion detected
+      summary: A fridge has been out of range for longer than the allowed time (quarantine).
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: coldchain.excursion.detected
+              producer:
+                const: ms-cold-chain
+              aggregateVersion:
+                const: 2
+              payload:
+                $ref: '#/components/schemas/TemperatureExcursionDetected'
+    ExcursionClosed:
+      name: ExcursionClosed
+      title: Excursion closed
+      summary: The fridge is back in range.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: coldchain.excursion.closed
+              producer:
+                const: ms-cold-chain
+              aggregateVersion:
+                const: 3
+              payload:
+                $ref: '#/components/schemas/ExcursionClosed'
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id; consumers deduplicate with it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the event.
+        aggregateId:
+          type: string
+          description: The excursion id.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: 1 when started, 2 when exceeded the allowed time, 3 when closed; a projection keeps the highest.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type: [string, 'null']
+          description: Id of the message or request that caused this one.
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service; each message fixes it.
+        payload:
+          type: object
+    ExcursionStarted:
+      type: object
+      description: Payload of coldchain.excursion.started. Identifiers, the label of the fridge and measurements only.
+      additionalProperties: false
+      required: [excursionId, fridgeId, label, locationId, startedAt, temperature, rangeMin, rangeMax, detectedAt,
+        detectedLate]
+      properties:
+        excursionId:
+          type: string
+          format: uuid
+          description: Equals the envelope `aggregateId`; the key of any alert about this excursion.
+        fridgeId:
+          type: string
+          format: uuid
+        label:
+          type: string
+          description: Name of the fridge as registered (a place, not a person; it holds no personal data).
+        locationId:
+          type: string
+          format: uuid
+          description: Donation point or hospital that holds the fridge.
+        startedAt:
+          type: string
+          format: date-time
+          description: Sensor time of the first out-of-range reading of the run.
+        temperature:
+          type: number
+          description: Temperature of the reading that started the excursion (degrees Celsius).
+        rangeMin:
+          type: number
+        rangeMax:
+          type: number
+        detectedAt:
+          type: string
+          format: date-time
+          description: When ms-cold-chain recorded the excursion (its own clock), not sensor time.
+        detectedLate:
+          type: boolean
+          description: >-
+            True when the reading that caused this was older than 15 minutes when it was processed (the ingestion
+            lagged or a backlog was replayed). The event is published all the same; an alert consumer may word or
+            suppress the alert.
+    TemperatureExcursionDetected:
+      type: object
+      description: >-
+        Payload of coldchain.excursion.detected. Identifiers, the label of the fridge and measurements only.
+      additionalProperties: false
+      required: [excursionId, fridgeId, label, locationId, startedAt, exceededAt, allowedSeconds, temperature,
+        rangeMin, rangeMax, detectedAt, detectedLate]
+      properties:
+        excursionId:
+          type: string
+          format: uuid
+        fridgeId:
+          type: string
+          format: uuid
+        label:
+          type: string
+        locationId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+          description: Sensor time of the first out-of-range reading of the run.
+        exceededAt:
+          type: string
+          format: date-time
+          description: Sensor time of the reading at which the run had lasted the allowed time.
+        allowedSeconds:
+          type: integer
+          minimum: 0
+          description: The allowed time that was exceeded, in seconds (configuration of ms-cold-chain).
+        temperature:
+          type: number
+          description: Temperature of the reading at `exceededAt` (degrees Celsius).
+        rangeMin:
+          type: number
+        rangeMax:
+          type: number
+        detectedAt:
+          type: string
+          format: date-time
+          description: When ms-cold-chain recorded it (its own clock).
+        detectedLate:
+          type: boolean
+          description: >-
+            True when the reading at `exceededAt` was older than 15 minutes when it was processed. Never a reason to
+            skip a quarantine.
+    ExcursionClosed:
+      type: object
+      description: Payload of coldchain.excursion.closed. Identifiers, the label of the fridge and measurements only.
+      additionalProperties: false
+      required: [excursionId, fridgeId, label, locationId, startedAt, endedAt, durationSeconds, exceededAllowedTime]
+      properties:
+        excursionId:
+          type: string
+          format: uuid
+        fridgeId:
+          type: string
+          format: uuid
+        label:
+          type: string
+        locationId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          description: Sensor time of the first reading back in range.
+        durationSeconds:
+          type: integer
+          minimum: 0
+        exceededAllowedTime:
+          type: boolean
+          description: >-
+            True when the excursion exceeded the allowed time (a `detected` event was or will be published for it).
+            Enough to quarantine on its own.
+        minTemperature:
+          type: [number, 'null']
+          description: Lowest temperature measured while the excursion lasted; null if there was no reading in it.
+        maxTemperature:
+          type: [number, 'null']
+          description: Highest temperature measured while the excursion lasted.

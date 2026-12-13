@@ -1,0 +1,1 @@
+../../../../local/timescaledb/grafana-reader.sh

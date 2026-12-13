@@ -63,3 +63,39 @@ load-appointments-last-place: $(ENV_FILE) ## k6 race for the last place of a slo
 .PHONY: load-appointments-clean
 load-appointments-clean: $(ENV_FILE) ## Delete the load-appt-* users, the temporary client and close the load-point-* points left by a killed run
 	$(call k6_appointments,appointments-clean.js)
+
+##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
+
+# Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go
+# through load-tests/coldchain.sh (pinned k6, host network, admin variables as for the other scripts). SHORT=true is the smoke
+# size; VUS, DURATION, FLEET (fridges), RATES (readings/s per fridge of each ingestion stage), STAGE_SECONDS and INGEST_SECONDS
+# change the size (headers of the scripts). INGEST=false runs a dashboard script alone against any gateway (BASE_URL), as qa:
+# the simulator reaches Mosquitto only inside the compose network or the cluster.
+# Reports: load-tests/results/coldchain-<name>.md and .json. One cold-chain run at a time per realm: the client yawar-load-cc
+# and the load-cc-* users have fixed names.
+define coldchain
+	@K6_IMAGE="$(K6_IMAGE)" COMPOSE="$(COMPOSE)" ENV_FILE="$(ENV_FILE)" SHORT="$(SHORT)" VUS="$(VUS)" DURATION="$(DURATION)" \
+	  load-tests/coldchain.sh $(1)
+endef
+
+.PHONY: load-coldchain
+load-coldchain: $(ENV_FILE) ## k6 load test of the ms-cold-chain dashboard: 100 users read it while the simulator ingests (SHORT=true, VUS, DURATION, INGEST=false)
+	$(call coldchain,load)
+
+.PHONY: load-coldchain-stress
+load-coldchain-stress: $(ENV_FILE) ## k6 stress test of the ms-cold-chain dashboard: users raised in stages to 400, reports the breaking point (SHORT=true, VUS)
+	$(call coldchain,stress)
+
+.PHONY: load-coldchain-spike
+load-coldchain-spike: $(ENV_FILE) ## k6 spike test of the ms-cold-chain dashboard: 20 -> 300 users -> 20, checks recovery (SHORT=true, VUS)
+	$(call coldchain,spike)
+
+.PHONY: load-coldchain-ingest
+load-coldchain-ingest: $(ENV_FILE) ## Simulator-driven ingestion in stages (50 fridges x 2, 5, 10, 20 readings/s), then proves every reading was stored exactly once (SHORT=true)
+	$(call coldchain,ingest)
+
+# Not a test: removes what a killed cold-chain run left (client, load-cc-* users, simulator containers). Never run it while
+# another cold-chain run uses the realm. Against qa: make load-coldchain-clean ENV_FILE=deploy/local/qa.env
+.PHONY: load-coldchain-clean
+load-coldchain-clean: $(ENV_FILE) ## Delete the load-cc-* users, the temporary client and the simulator containers left by a killed run
+	$(call coldchain,clean)

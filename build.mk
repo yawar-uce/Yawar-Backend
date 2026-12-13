@@ -102,9 +102,11 @@ release-parts: ## The parts still to send with their number of files, what each 
 
 # Runs e2e-tests/ against the stack of `make up PROFILE=platform` + `make keycloak-import`. The Keycloak admin
 # credentials and ports come from deploy/local/.env (GATEWAY_URL / KEYCLOAK_URL / REALM override the defaults).
+# E2E_TESTS selects classes (failsafe's -Dit.test), e.g. make e2e E2E_TESTS='ColdChain*E2E' for the cold chain alone.
+E2E_TESTS ?=
 .PHONY: e2e
-e2e: $(ENV_FILE) ## API-level E2E tests through the API Gateway (stack up and realm imported; see e2e-tests/README.md)
+e2e: $(ENV_FILE) ## API-level E2E tests through the API Gateway (stack up and realm imported; E2E_TESTS='ColdChain*E2E' selects classes; see e2e-tests/README.md)
 	@set -a && . ./$(ENV_FILE) && set +a && \
 	  GATEWAY_URL=$${GATEWAY_URL:-http://localhost:$${GATEWAY_PORT:-8000}} \
 	  KEYCLOAK_URL=$${KEYCLOAK_URL:-http://localhost:$${KEYCLOAK_PORT:-8080}} \
-	  $(MVN) -f e2e-tests/pom.xml verify
+	  $(MVN) -f e2e-tests/pom.xml verify $(if $(E2E_TESTS),-Dit.test='$(E2E_TESTS)')

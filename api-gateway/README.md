@@ -19,6 +19,7 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | `POST /api/v1/donation-points`, `PUT /api/v1/donation-points/{id}` | role `recruitment` or `administrator` | `lb://ms-appointments` |
 | `POST /api/v1/appointments`, `GET /api/v1/appointments/me`, `GET`, `PUT`, `DELETE /api/v1/appointments/{id}` | role `donor` | `lb://ms-appointments` |
 | `POST /api/v1/appointments/{id}/donation`, `GET /api/v1/appointments?pointId&date` | role `recruitment` only (not `administrator`) | `lb://ms-appointments` |
+| `GET /api/v1/fridges`, `POST /api/v1/fridges`, `GET /api/v1/fridges/summary`, `GET /api/v1/fridges/{id}`, `GET /api/v1/fridges/{id}/readings`, `GET /api/v1/fridges/{id}/excursions` | role `logistics` only (a donor gets 403) | `lb://ms-cold-chain` (YAW-241, YAW-244, ADR-049) |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |
 | anything else | denied (401 without a token, 403 with one) | - |
@@ -32,7 +33,7 @@ one `hasRole` line in `SecurityConfig`, plus a fallback mapping in `FallbackCont
 | 401 | no token, malformed, bad signature, expired (30 s skew), wrong issuer or audience `yawar-api` | `WWW-Authenticate: Bearer` (no token) or `Bearer error="invalid_token"` |
 | 403 | valid token without the role, or path not allowed | - |
 | 429 | more than 60 requests/minute for the user | `X-RateLimit-Remaining`, `-Replenish-Rate`, `-Burst-Capacity`, `-Requested-Tokens`, `Retry-After` |
-| 503 | ms-donors or ms-appointments answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
+| 503 | ms-donors, ms-appointments or ms-cold-chain answered 502/503/504, took over 2 s, or its circuit is open | `Retry-After: 30` only when the circuit is open |
 | 503 | the route's bulkhead is full (more calls in flight than its limit, see Bulkhead; the service is not at fault) | `Retry-After: 1` |
 
 The body carries `status`, `title`, `detail`, `instance` and the `correlationId`. The reason a token failed is
@@ -53,7 +54,7 @@ bucket of the same size instead (YAW-DOC-07 §9.5). While Redis is down every po
 limit is up to `replicas x 60`. Redis is **not** part of readiness. Metric `yawar.gateway.ratelimit.fallback`.
 
 ## Circuit breaker
-One instance per service (`ms-donors`, `ms-appointments`, same limits): 20-call window, opens at 50 % failures, stays
+One instance per service (`ms-donors`, `ms-appointments`, `ms-cold-chain`, same limits): 20-call window, opens at 50 % failures, stays
 open 30 s, 3 trial calls; time limit 2 s, connect timeout 1 s, response timeout 2 s. Only the responses 502/503/504
 (`statusCodes: 502,503,504` of the route filter) and timeouts count as failures and get the fallback; a 500 of a
 service is not a failure of the circuit and passes through with its own problem+json. The fallback is
@@ -73,6 +74,7 @@ bulkhead explicitly:
 | `max-concurrent-calls` (env `GATEWAY_BULKHEAD_DEFAULT`) | 200 | default of every route without its own limit: the gateway's memory guard |
 | `max-concurrent-calls-by-service.ms-donors` (env `GATEWAY_BULKHEAD_MS_DONORS`) | 50 | calls in flight to ms-donors before the next one is rejected |
 | `max-concurrent-calls-by-service.ms-appointments` (env `GATEWAY_BULKHEAD_MS_APPOINTMENTS`) | 50 | the same for ms-appointments |
+| `max-concurrent-calls-by-service.ms-cold-chain` | none (200) | ms-cold-chain (YAW-241) has no limit of its own yet and uses the default; add one when it has traffic to size it from |
 | `bulkhead-max-wait` | 0s | must stay 0: a non-zero value stops the startup (see below) |
 | `bulkhead-retry-after` | 1s | `Retry-After` of the rejection (whole seconds, at least 1) |
 

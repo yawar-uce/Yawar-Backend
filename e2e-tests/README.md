@@ -84,6 +84,54 @@ Local runs leave data behind: the Keycloak client and users are deleted, but the
 created stay in `donors_db` (and their outbox rows). They belong to random users that no longer exist,
 and `make reset` removes them together with every other local volume.
 
+## Cold chain (YAW-243)
+ms-cold-chain through the gateway with real tokens, MQTT readings and the events on RabbitMQ. Needs the compose profile
+`coldchain` on top of `platform` (`make up PROFILE="platform coldchain"`; to start it next to a running stack without
+recreating anything: `docker compose ... --profile coldchain up -d --no-deps timescaledb kafka mosquitto ms-cold-chain`).
+The three classes are **skipped, with the reason, when the MQTT broker is not reachable or the cold-chain credentials are
+not in the environment** (so the platform-only stack of the other tests, and the qa env file, stay green) and **fail** if `E2E_REQUIRE_COLDCHAIN=true` (set it wherever the cold chain must be there).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MQTT_URL` | `tcp://localhost:$MQTT_PORT` (1883) | Mosquitto |
+| `MQTT_SENSOR_USER`, `MQTT_SENSOR_PASSWORD` | `sensor`, none (required) | the sensor account: it may only write `yawar/coldchain/+/temp` |
+| `RABBITMQ_MGMT_URL`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | `http://localhost:$RABBITMQ_UI_PORT`, `yawar`, none (required) | management API, to bind a temporary queue and read the events |
+| `E2E_RABBITMQ_VHOST` | `yawar-dev` (`yawar-qa` for realm `yawar-qa`) | vhost of `yawar.events` |
+| `MAILPIT_URL` | `http://localhost:$MAILPIT_UI_PORT` (8025); `none` switches the mail leg off | Mailpit API |
+| `E2E_REQUIRE_COLDCHAIN`, `E2E_REQUIRE_ALERT_MAIL` | unset | `true` turns "cold chain / n8n not there" from a skip or a note into a failure |
+
+`make e2e` exports all of them from `deploy/local/.env`. Every test takes its own logistics user (role `logistics`, created
+through the admin API, deleted at the end) because the gateway limits each user to 60 requests a minute and the tests poll.
+
+| Test | Flow |
+|---|---|
+| `e2e_coldchain_readingsOverMqtt_showUpInTheReadingsAndTheFridgeStatus_eachStoredOnce` | a logistics user registers a fridge (`201`, `Location`); it is `NO_DATA` and silent; five readings are published over MQTT and one of them twice more -> `GET readings` has exactly those five, oldest first, with the published timestamps and values; the fridge is `IN_RANGE` with the newest as last reading, listed under `IN_RANGE`; the summary counts add up; the count stays 5 for a settle period |
+| `e2e_hu14_outOfRangeReadings_showAsExcursionWithin30s_alertOnce_thenRecoveryClosesIt` | readings out of range for 40 s of sensor time (the allowed time is 30 s) -> `EXCURSION` with `exceededAllowedTime` through the dashboard API within 30 s of the publish, listed under `EXCURSION`, open in the history; `started` and `detected` once each on RabbitMQ with the documented envelope and exactly the documented payload fields (no personal data); a reading back in range -> history `CLOSED` with the right start, end and duration, status `IN_RANGE`, `closed` once; the sensor repeats its last readings -> nothing new is published |
+| `e2e_coldchain_withoutToken_everyEndpointReturns401`, `..._donorToken_...403`, `..._otherRoles_...403` | every cold-chain endpoint (list, register, summary, one fridge, readings, excursions): no token -> 401 with `WWW-Authenticate: Bearer`; a donor, a recruitment user and a user without roles -> 403 |
+| `e2e_coldchain_donorCannotRegisterAFridge_noFridgeIsCreated`, `..._logisticsToken_getsThrough_andAnUnknownFridgeIsA404Problem` | the denied registration creates nothing; logistics gets 200 and an unknown id is a `fridge-not-found` problem (so the 403s are the roles, not a broken route) |
+
+**Why the test is the sensor.** The readings are published by the test itself (Paho, the sensor account, the documented
+topic and payload) and not by the `coldchain-simulator` container: the simulator draws from a seeded generator and stamps
+readings with its own clock, so a test could not choose which reading is out of range at which instant, nor know how many
+were sent. Here every timestamp and value is chosen, so the allowed time is crossed without waiting for it and the expected
+start, end, duration and counts are exact. The simulator is exercised by the k6 ingestion test (`load-tests/`), where only
+totals matter.
+
+**What the alert assertion covers.** Always: the three events on RabbitMQ through a queue the test binds to `yawar.events`
+(created through the management API, deleted at the end, expires by itself in 10 minutes if the test dies): `started`
+(the alert), `detected` (the quarantine trigger) and `closed` (the resolved alert), each exactly once, envelope and payload
+checked against `docs/asyncapi/ms-cold-chain.yaml`. When n8n consumes `n8n.coldchain-alerts` (compose profile `automation`,
+mail to Mailpit): the mail `Yawar ALERT: <label> out of range` exactly once, and after the recovery `Yawar resolved: <label>
+back in range` exactly once, also after the sensor repeats its readings; "exactly once" means the count stays at 1 for 10 s
+after the mail arrived (a bounded window: a duplicate sent later than that is covered by the node tests of the workflow, not
+here); the test removes those mails from Mailpit. Without
+n8n the test prints a note and that leg is not asserted (the workflow's logic, dedupe and wording are covered by
+`node --test deploy/n8n/*.test.mjs` and the manual check of `deploy/n8n/README.md`); `E2E_REQUIRE_ALERT_MAIL=true` makes its
+absence a failure. Telegram is never exercised (no token in the tests).
+
+Leftovers: fridges cannot be deleted through the API, so the fridges of a run (random labels, random location ids) and their
+readings stay in `coldchain_db` until `make reset`; nothing in the tests depends on them.
+
 ## CI
 Job `e2e` of `.github/workflows/ci.yml` starts the compose profile `platform` (without Mailpit and Grafana) with a
 `deploy/local/.env` of random secrets (`.github/scripts/e2e-env.sh`), imports the realm and runs `make e2e`.
