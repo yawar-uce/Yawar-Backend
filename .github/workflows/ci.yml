@@ -23,7 +23,7 @@ concurrency:
 jobs:
   # No job of this workflow ends as "skipped" in a pull request: when a job has nothing to do (no Java module or stack
   # touched) its steps are skipped and its summary says so. The jobs that exist only for a push to qa or production live
-  # in other workflows (deploy.yml, release.yml). The pull requests to production, which come in parts of 40 to 50 files
+  # in other workflows (deploy.yml, release.yml). The pull requests to production, which come one part per microservice
   # (docs/BRANCHING.md), are tested by release-ci.yml, which only creates the jobs that test what each one carries; the
   # push that merges a part into production builds and tests nothing again.
   scope:

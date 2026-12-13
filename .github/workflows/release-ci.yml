@@ -1,12 +1,15 @@
 name: release-ci
 
-# Tests of a pull request to production (YAW-29). The first promotion comes in parts of 40 to 50 files (docs/BRANCHING.md);
-# each part runs ONLY the tests of the code it carries (release-parts.sh test-plan), really executed on the verified qa
-# commit its files come from:
+# Tests of a pull request to production (YAW-29). The first promotion comes in parts, one per microservice or function
+# (docs/BRANCHING.md); each part runs ONLY the tests of the code it carries (release-parts.sh test-plan), really executed on
+# the verified qa commit its files come from:
 #   .github/ -> unit and functional (the shell tests) | a Java module -> unit and functional of that module
 #   docs/openapi, docs/asyncapi -> contracts | infra/terraform -> terraform | deploy/local, deploy/kind -> local stack, kind
-#   api-gateway, config-server, discovery-service, ms-donors, e2e-tests -> e2e | api-gateway, ms-donors, load-tests -> load (k6)
+#   api-gateway, config-server, discovery-service, ms-donors, ms-appointments, e2e-tests -> e2e
+#   api-gateway, ms-donors, ms-appointments, load-tests -> load (k6) | ms-cold-chain, coldchain-simulator -> cold chain
 #   deploy/n8n -> n8n | deploy/ad -> ad | deploy/helm -> helm | deploy/keycloak -> keycloak
+# The workflow and release-parts.sh are the ones of the merge commit of the pull request, so every part carries both while
+# production has older ones (release-parts.sh, CARRIED): the parts can then be open together and merged in any order.
 # A job that does not apply to the part is not created (the matrix only lists the ones that apply), and a job that has to run
 # tests and runs none fails: a test job is never green without tests. Every job publishes its "<job> results" check with the
 # totals. The pull requests to dev and qa, and the pushes, are tested by ci.yml.
@@ -101,7 +104,7 @@ jobs:
 
       # ---------- Java: unit, functional, e2e ----------
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
-        if: ${{ contains(fromJSON('["unit","functional","e2e"]'), matrix.kind) }}
+        if: ${{ contains(fromJSON('["unit","functional","e2e","coldchain"]'), matrix.kind) }}
         with:
           distribution: temurin
           java-version: '21'
@@ -109,7 +112,7 @@ jobs:
 
       # setup-java caches ~/.m2/repository only: without this every run downloads Maven itself from Maven Central.
       - name: Cache of the Maven distribution
-        if: ${{ contains(fromJSON('["unit","functional","e2e"]'), matrix.kind) }}
+        if: ${{ contains(fromJSON('["unit","functional","e2e","coldchain"]'), matrix.kind) }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ~/.m2/wrapper/dists
@@ -178,7 +181,7 @@ jobs:
 
       # ---------- local stack ----------
       - name: Create deploy/local/.env with random secrets
-        if: ${{ contains(fromJSON('["local","e2e","load","n8n","ad","keycloak"]'), matrix.kind) }}
+        if: ${{ contains(fromJSON('["local","e2e","load","coldchain","n8n","ad","keycloak"]'), matrix.kind) }}
         run: .github/scripts/e2e-env.sh
 
       - name: Smoke test of the local stack (compose file, PostgreSQL, RabbitMQ and Redis healthy)
@@ -232,14 +235,58 @@ jobs:
         if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' }}
         run: .github/scripts/retry.sh 5 15 $COMPOSE --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
-      - name: Start the stack (config-server, Eureka, API Gateway, ms-donors, PostgreSQL, RabbitMQ, Redis, Keycloak)
+      - name: Start the stack (config-server, Eureka, API Gateway, ms-donors, ms-appointments, PostgreSQL, RabbitMQ, Redis, Keycloak)
         if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' }}
         run: |
           $COMPOSE --profile platform up -d --no-build --wait --wait-timeout 600 \
-            postgres rabbitmq redis keycloak config-server discovery-service ms-donors api-gateway
+            postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway
+
+      # ---------- cold chain: its own stack (as the coldchain job of ci.yml) ----------
+      # The platform without ms-appointments, the profile coldchain (TimescaleDB, Kafka, Mosquitto, ms-cold-chain), Mailpit
+      # and n8n. Its own cache key: the e2e and load jobs save the layers of the platform images under buildx-stack-*.
+      - name: Cache of the image build layers (cold chain)
+        if: ${{ matrix.kind == 'coldchain' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: ~/.cache/yawar-buildx
+          key: buildx-coldchain-${{ runner.os }}-${{ hashFiles('**/pom.xml', '**/Dockerfile', '**/.mvn/**', '**/mvnw') }}
+          restore-keys: |
+            buildx-coldchain-${{ runner.os }}-
+            buildx-stack-${{ runner.os }}-
+
+      - name: Build the service images (cold chain)
+        if: ${{ matrix.kind == 'coldchain' }}
+        run: |
+          .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh \
+            config-server discovery-service ms-donors api-gateway ms-cold-chain coldchain-simulator
+
+      - name: Start the stack (the platform, TimescaleDB, Kafka, Mosquitto, ms-cold-chain, Mailpit)
+        if: ${{ matrix.kind == 'coldchain' }}
+        run: |
+          $COMPOSE --profile platform --profile coldchain up -d --no-build --wait --wait-timeout 600 \
+            postgres rabbitmq redis keycloak mailpit config-server discovery-service ms-donors api-gateway \
+            timescaledb kafka mosquitto ms-cold-chain
+
+      # n8n-setup is a one-shot (the queue n8n.coldchain-alerts and the broker user of n8n): run it to its end, then start n8n,
+      # which imports and publishes the excursion-alerts workflow.
+      - name: Start n8n and its alert queue
+        if: ${{ matrix.kind == 'coldchain' }}
+        run: |
+          compose=(docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile automation)
+          "${compose[@]}" up -d --no-deps n8n-setup
+          cid=$("${compose[@]}" ps -a -q n8n-setup)
+          [ -n "$cid" ] || { echo "::error::the container of n8n-setup was not created"; exit 1; }
+          state=''
+          for _ in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid")
+            case $state in exited\ *) break ;; esac
+            sleep 2
+          done
+          [ "$state" = 'exited 0' ] || { echo "::error::n8n-setup did not finish successfully ($state)"; exit 1; }
+          "${compose[@]}" up -d --no-deps --wait --wait-timeout 300 n8n
 
       - name: Import the Keycloak realm
-        if: ${{ matrix.kind == 'e2e' || matrix.kind == 'load' || matrix.kind == 'keycloak' || matrix.kind == 'ad' }}
+        if: ${{ contains(fromJSON('["e2e","load","coldchain","keycloak","ad"]'), matrix.kind) }}
         run: |
           if [ "$KIND" = keycloak ] || [ "$KIND" = ad ]; then
             $COMPOSE --profile ad --profile idp-mock up -d --build --wait --wait-timeout 600 postgres keycloak mailpit idp-mock samba-ad
@@ -254,8 +301,20 @@ jobs:
           for f in e2e-tests/target/failsafe-reports/TEST-*.xml; do [ -f "$f" ] && cp "$f" "reports/e2e-$(basename "$f")"; done
           exit 0
 
+      # Only the ColdChain*E2E classes (the others run in the e2e job). A missing broker or a missing n8n is a failure here,
+      # not a skipped class: the alert mail is asserted in Mailpit.
+      - name: Cold-chain end-to-end tests (REST Assured, MQTT, RabbitMQ, Mailpit)
+        if: ${{ matrix.kind == 'coldchain' }}
+        env:
+          E2E_REQUIRE_COLDCHAIN: 'true'
+          E2E_REQUIRE_ALERT_MAIL: 'true'
+        run: |
+          make e2e E2E_TESTS='ColdChain*E2E'
+          for f in e2e-tests/target/failsafe-reports/TEST-*.xml; do [ -f "$f" ] && cp "$f" "reports/coldchain-$(basename "$f")"; done
+          exit 0
+
       - name: Pull k6
-        if: ${{ matrix.kind == 'load' }}
+        if: ${{ matrix.kind == 'load' || matrix.kind == 'coldchain' }}
         run: .github/scripts/retry.sh 5 15 make load-pull
 
       # k6 writes one JUnit test case per threshold with the value it measured (load-tests/lib/summary.js).
@@ -266,6 +325,40 @@ jobs:
           make load PROFILE=gate
           cp load-tests/results/junit.xml reports/load-junit.xml
           cat load-tests/results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      # A part that carries ms-appointments also runs its four k6 scripts in SHORT size (as the load job of ci.yml). All four
+      # run even when one fails; the step fails if any did.
+      - name: ms-appointments load tests (k6, short)
+        if: ${{ matrix.kind == 'load' && contains(matrix.modules, 'ms-appointments') }}
+        timeout-minutes: 15
+        run: |
+          failed=0
+          for target in load-appointments-last-place load-appointments load-appointments-spike load-appointments-stress; do
+            echo "::group::make $target SHORT=true"
+            make "$target" SHORT=true || { echo "::error::$target failed"; failed=1; }
+            echo "::endgroup::"
+          done
+          for report in appointments-last-place appointments-load appointments-spike appointments-stress; do
+            if [ -f "load-tests/results/$report.md" ]; then cat "load-tests/results/$report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          exit "$failed"
+
+      # The four cold-chain scripts in SHORT size, each with the simulator publishing in the background and the integrity
+      # check (every published reading stored exactly once) afterwards.
+      - name: Cold-chain load tests (k6, short)
+        if: ${{ matrix.kind == 'coldchain' }}
+        timeout-minutes: 15
+        run: |
+          failed=0
+          for target in load-coldchain-ingest load-coldchain load-coldchain-spike load-coldchain-stress; do
+            echo "::group::make $target SHORT=true"
+            make "$target" SHORT=true || { echo "::error::$target failed"; failed=1; }
+            echo "::endgroup::"
+          done
+          for report in coldchain-ingest coldchain-load coldchain-spike coldchain-stress; do
+            if [ -f "load-tests/results/$report.md" ]; then cat "load-tests/results/$report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          exit "$failed"
 
       # ---------- keycloak and ad (Samba AD): the realm and the federation checks ----------
       - name: Realm checks (test_realm.py, with idp-mock)
@@ -339,11 +432,11 @@ jobs:
 
       # Secrets of deploy/local/.env are replaced by *** in the output.
       - name: Container status and logs
-        if: ${{ failure() && contains(fromJSON('["e2e","load","keycloak","ad","n8n"]'), matrix.kind) }}
+        if: ${{ failure() && contains(fromJSON('["e2e","load","coldchain","keycloak","ad","n8n"]'), matrix.kind) }}
         run: .github/scripts/e2e-logs.sh 200
 
       - name: Stop the stack and delete its volumes
-        if: ${{ always() && contains(fromJSON('["local","e2e","load","keycloak","ad","n8n"]'), matrix.kind) }}
+        if: ${{ always() && contains(fromJSON('["local","e2e","load","coldchain","keycloak","ad","n8n"]'), matrix.kind) }}
         run: |
           if [ -f deploy/local/.env ]; then
             $COMPOSE --profile '*' down --volumes --remove-orphans
