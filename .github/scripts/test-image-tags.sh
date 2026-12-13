@@ -112,6 +112,9 @@ eq "and gets no tag, so no ECR lookup" "" "$(tag_of "$tmp/off.tsv" ms-appointmen
 sed -i '/^ms-appointments:/,/^mailpit:/{/enabled: false/d}' deploy/helm/yawar/values.yaml
 has "removing the flag lists it again" ms-appointments "$("$scripts/build-images.sh" --list)"
 git checkout -q -- deploy/helm/yawar/values.yaml
+printf 'ms-appointments:            # on in qa only\n  enabled: true\n' >deploy/helm/yawar/values-qa.yaml
+has "a service that qa turns on is listed" ms-appointments "$("$scripts/build-images.sh" --list)"
+rm deploy/helm/yawar/values-qa.yaml
 
 # --- 4. status 0 in every mode, with or without changes ---
 for mode in --maven --images --stack --coldchain; do
