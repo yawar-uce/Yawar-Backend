@@ -99,6 +99,14 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
             return newAccount("e2e-donor-", null);
         }
 
+        /**
+         * A new logistics account (the donor defaults plus the realm role {@code logistics}), deleted at the end. Every
+         * cold-chain test takes its own, because the gateway limits each user to 60 requests a minute and the tests poll.
+         */
+        public Account newLogistics() {
+            return newAccount("e2e-logistics-", "logistics");
+        }
+
         /** The staff account of the run: the donor defaults plus the realm role {@code recruitment}. Created once. */
         public synchronized Account recruitment() {
             if (recruitment == null) {

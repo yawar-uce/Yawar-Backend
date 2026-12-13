@@ -34,12 +34,15 @@ const pct = (v) => (v === undefined || v === null ? 'n/a' : `${(v * 100).toFixed
  * @param opts.profile  'short' or 'full'
  * @param opts.target   what the requests were sent to ('the gateway' unless the script sends them elsewhere)
  * @param opts.counters [{ label, metric }] custom counters to list (count)
+ * @param opts.rates    [{ label, metric }] custom Rate metrics to list (share and counts)
+ * @param opts.failedMetric the Rate that counts the errors instead of http_req_failed (cold chain: a shed 503 is not an error)
+ * @param opts.failedLabel  label of that row
  * @param opts.extra    lines of Markdown appended before the thresholds (the stages of the stress test)
  * @param opts.hiddenThresholds regular expression of threshold metrics that are bookkeeping, not gates
  */
 export function markdown(data, opts) {
   const dur = metric(data, DURATION_KEY);
-  const failed = metric(data, FAILED_KEY);
+  const failed = metric(data, opts.failedMetric || FAILED_KEY);
   const reqs = metric(data, REQS_KEY);
   const iterations = metric(data, 'iterations');
   const vus = metric(data, 'vus_max');
@@ -56,11 +59,15 @@ export function markdown(data, opts) {
   out.push(`| Requests to ${opts.target || 'the gateway'} | ${reqs ? reqs.count : 0} (${reqs ? reqs.rate.toFixed(1) : 0}/s) |`);
   out.push(`| p50 / p90 / p95 / p99 (expected responses) | ${dur ? [dur.med, dur['p(90)'], dur['p(95)'], dur['p(99)']].map(ms).join(' / ') : 'n/a'} |`);
   out.push(`| max | ${dur ? ms(dur.max) : 'n/a'} |`);
-  out.push(`| Unexpected responses (http_req_failed) | ${failed ? pct(failed.rate) : 'n/a'} |`);
+  out.push(`| ${opts.failedLabel || 'Unexpected responses (http_req_failed)'} | ${failed ? pct(failed.rate) : 'n/a'} |`);
   out.push(`| Checks passed / failed | ${checks ? `${checks.passes} / ${checks.fails}` : 'n/a'} |`);
   for (const c of opts.counters || []) {
     const m = metric(data, c.metric);
     out.push(`| ${c.label} | ${m ? m.count : 0} |`);
+  }
+  for (const c of opts.rates || []) {   // Rate metrics: the share of the requests, with the numbers behind it
+    const m = metric(data, c.metric);
+    out.push(`| ${c.label} | ${m ? `${pct(m.rate)} (${m.passes} of ${m.passes + m.fails})` : 'n/a'} |`);
   }
   out.push('');
   if (opts.extra && opts.extra.length > 0) {
