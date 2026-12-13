@@ -4,6 +4,7 @@
 # `automation` (n8n, YAW-218: `make up PROFILE="platform automation"`, deploy/n8n/README.md),
 # `coldchain` (YAW-241: TimescaleDB, Kafka, Mosquitto and ms-cold-chain, which needs config-server and Eureka:
 # `make up PROFILE="platform coldchain"`; not part of `platform`, so that stays light),
+# `coldchain-simulator` (YAW-242: simulated fridge sensors, only on request: `make up PROFILE="platform coldchain coldchain-simulator"`),
 # `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
 
 name: ${COMPOSE_PROJECT_NAME:-yawar}
@@ -621,6 +622,36 @@ services:
       timeout: 3s
       retries: 20
       start_period: 60s
+
+  # Simulated fridge sensors (YAW-242, ADR-049): publishes readings over MQTT with the sensor account, which the ACL
+  # limits to writing yawar/coldchain/+/temp. Its own profile on top of `coldchain`, so that starting the cold chain never
+  # starts readings by itself. Scenario, rate and fridge ids: SIMULATOR_* (coldchain-simulator/README.md); with no ids it
+  # simulates one fridge whose id is derived from the seed and printed in the log.
+  coldchain-simulator:
+    profiles: ["coldchain-simulator"]
+    build:
+      context: ../..
+      dockerfile: coldchain-simulator/Dockerfile
+    image: yawar/coldchain-simulator:local
+    restart: "no"
+    mem_limit: 128m
+    environment:
+      YAWAR_ENV: dev
+      MQTT_URL: tcp://mosquitto:1883
+      MQTT_USER: ${MQTT_SENSOR_USER:-sensor}
+      MQTT_PASSWORD: ${MQTT_SENSOR_PASSWORD:?set MQTT_SENSOR_PASSWORD in deploy/local/.env (see .env.example)}
+      SIMULATOR_FRIDGE_IDS: ${SIMULATOR_FRIDGE_IDS:-}
+      SIMULATOR_FRIDGES: ${SIMULATOR_FRIDGES:-1}
+      SIMULATOR_RATE: ${SIMULATOR_RATE:-0.2}
+      SIMULATOR_SEED: ${SIMULATOR_SEED:-42}
+      SIMULATOR_SCENARIO: ${SIMULATOR_SCENARIO:-NORMAL}
+      SIMULATOR_SCENARIO_FRIDGES: ${SIMULATOR_SCENARIO_FRIDGES:-}
+      SIMULATOR_SCENARIO_START_S: ${SIMULATOR_SCENARIO_START_S:-30}
+      SIMULATOR_SCENARIO_DURATION_S: ${SIMULATOR_SCENARIO_DURATION_S:-120}
+      SIMULATOR_RUN_SECONDS: ${SIMULATOR_RUN_SECONDS:-0}
+    depends_on:
+      mosquitto:
+        condition: service_healthy
 
   # Samba AD domain controller yawar.lab (YAW-30, ADR-042). Profile `ad`: `make up PROFILE=ad && make ad-seed && make ad-test`.
   # Keycloak (YAW-32) reaches it as ldaps://samba-ad:636 on the compose network; the lab CA is exported by `make ad-cert`.

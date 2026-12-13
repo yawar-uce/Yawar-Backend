@@ -12,9 +12,7 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * Resource server for Keycloak JWTs (issuer and audience {@code yawar-api} from configuration). RBAC here repeats
  * the one of the API Gateway (defence in depth); resource-ownership checks live in the use cases (T01). Fridges are
- * logistics data (ADR-049): only {@code logistics} reaches them, a donor gets 403. The matchers precede the
- * controllers (YAW-242, YAW-244), which is why a signed-in logistics user gets 404 for now. Everything else is
- * denied.
+ * logistics data (ADR-049): only {@code logistics} reaches them, a donor gets 403. Everything else is denied.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {

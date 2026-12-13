@@ -71,7 +71,10 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
       max-poll-records: 200
+      properties:
+        metadata.max.age.ms: 30000   # a topic created late (Kafka was down at startup) is found within 30 s
     listener:
+      type: batch                   # up to max-poll-records per transaction, one multi-row insert
       ack-mode: manual
       concurrency: ${KAFKA_CONSUMER_CONCURRENCY:1}   # up to 6, the partitions of the topic
     admin:
@@ -147,6 +150,16 @@ yawar:
       # The API Gateway gives a request 2 s; this service has no external HTTP adapter.
       timeout: 1500ms
   coldchain:
+    readings:
+      # What a sensor may plausibly report (not the fridge's range, which decides excursions).
+      min-temperature: -80
+      max-temperature: 60
+      max-future: 5m                # clock skew of a sensor ahead of this service
+      max-age: 7d                   # the replay window: as long as the Kafka retention
+      # Readings of unregistered sensors: DROP (the default: the sensors share one broker account, so anyone holding it
+      # could otherwise fill the table with invented fridges) or STORE (dev and the simulator, where a fridge may be
+      # registered after its first readings). Always counted.
+      unknown-fridge: ${COLDCHAIN_UNKNOWN_FRIDGE:DROP}
     kafka:
       name: coldchain.readings      # key = fridgeId
       partitions: 6
@@ -167,4 +180,6 @@ yawar:
       session-expiry: 1h            # QoS 1 messages are kept this long while the ingestor is away
       keep-alive: 30s
       connection-timeout: 5s
-      receive-maximum: 100          # unacknowledged messages the broker may send: the backpressure window
+      publish-retry-initial: 500ms  # while Kafka does not answer the handler holds the message and retries: 0.5 s, doubling
+      publish-retry-max: 10s        # up to 10 s between attempts (back-pressure, see MqttReadingHandler)
+      receive-maximum: 10           # unacknowledged messages the broker may send: the backpressure window (see MqttProperties)

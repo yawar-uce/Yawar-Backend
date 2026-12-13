@@ -1,6 +1,8 @@
 package ec.yawar.coldchain.infrastructure.mqtt;
 
 import ec.yawar.coldchain.application.ReadingIngestion;
+import ec.yawar.coldchain.application.ReadingMetrics;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptions;
 import org.eclipse.paho.mqttv5.common.MqttSubscription;
@@ -25,10 +27,22 @@ import org.springframework.messaging.MessageChannel;
 class MqttIngestConfig {
 
     @Bean
-    MessageChannel mqttReadingsChannel(ReadingIngestion ingestion) {
+    MqttReadingHandler mqttReadingHandler(ReadingIngestion ingestion, ReadingMetrics metrics, MeterRegistry meters,
+            MqttProperties p) {
+        return new MqttReadingHandler(ingestion, metrics, meters, p.publishRetryInitial(), p.publishRetryMax());
+    }
+
+    @Bean
+    MessageChannel mqttReadingsChannel(MqttReadingHandler handler) {
         DirectChannel channel = new DirectChannel();
-        channel.subscribe(new MqttReadingHandler(ingestion));
+        channel.subscribe(handler);
         return channel;
+    }
+
+    /** Not part of readiness: a Kafka outage must not take the pod out of the Service (see application.yml). */
+    @Bean
+    IngestHealthIndicator ingestHealthIndicator(MqttReadingHandler handler) {
+        return new IngestHealthIndicator(handler);
     }
 
     @Bean

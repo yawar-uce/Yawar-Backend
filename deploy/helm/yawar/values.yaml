@@ -240,6 +240,16 @@ sambaAd:
   resources:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { memory: 768Mi }
+coldchainSimulator:       # simulated fridge sensors (YAW-242, ADR-049): test environments only, never in production
+  enabled: false
+  image: { repository: yawar/coldchain-simulator, registry: "", tag: "" }
+  allowQa: false          # qa refuses to start it unless this is true (a production render fails outright)
+  env:                    # SIMULATOR_* of coldchain-simulator/README: fridge ids, rate, scenario, seed...
+    SIMULATOR_FRIDGES: "1"
+    SIMULATOR_RATE: "0.2"
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 128Mi }
 mailpit:                  # test mailbox, never in production
   enabled: false
   image: axllent/mailpit:v1.34.0

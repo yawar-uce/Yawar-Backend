@@ -127,7 +127,8 @@ class MsColdChainApplicationIT {
     @Test
     void onlyOneOpenExcursionPerFridge() {
         UUID fridge = UUID.randomUUID();
-        jdbc.sql("INSERT INTO fridge (id, location_id, component, temp_min, temp_max) VALUES (?, ?, 'plasma', 2, 6)")
+        jdbc.sql("INSERT INTO fridge (id, label, location_id, component, temp_min, temp_max) "
+                + "VALUES (?, 'it fridge', ?, 'PLASMA', -40, -18)")
                 .params(fridge, UUID.randomUUID()).update();
         String open = "INSERT INTO excursion (id, fridge_id, started_at, status) VALUES (?, ?, now(), 'OPEN')";
         jdbc.sql(open).params(UUID.randomUUID(), fridge).update();
@@ -169,9 +170,8 @@ class MsColdChainApplicationIT {
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/fridges").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_hospital"))))
                 .andExpect(status().isForbidden());
-        // Authorized, but the controllers arrive with YAW-242 and YAW-244.
         mvc.perform(get("/api/v1/fridges").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_logistics"))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk());
     }
 
     @Test
