@@ -1,0 +1,79 @@
+{{- if .Values.mosquitto.enabled }}
+{{- /* MQTT broker of the cold chain (ADR-049): sensors write yawar/coldchain/{fridgeId}/temp, ms-cold-chain reads. Never
+       anonymous: the entrypoint writes the password file and the ACL from the Secret mosquitto-secrets
+       (MQTT_INGESTOR_USER/_PASSWORD, MQTT_SENSOR_USER/_PASSWORD). A ClusterIP Service only: no Ingress, so the broker is
+       reachable only from inside the cluster. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mosquitto-config
+  labels: {{- include "yawar.labels" "mosquitto" | nindent 4 }}
+data:
+  mosquitto.conf: |
+    {{- .Files.Get "files/mosquitto/mosquitto.conf" | required "files/mosquitto is empty" | nindent 4 }}
+  mosquitto-entrypoint.sh: |
+    {{- .Files.Get "files/mosquitto/mosquitto-entrypoint.sh" | required "files/mosquitto is empty" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  labels: {{- include "yawar.labels" "mosquitto" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: mosquitto }
+  ports: [{ name: mqtt, port: 1883 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mosquitto
+  labels: {{- include "yawar.labels" "mosquitto" | nindent 4 }}
+spec:
+  serviceName: mosquitto
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mosquitto }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "mosquitto" | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (.Files.Get "files/mosquitto/mosquitto.conf") (.Files.Get "files/mosquitto/mosquitto-entrypoint.sh") | sha256sum }}
+    spec:
+      {{- with include "yawar.placement" .Values.mosquitto }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1883, runAsGroup: 1883, fsGroup: 1883 }
+      containers:
+        - name: mosquitto
+          image: {{ .Values.mosquitto.image }}
+          command: ["/bin/sh", "/opt/yawar/mosquitto-entrypoint.sh"]
+          ports: [{ containerPort: 1883 }]
+          envFrom: [{ secretRef: { name: mosquitto-secrets } }]
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mosquitto_sub -h 127.0.0.1 -u "$MQTT_INGESTOR_USER" -P "$MQTT_INGESTOR_PASSWORD" -t '$SYS/broker/uptime' -C 1 -W 3 >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.mosquitto.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /mosquitto/data }
+            - { name: tmp, mountPath: /tmp }
+            - { name: config, mountPath: /mosquitto/config/mosquitto.conf, subPath: mosquitto.conf, readOnly: true }
+            - { name: config, mountPath: /opt/yawar/mosquitto-entrypoint.sh, subPath: mosquitto-entrypoint.sh, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap: { name: mosquitto-config }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.mosquitto.storage }} } }
+{{- end }}

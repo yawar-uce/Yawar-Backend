@@ -5,14 +5,28 @@ info:
   description: |
     Domain events published by ms-donors through the transactional outbox (yawar-platform) to the RabbitMQ topic
     exchange `yawar.events` (YAW-DOC-07 §8). Every message is wrapped in the Yawar envelope; the `payload` field
-    carries only identifiers and consent metadata. **No personal data** (name, email, phone, blood type, Keycloak
-    user id) ever travels in an event (LOPDP).
+    carries only identifiers, consent metadata and eligibility. **No personal data** (name, email, phone, blood
+    type) ever travels in an event (LOPDP). There is one documented exception: `donors.eligibility.changed` carries
+    the opaque Keycloak subject as `userId` (no name, no e-mail), because ms-appointments maps the token of a caller
+    to a donor with it and may not call this service (C-02). It is null after the donor was anonymized, and the
+    outbox rows that held it are overwritten at that moment. ms-traceability and ms-analytics must drop the field
+    when they store the event. The exception is accepted in ADR-048 and ADR-052 and awaits the confirmation of the
+    product owner.
 
     Routing keys follow `<context>.<entity>.<fact>`. Changes to a published message are additive only; an
     incompatible change creates `schemaVersion: 2` next to the old one.
 
-    `ms-donors` also consumes `DonationRecorded` (ms-appointments) through the inbox; it is documented in the
-    contract of the producer.
+    Delivery is at-least-once with NO ordering guarantee between events: consumers deduplicate by `eventId` (inbox)
+    and keep, per donor, the event with the highest `aggregateVersion`.
+
+    `ms-donors` also consumes `DonationRecorded` (`appointments.donation.recorded`, ms-appointments, YAW-43) on the
+    quorum queue `donors.donations` (retry queue `donors.donations.retry` with 30 s TTL, dead-letter queue
+    `donors.donations.dlq` after 5 attempts) through the idempotent inbox; the message is defined in the contract of
+    the producer, docs/asyncapi/ms-appointments.yaml. In the transaction of the inbox insert it locks the donor,
+    keeps the latest donation date (two donations commute), recomputes the eligibility (RN-01) and, only when that
+    changed, increments the donor version and publishes `donors.eligibility.changed`; a donation that changes nothing,
+    and the donation of an anonymized donor, publish nothing. A message that does not fit the contract, names an
+    unknown donor or is dated after tomorrow is moved to the dead-letter queue at once, without retries.
   x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
 servers:
   rabbitmq:
@@ -52,13 +66,33 @@ channels:
     messages:
       ProfileCompleted:
         $ref: '#/components/messages/ProfileCompleted'
+  consentGranted:
+    address: donors.consent.granted
+    description: >-
+      The donor granted a consent that was not active, with `POST /api/v1/donors/me/consents` (HU-05, YAW-43); the
+      donor version is incremented in the same transaction and carried as the envelope `aggregateVersion`. Only a
+      real grant is published: a repeated grant, and the `DATA_PROCESSING` consent given at registration, publish
+      nothing (registration is announced by `donors.donor.registered`). A grant after a revocation is a new grant.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsentGranted:
+        $ref: '#/components/messages/ConsentGranted'
   consentRevoked:
     address: donors.consent.revoked
     description: >-
       The donor revoked a consent with `POST /api/v1/donors/me/consents` (HU-05); campaigns and notifications exclude
-      the donor at once. A grant publishes nothing. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
+      the donor at once. Deleting the account (`DELETE /api/v1/donors/me`, ADR-047) revokes
       every active consent, one message each with its own version; `DATA_PROCESSING` is only revoked that way, carries
-      the highest version and covers every purpose.
+      the highest version of the revocations and covers every purpose. The anonymization snapshot of
+      `donors.eligibility.changed` is published after them and carries the final donor version (ADR-052).
     servers:
       - $ref: '#/servers/rabbitmq'
     bindings:
@@ -71,7 +105,66 @@ channels:
     messages:
       ConsentRevoked:
         $ref: '#/components/messages/ConsentRevoked'
+  eligibilityChanged:
+    address: donors.eligibility.changed
+    description: >-
+      A snapshot of the eligibility of a donor (RN-01, RF-11), by time alone and with no clinical criteria. Published
+      in the transaction that changed it: on registration, when the profile becomes complete or incomplete, when a
+      new sex moves the date of the next donation, after a donation was recorded (YAW-43), when a deferral ends
+      (hourly job, version + 1) and when the account is deleted (anonymization, final version). A donor that existed
+      before the event was introduced gets its snapshot from the same job, at its current version. A snapshot is the
+      stored state of its version: no version carries two different ones, so a consumer keeps the highest
+      `aggregateVersion` and may receive them in any order, twice or late. Consumed by ms-appointments from the
+      queue `appointments.eligibility`, where the contract is defined as the consumer reads it.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      EligibilityChanged:
+        $ref: '#/components/messages/EligibilityChanged'
+  donationRecorded:
+    address: appointments.donation.recorded
+    description: >-
+      Staff recorded a donation at intake. Produced by ms-appointments and consumed here from the quorum queue
+      `donors.donations` bound to this routing key (retry queue `donors.donations.retry`, dead-letter queue
+      `donors.donations.dlq`). The message is defined once, in the contract of its producer.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DonationRecorded:
+        $ref: './ms-appointments.yaml#/components/messages/DonationRecorded'
 operations:
+  receiveDonationRecorded:
+    action: receive
+    summary: >-
+      Consume DonationRecorded from ms-appointments: keep the latest donation date and recompute the eligibility
+      (queue donors.donations)
+    channel:
+      $ref: '#/channels/donationRecorded'
+    messages:
+      - $ref: '#/channels/donationRecorded/messages/DonationRecorded'
+  publishEligibilityChanged:
+    action: send
+    summary: >-
+      Publish EligibilityChanged (consumer ms-appointments; ms-traceability and ms-analytics drop `userId` when they
+      store it)
+    channel:
+      $ref: '#/channels/eligibilityChanged'
+    messages:
+      - $ref: '#/channels/eligibilityChanged/messages/EligibilityChanged'
   publishDonorRegistered:
     action: send
     summary: Publish DonorRegistered (consumers ms-traceability, ms-analytics; n8n demo workflow, queue n8n.donor-registered)
@@ -86,6 +179,13 @@ operations:
       $ref: '#/channels/profileCompleted'
     messages:
       - $ref: '#/channels/profileCompleted/messages/ProfileCompleted'
+  publishConsentGranted:
+    action: send
+    summary: Publish ConsentGranted (consumers ms-campaigns, ms-notifications)
+    channel:
+      $ref: '#/channels/consentGranted'
+    messages:
+      - $ref: '#/channels/consentGranted/messages/ConsentGranted'
   publishConsentRevoked:
     action: send
     summary: Publish ConsentRevoked (consumers ms-campaigns, ms-notifications)
@@ -125,6 +225,21 @@ components:
                 const: donors.profile.completed
               payload:
                 $ref: '#/components/schemas/ProfileCompleted'
+    ConsentGranted:
+      name: ConsentGranted
+      title: Consent granted
+      summary: The donor granted a consent that was not active.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: donors.consent.granted
+              payload:
+                $ref: '#/components/schemas/ConsentGranted'
     ConsentRevoked:
       name: ConsentRevoked
       title: Consent revoked
@@ -140,6 +255,21 @@ components:
                 const: donors.consent.revoked
               payload:
                 $ref: '#/components/schemas/ConsentRevoked'
+    EligibilityChanged:
+      name: EligibilityChanged
+      title: Eligibility changed
+      summary: Snapshot of the eligibility of a donor at one version; the highest version wins.
+      x-status: implemented
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: donors.eligibility.changed
+              payload:
+                $ref: '#/components/schemas/EligibilityChanged'
   schemas:
     Envelope:
       type: object
@@ -229,6 +359,24 @@ components:
         completedAt:
           type: string
           format: date-time
+    ConsentGranted:
+      type: object
+      description: Payload of donors.consent.granted (HU-05, YAW-43). Class ec.yawar.donors.domain.ConsentGranted.
+      additionalProperties: false
+      required: [donorId, purpose, policyVersion, grantedAt]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        purpose:
+          $ref: '#/components/schemas/ConsentPurpose'
+        policyVersion:
+          type: string
+          minLength: 1
+          description: Version of the privacy policy the donor accepted.
+        grantedAt:
+          type: string
+          format: date-time
     ConsentRevoked:
       type: object
       description: Payload of donors.consent.revoked (HU-05). Class ec.yawar.donors.domain.ConsentRevoked.
@@ -243,6 +391,38 @@ components:
         revokedAt:
           type: string
           format: date-time
+    EligibilityChanged:
+      type: object
+      description: >-
+        Payload of donors.eligibility.changed (YAW-43), class ec.yawar.donors.domain.EligibilityChanged. The envelope
+        `aggregateId` is the `donorId` and its `aggregateVersion` the donor version of the snapshot. Every field is
+        always present, null included; it agrees field by field with the schema the consumer defines in
+        docs/asyncapi/ms-appointments.yaml.
+      additionalProperties: false
+      required: [donorId, userId, eligible, nextEligibleDate, profileComplete]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        userId:
+          type: [string, 'null']
+          pattern: '\S'
+          description: >-
+            Keycloak subject (`sub`) of the donor: opaque, no name or e-mail, the single documented exception to "no
+            Keycloak user id in events" (ADR-048, ADR-052; pending confirmation by the product owner). Null once the
+            donor was anonymized.
+        eligible:
+          type: boolean
+        nextEligibleDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            First local date (America/Guayaquil) the donor can book for. Set only when `eligible` is false and the
+            date is after the local date of the publication; null otherwise, also for an anonymized donor. A date that
+            has passed does not lift a deferral: the hourly job publishes a new snapshot with `eligible` true.
+        profileComplete:
+          type: boolean
+          description: Birth date and sex are known; enforced at intake, not when booking.
     ConsentPurpose:
       type: string
       enum: [DATA_PROCESSING, COMMUNICATIONS]

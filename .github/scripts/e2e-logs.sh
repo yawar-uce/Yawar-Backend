@@ -6,7 +6,7 @@ set -uo pipefail
 
 lines=${1:-200}
 env_file=deploy/local/.env
-compose=(docker compose --env-file "$env_file" -f deploy/local/docker-compose.yml --profile '*')
+compose=(docker compose --env-file "$env_file" -f deploy/local/compose.yaml --profile '*')
 
 redact() {
   awk -v envfile="$env_file" '

@@ -39,7 +39,9 @@ profile is found by the token's `sub`).
    - One transaction that locks the donor first. The donor id stays; `user_id` becomes a random UUID, the personal and
      health columns become NULL, `anonymized_at` is set (and a constraint keeps those columns empty from then on).
      Every active consent is revoked and published as its own `donors.consent.revoked` with its own newer version,
-     `DATA_PROCESSING` last so that it carries the highest. The open blood type correction is closed without a member
+     `DATA_PROCESSING` last so that it carries the highest (amended by ADR-052: the anonymization snapshot
+     `donors.eligibility.changed` is published after the revocations and carries the final version, so the revocation
+     of `DATA_PROCESSING` is second highest). The open blood type correction is closed without a member
      of staff. Audit rows written by the donor get the nil UUID as actor. `last_donation` stays. A lock that cannot be
      taken or a deadlock answers 409 and nothing is deleted.
    - The anonymized donor is nobody's profile: every other operation answers as for an unknown donor (404), including
@@ -67,7 +69,9 @@ profile is found by the token's `sub`).
   `consent.revoked_at`, so whoever knows the old `sub` and reads the database can tell that the account was deleted and
   find the donor id. The rows are not purged.
 - The outbox keeps its events: donor id, purposes, dates, field names, registration source and test flag, no personal
-  values; published rows are purged by yawar-platform. The inbox holds event ids only.
+  values; published rows are purged by yawar-platform. The inbox holds event ids only. Amended by ADR-052: the
+  `donors.eligibility.changed` events carry the opaque Keycloak `sub` as `userId` (pending confirmation by the product
+  owner), so the outbox can hold it until the anonymization overwrites it with null in the rows of that donor.
 - Database backups taken before a deletion still hold the data; restoring one brings the account back.
 - Services that come to hold donor data (appointments, notifications, campaigns) must erase their own part on
   `donors.consent.revoked` of `DATA_PROCESSING`, and the future consumer of `DonationRecorded` must accept a donation of

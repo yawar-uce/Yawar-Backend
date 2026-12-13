@@ -1,0 +1,32 @@
+apiVersion: v2
+name: yawar
+description: Yawar platform for one environment (qa or production) on Kubernetes
+type: application
+version: 0.1.0
+dependencies:
+  - name: yawar-service
+    alias: config-server
+    version: 0.1.0
+    repository: file://../yawar-service
+  - name: yawar-service
+    alias: discovery-service
+    version: 0.1.0
+    repository: file://../yawar-service
+  - name: yawar-service
+    alias: api-gateway
+    version: 0.1.0
+    repository: file://../yawar-service
+  - name: yawar-service
+    alias: ms-donors
+    version: 0.1.0
+    repository: file://../yawar-service
+  - name: yawar-service
+    alias: ms-appointments
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-appointments.enabled     # off until its database and Secret exist in the cluster (README.md)
+  - name: yawar-service
+    alias: ms-cold-chain
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-cold-chain.enabled       # off with timescaledb, kafka and mosquitto until their Secrets exist (README.md)

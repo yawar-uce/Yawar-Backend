@@ -25,7 +25,7 @@ trap cleanup EXIT
 
 put_passphrase "$parameter"
 "$repo_root/deploy/aws/ssm-run.sh" "$instance" "$repo_root/deploy/aws/node-db-backup.sh" \
-  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" | tee "$log"
+  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" "DB_MODE=$DB_MODE" | tee "$log"
 expected=$(sed -n 's/^SHA256 \([0-9a-f]\{64\}\)$/\1/p' "$log")
 [ -n "$expected" ] || { echo "The node reported no checksum." >&2; exit 1; }
 

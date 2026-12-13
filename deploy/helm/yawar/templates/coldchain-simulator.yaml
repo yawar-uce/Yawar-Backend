@@ -1,0 +1,42 @@
+{{- if .Values.coldchainSimulator.enabled }}
+{{- /* Simulated fridge sensors (YAW-242, ADR-049): publishes readings to the in-cluster Mosquitto with the sensor
+       account of mosquitto-secrets (MQTT_SENSOR_USER/_PASSWORD, which the ACL limits to writing the readings topic).
+       Off by default and refused in production (validate.yaml); in qa it also needs allowQa. No Service: nothing
+       connects to it. One replica, so a fridge never has two sensors. */}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coldchain-simulator
+  labels: {{- include "yawar.labels" "coldchain-simulator" | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: coldchain-simulator }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "coldchain-simulator" | nindent 8 }}
+    spec:
+      {{- with include "yawar.placement" .Values.coldchainSimulator }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: coldchain-simulator
+          image: {{ include "yawar.image" (dict "root" . "image" .Values.coldchainSimulator.image) | quote }}
+          env:
+            - { name: YAWAR_ENV, value: {{ include "yawar.env" . | quote }} }
+            - { name: SIMULATOR_ALLOW_QA, value: {{ .Values.coldchainSimulator.allowQa | quote }} }
+            - { name: MQTT_URL, value: "tcp://mosquitto:1883" }
+            - name: MQTT_USER
+              valueFrom: { secretKeyRef: { name: mosquitto-secrets, key: MQTT_SENSOR_USER } }
+            - name: MQTT_PASSWORD
+              valueFrom: { secretKeyRef: { name: mosquitto-secrets, key: MQTT_SENSOR_PASSWORD } }
+            {{- range $key, $value := .Values.coldchainSimulator.env }}
+            - name: {{ $key }}
+              value: {{ toString $value | quote }}
+            {{- end }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.coldchainSimulator.resources | nindent 12 }}
+{{- end }}

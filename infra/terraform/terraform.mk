@@ -1,6 +1,6 @@
 ##@ Terraform (AWS)
 
-TF_DIRS := infra/terraform/modules/yawar-k8s infra/terraform/envs/qa infra/terraform/envs/production
+TF_DIRS := infra/terraform/modules/yawar-k8s infra/terraform/modules/rds infra/terraform/modules/edge-api infra/terraform/envs/qa infra/terraform/envs/production
 
 .PHONY: tf-check
 tf-check: ## Format, validate and test the Terraform code with mocked AWS (no credentials, nothing is created)

@@ -1,0 +1,68 @@
+# qa (AWS account A, namespace yawar-qa): test mailbox. One node for the platform and one per microservice (YAW-219,
+# infra/terraform/envs/qa): each service selects and tolerates the label and taint yawar.io/service of its node.
+global:
+  env: qa
+discovery-service:
+  env:
+    EUREKA_SELF_PRESERVATION: "false"     # pods are replaced often on one node
+  resources: { requests: { cpu: 25m } }
+# CPU requests: one t3.large has 2 vCPU and Kubernetes itself requests about 1.2 of them. Limits are unchanged.
+config-server:
+  resources: { requests: { cpu: 25m } }
+api-gateway:
+  resources: { requests: { cpu: 50m } }
+ms-donors:
+  nodeSelector: { yawar.io/service: ms-donors }
+  tolerations: [{ key: yawar.io/service, value: ms-donors, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+ms-appointments:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-appointments }
+  tolerations: [{ key: yawar.io/service, value: ms-appointments, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+ms-cold-chain:            # with its database and brokers on its own node
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+timescaledb:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+kafka:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+postgres:
+  resources: { requests: { cpu: 50m } }
+rabbitmq:
+  resources: { requests: { cpu: 50m } }
+redis:
+  resources: { requests: { cpu: 10m } }
+keycloak:
+  resources: { requests: { cpu: 100m } }
+sambaAd:
+  resources: { requests: { cpu: 50m } }
+web:
+  resources: { requests: { cpu: 10m } }
+observability:
+  resources: { requests: { cpu: 25m } }
+mailpit:
+  enabled: true
+n8n:                      # sends real email (Keycloak keeps Mailpit)
+  enabled: true
+  smtpSecret: n8n-smtp    # Gmail account and recipient, from the GitHub environment
+  resources: { requests: { cpu: 25m, memory: 448Mi } }
+ingress:
+  tls: { enabled: true, clusterIssuer: letsencrypt-prod }
+mosquitto:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+coldchainSimulator:       # simulated fridge sensors, so the dashboard has data
+  enabled: true
+  allowQa: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]

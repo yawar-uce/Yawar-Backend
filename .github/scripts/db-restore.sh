@@ -26,10 +26,12 @@ fi
 
 db_target
 db_passphrase
+target="$env, DB_MODE=$DB_MODE, host $(db_target_host)"
+echo "Target: $target"
 confirm=${CONFIRM:-}
 if [ -z "$confirm" ]; then
   [ -t 0 ] || { echo "Set CONFIRM=$env to replace its databases." >&2; exit 2; }
-  read -rp "This REPLACES the databases of $env with $(basename "$file"). Type $env to continue: " confirm
+  read -rp "This REPLACES the databases of $target with $(basename "$file"). Type $env to continue: " confirm
 fi
 [ "$confirm" = "$env" ] || { echo "Not confirmed: nothing was done." >&2; exit 1; }
 
@@ -44,7 +46,7 @@ trap cleanup EXIT
 aws s3 cp --only-show-errors "$file" "s3://$bucket/$object"
 put_passphrase "$parameter"
 "$repo_root/deploy/aws/ssm-run.sh" "$instance" "$repo_root/deploy/aws/node-db-restore.sh" \
-  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter"
+  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" "DB_MODE=$DB_MODE"
 
 echo "Restore finished. Deploy again so Keycloak gets the addresses of this account:"
 echo "  gh workflow run deploy.yml --ref $env --repo yawar-uce/Yawar-Backend"

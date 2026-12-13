@@ -20,11 +20,16 @@ docs/                        branching, ADRs (docs/adr), QA plans and reports (d
 Makefile                     single entry point (`make help`)
 ```
 
-## Sprint 2 microservices
-| Service | Description | Jira |
-|---|---|---|
-| Identity (Keycloak + [`api-gateway`](api-gateway/README.md)) | Login, roles, AD federation; JWT validation, RBAC, rate limit, CORS | EP-07 |
-| `ms-donors` | Donor registration and profile | EP-01 |
+## Services
+| Service | What it does | Jira | Deployed in |
+|---|---|---|---|
+| Identity (Keycloak + [`api-gateway`](api-gateway/README.md)) | Login, roles, AD federation; JWT validation, RBAC, rate limit, CORS | EP-07 | qa and production |
+| [`ms-donors`](ms-donors/README.md) | Donor registration, profile, consents and eligibility | EP-01 | qa and production |
+| `ms-appointments` | Donation points, slots, bookings and intake | EP-02 | qa and production |
+| `ms-cold-chain` and [`coldchain-simulator`](coldchain-simulator/README.md) | Sensor readings, temperature excursions and the cold-chain dashboard | EP-03 | qa and production (the simulator only in qa) |
+
+`config-server` and `discovery-service` are platform services and are deployed with the gateway. In both environments ms-donors,
+ms-appointments and ms-cold-chain run each on its own node ([deploy/helm/yawar](deploy/helm/yawar/README.md)).
 
 ## Build and test
 
@@ -90,13 +95,33 @@ cancelled.
 Run the same checks locally: `.github/scripts/coverage-summary.sh` after `make coverage`, and
 `.github/scripts/build-images.sh [module]` (Docker must be running).
 
-### Deployment
+## qa and production
+
 Merging into `qa` or `production` deploys that environment (`.github/workflows/deploy.yml`); `dev` never touches AWS.
-Each session: Start Lab, `make aws-secrets ENV=qa|production`, merge. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Nothing is applied from a laptop.
+
+| | qa | production |
+|---|---|---|
+| AWS Academy account | A | B |
+| Nodes | one for the platform and one per microservice + bastion | three for the platform and one per microservice + bastion |
+| Entry point | Elastic IP of the node | network load balancer with the Elastic IP |
+| Helm values | `deploy/helm/yawar/values-qa.yaml` | `deploy/helm/yawar/values-prod.yaml` |
+| Email | Mailpit inside the cluster | real SMTP |
+| Approval | none | pull request approval and reviewer of the GitHub environment |
+| Images | built from the commit | the digests verified in qa, never rebuilt |
+| After the deployment | `qa-verify` | smoke test |
+
+Each session: **Start Lab** of the account, then `make aws-secrets ENV=qa` (or `ENV=production`), which stores the
+credentials and deploys that branch again. The URL is in the summary of the run. One-time secrets, backups, the change
+of AWS account and what to do when a deployment fails: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+**Promotion.** `dev → qa` is a pull request from `dev`. The first promotion to `production` goes in pull requests by
+function (`make release-parts`), described in [docs/BRANCHING.md](docs/BRANCHING.md); the last one is `qa → production`
+and creates the tag and the Release.
 
 ## Local environment
 
-Shared infrastructure for development, defined in [deploy/local/docker-compose.yml](deploy/local/docker-compose.yml).
+Shared infrastructure for development, defined in [deploy/local/compose.yaml](deploy/local/compose.yaml).
 
 **Requirements:** Docker (Docker Desktop with WSL integration on Windows), GNU make, bash.
 
@@ -117,7 +142,10 @@ Local credentials live in `deploy/local/.env` (git-ignored). Edit that file, nev
 | Mailpit | SMTP `localhost:1025`, UI http://localhost:8025 | none (accepts any SMTP auth) |
 | Eureka (`PROFILE=platform`) | dashboard http://localhost:8761 · registry `/eureka/apps` | `EUREKA_USER` / `EUREKA_PASSWORD` |
 | ms-donors (`PROFILE=platform`) | http://localhost:8081 · `/health/ready` · `/v3/api-docs` · `/swagger-ui/index.html` | Keycloak token (realm `yawar-dev`, role `donor`) |
-| API Gateway (`PROFILE=gateway` or `platform`) | http://localhost:8000 · `/api/v1/donors/**` · `/health/ready` ([api-gateway](api-gateway/README.md)) | Keycloak token (realm `yawar-dev`); 60 requests/minute per user |
+| ms-appointments (`PROFILE=platform`) | http://localhost:8082 · `/health/ready` · `/v3/api-docs` · database `appointments_db` (`APPOINTMENTS_DB_*`; an older PostgreSQL volume needs the one-off step in `deploy/local/.env.example`) | Keycloak token (realm `yawar-dev`, roles `donor`, `recruitment`, `administrator`) |
+| ms-cold-chain (`PROFILE="platform coldchain"`) | http://localhost:8083 · `/health/ready` · `/v3/api-docs` · TimescaleDB `localhost:5433` (`coldchain_db`), Kafka `localhost:29092` (`coldchain.readings`), Mosquitto `localhost:1883` (`yawar/coldchain/+/temp`, accounts `MQTT_*`, never anonymous) · the profile is not part of `platform` | Keycloak token (realm `yawar-dev`, role `logistics`); `TIMESCALE_ADMIN_PASSWORD`, `COLDCHAIN_DB_*`, `MQTT_*` in `.env` |
+| Cold-chain dashboard (`PROFILE="platform coldchain coldchain-grafana"`, YAW-244) | http://localhost:3001 (its own Grafana, dashboard "Yawar cold chain" provisioned from [deploy/grafana](deploy/grafana/README.md)) · read-only role `grafana_reader` on `coldchain_db` · not part of the default stack | `admin` / `GRAFANA_ADMIN_PASSWORD`; `GRAFANA_DB_PASSWORD` in `.env` |
+| API Gateway (`PROFILE=gateway` or `platform`) | http://localhost:8000 · `/api/v1/donors/**`, `/api/v1/donation-points/**`, `/api/v1/appointments/**` · `/health/ready` ([api-gateway](api-gateway/README.md)) | Keycloak token (realm `yawar-dev`); 60 requests/minute per user |
 | Redis 8 | `localhost:6379` (rate limiter state) | `REDIS_PASSWORD` |
 | Config Server (`PROFILE=platform`) | http://localhost:8888/config/ms-donors/dev · `POST /busrefresh` | read: `CONFIG_SERVER_USER` / `CONFIG_SERVER_PASSWORD` · refresh: `CONFIG_ADMIN_USER` / `CONFIG_ADMIN_PASSWORD` |
 | Grafana otel-lgtm | Grafana http://localhost:3000 (traces in Tempo, logs in Loki, metrics in Prometheus); OTLP gRPC `localhost:4317`, HTTP `localhost:4318` | none (anonymous admin, bound to 127.0.0.1) |

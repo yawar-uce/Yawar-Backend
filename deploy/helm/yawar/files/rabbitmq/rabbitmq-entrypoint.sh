@@ -1,0 +1,1 @@
+../../../../local/rabbitmq/rabbitmq-entrypoint.sh

@@ -1,0 +1,79 @@
+{{- if .Values.timescaledb.enabled }}
+{{- /* coldchain_db of ms-cold-chain on an in-cluster TimescaleDB (ADR-049): RDS has no TimescaleDB extension, so this
+       database never moves to RDS, whatever global.database says. Secret timescaledb-secrets: POSTGRES_PASSWORD (the
+       superuser, which stays in this pod), COLDCHAIN_DB_USER and COLDCHAIN_DB_PASSWORD (the owner role of the
+       database, the one ms-cold-chain uses). */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: timescaledb-init
+  labels: {{- include "yawar.labels" "timescaledb" | nindent 4 }}
+data:
+  10-create-coldchain-owner.sh: |
+    {{- .Files.Get "files/timescaledb/10-create-coldchain-owner.sh" | required "files/timescaledb is empty" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: timescaledb
+  labels: {{- include "yawar.labels" "timescaledb" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: timescaledb }
+  ports: [{ name: postgres, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: timescaledb
+  labels: {{- include "yawar.labels" "timescaledb" | nindent 4 }}
+spec:
+  serviceName: timescaledb
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: timescaledb }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "timescaledb" | nindent 8 }}
+      annotations:
+        checksum/init: {{ .Files.Get "files/timescaledb/10-create-coldchain-owner.sh" | sha256sum }}
+    spec:
+      {{- with include "yawar.placement" .Values.timescaledb }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70 }
+      containers:
+        - name: timescaledb
+          image: {{ .Values.timescaledb.image }}
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: timescaledb-secrets } }]
+          env:
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_DB, value: coldchain_db }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            # timescaledb-tune sizes the server from this, not from the memory of the node.
+            - { name: TS_TUNE_MEMORY, value: {{ .Values.timescaledb.tuneMemory | quote }} }
+            - { name: TS_TUNE_NUM_CPUS, value: {{ .Values.timescaledb.tuneCpus | quote }} }
+          # Over TCP, so the temporary init server never counts.
+          startupProbe: &ready
+            exec:
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U postgres -d coldchain_db"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe: *ready
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.timescaledb.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d/10-create-coldchain-owner.sh, subPath: 10-create-coldchain-owner.sh, readOnly: true }
+      volumes:
+        - name: init
+          configMap: { name: timescaledb-init, defaultMode: 0555 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.timescaledb.storage }} } }
+{{- end }}

@@ -6,7 +6,7 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
 | | qa | production |
 |---|---|---|
 | AWS Academy account | A | B |
-| Nodes | one `t3.large` + bastion (SSH only) | three `t3.large` + bastion, no nightly stop |
+| Nodes | one `t3.large` for the platform, one node per microservice + bastion (SSH only) | three `t3.large` for the platform, one node per microservice + bastion, no nightly stop |
 | Entry point | Elastic IP of the node | network load balancer (TCP 80/443) on the two workers, with the Elastic IP |
 | Approval | none | required reviewer of the GitHub environment |
 | Images | built from the commit (or kept if already in ECR) | the digests verified in qa, never rebuilt |

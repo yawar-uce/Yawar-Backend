@@ -66,8 +66,8 @@ run "single_node" {
     error_message = "no bastion; the node is kept running"
   }
   assert {
-    condition     = length(aws_ecr_repository.this) == 6 && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
-    error_message = "six immutable repositories yawar/*"
+    condition     = length(aws_ecr_repository.this) == 9 && contains(keys(aws_ecr_repository.this), "ms-appointments") && contains(keys(aws_ecr_repository.this), "ms-cold-chain") && contains(keys(aws_ecr_repository.this), "coldchain-simulator") && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
+    error_message = "nine immutable repositories yawar/*, ms-appointments, ms-cold-chain and coldchain-simulator among them"
   }
   assert {
     condition     = output.downloads_bucket == "yawar-qa-downloads-123456789012"
@@ -97,4 +97,25 @@ run "instances_over_the_lab_limit_are_refused" {
     instance_type = "t3.xlarge"
   }
   expect_failures = [var.instance_type]
+}
+
+run "one_node_per_service" {
+  command = plan
+
+  variables {
+    service_nodes = [{ name = "ms-donors", instance_type = "t3.medium" }]
+  }
+
+  assert {
+    condition     = length(aws_instance.node) == var.node_count + 1
+    error_message = "A service node must be added after the node_count nodes."
+  }
+  assert {
+    condition     = aws_instance.node[var.node_count].instance_type == "t3.medium"
+    error_message = "The service node takes its own instance type."
+  }
+  assert {
+    condition     = endswith(aws_instance.node[var.node_count].private_ip, ".${100 + var.node_count}")
+    error_message = "A service node takes an address of its own range."
+  }
 }

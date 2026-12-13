@@ -1,0 +1,22 @@
+{{- if .Values.networkPolicy.onlyFromYawar }}
+{{- $name := include "yawar-service.name" . }}
+# Only pods of the platform may call this service (internal services such as Eureka and the Config Server).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: yawar
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: yawar
+      ports:
+        - port: {{ .Values.containerPort }}
+{{- end }}
