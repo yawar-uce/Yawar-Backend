@@ -19,9 +19,11 @@ locals {
   public_cidrs  = [for i in range(var.availability_zones) : cidrsubnet(var.vpc_cidr, 8, 1 + i)]
   private_cidrs = var.private_nodes ? [for i in range(var.availability_zones) : cidrsubnet(var.vpc_cidr, 8, 11 + i)] : []
   # Node i goes to zone i % zones: the control plane in the first zone, the workers alternate.
-  node_cidrs       = var.private_nodes ? local.private_cidrs : local.public_cidrs
-  total_nodes      = var.node_count + length(var.service_nodes)
-  node_ips         = [for i in range(local.total_nodes) : cidrhost(local.node_cidrs[i % var.availability_zones], 10 + i)]
+  node_cidrs  = var.private_nodes ? local.private_cidrs : local.public_cidrs
+  total_nodes = var.node_count + length(var.service_nodes)
+  # Service nodes use a higher range: a host of the public subnet (the bastion) gets a random address, and one of the
+  # low ones was already taken in qa.
+  node_ips         = [for i in range(local.total_nodes) : cidrhost(local.node_cidrs[i % var.availability_zones], (i < var.node_count ? 10 : 100) + i)]
   control_plane_ip = local.node_ips[0]
 
   # Versions installed by templates/node.sh.tftpl.
