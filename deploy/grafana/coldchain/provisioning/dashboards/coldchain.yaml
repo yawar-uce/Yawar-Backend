@@ -1,0 +1,13 @@
+# Loads the cold-chain dashboard from files (YAW-244). The JSON is mounted at /var/lib/yawar-dashboards, in compose and in
+# Kubernetes; it cannot be edited in the UI (change the file).
+apiVersion: 1
+providers:
+  - name: yawar-coldchain
+    orgId: 1
+    folder: Yawar
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/yawar-dashboards

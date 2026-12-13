@@ -16,7 +16,9 @@ import org.springframework.stereotype.Repository;
 /**
  * The hypertable {@code reading}. One statement inserts the whole batch; {@code ON CONFLICT DO NOTHING} on the primary
  * key {@code (sensor_id, ts)} is the arbiter, so a reading that is already there (redelivery, replay, a duplicate
- * inside the batch) is neither an error nor a second row, and {@code RETURNING} reports only the new ones.
+ * inside the batch) is neither an error nor a second row, and {@code RETURNING} reports only the new ones. In the same
+ * transaction the newest of the stored readings of each registered fridge is kept in {@code fridge_last_reading} (YAW-244),
+ * so the dashboard reads one row per fridge instead of probing the hypertable.
  */
 @Repository
 class JdbcReadingStore implements ReadingStore {
@@ -26,6 +28,24 @@ class JdbcReadingStore implements ReadingStore {
             SELECT * FROM unnest(?::uuid[], ?::timestamptz[], ?::float8[])
             ON CONFLICT DO NOTHING
             RETURNING sensor_id, ts, temperature
+            """;
+
+    /**
+     * The newest new reading of each registered fridge becomes its last reading, unless the stored one is newer (a
+     * late or replayed reading never moves it back). Sorted by fridge so that two transactions touching the same fridges
+     * lock the rows in the same order. A reading of an unregistered sensor (policy STORE) has no row: it appears with
+     * the first reading after the fridge is registered.
+     */
+    private static final String LAST = """
+            INSERT INTO fridge_last_reading (fridge_id, ts, temperature)
+            SELECT l.fridge_id, l.ts, l.temperature
+            FROM (SELECT DISTINCT ON (u.fridge_id) u.fridge_id, u.ts, u.temperature
+                  FROM unnest(?::uuid[], ?::timestamptz[], ?::float8[]) AS u (fridge_id, ts, temperature)
+                  ORDER BY u.fridge_id, u.ts DESC) l
+            JOIN fridge f ON f.id = l.fridge_id
+            ORDER BY l.fridge_id
+            ON CONFLICT (fridge_id) DO UPDATE SET ts = EXCLUDED.ts, temperature = EXCLUDED.temperature
+            WHERE fridge_last_reading.ts < EXCLUDED.ts
             """;
 
     private final JdbcTemplate jdbc;
@@ -64,9 +84,30 @@ class JdbcReadingStore implements ReadingStore {
                                 rows.getTimestamp(2).toInstant(), rows.getDouble(3)));
                     }
                 }
+                if (!inserted.isEmpty()) {
+                    updateLastReadings(connection, inserted);
+                }
                 return inserted;
             }
         });
+    }
+
+    private static void updateLastReadings(java.sql.Connection connection, List<Reading> inserted) throws java.sql.SQLException {
+        UUID[] fridges = new UUID[inserted.size()];
+        Timestamp[] times = new Timestamp[inserted.size()];
+        Double[] temperatures = new Double[inserted.size()];
+        for (int i = 0; i < fridges.length; i++) {
+            Reading r = inserted.get(i);
+            fridges[i] = r.fridgeId();
+            times[i] = Timestamp.from(r.measuredAt());
+            temperatures[i] = r.temperature();
+        }
+        try (var statement = connection.prepareStatement(LAST)) {
+            statement.setArray(1, connection.createArrayOf("uuid", fridges));
+            statement.setArray(2, connection.createArrayOf("timestamptz", times));
+            statement.setArray(3, connection.createArrayOf("float8", temperatures));
+            statement.executeUpdate();
+        }
     }
 
     @Override

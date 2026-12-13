@@ -177,6 +177,11 @@ yawar:
       late-after: 15m
       lookback: 5m                  # looked at before the oldest new reading, to find where a run began (>= allowed-time)
       max-span: 1h                  # at most this much before the newest new reading; a late reading is read in [-1h-5m, +5m]
+    dashboard:
+      # A fridge whose last reading is older than this is silent (RF-31): NO_DATA, or still EXCURSION when one is open.
+      # ASSUMPTION: the documents say "3 intervals" and the interval is the sensor's own; the simulator reports every
+      # 5 s, so one minute is a dozen of them and survives a reconnect or a Kafka rebalance.
+      stale-after: ${COLDCHAIN_STALE_AFTER:60s}
     kafka:
       name: coldchain.readings      # key = fridgeId
       partitions: 6

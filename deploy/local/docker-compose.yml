@@ -5,6 +5,8 @@
 # `coldchain` (YAW-241: TimescaleDB, Kafka, Mosquitto and ms-cold-chain, which needs config-server and Eureka:
 # `make up PROFILE="platform coldchain"`; not part of `platform`, so that stays light),
 # `coldchain-simulator` (YAW-242: simulated fridge sensors, only on request: `make up PROFILE="platform coldchain coldchain-simulator"`),
+# `coldchain-grafana` (YAW-244: the cold-chain dashboard in its own Grafana on 127.0.0.1:3001, with a read-only database role;
+# `make up PROFILE="platform coldchain coldchain-grafana"`, deploy/grafana/README.md),
 # `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
 
 name: ${COMPOSE_PROJECT_NAME:-yawar}
@@ -655,6 +657,74 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
+
+  # ---- Cold-chain dashboard (YAW-244, ADR-049). Profile `coldchain-grafana`, on top of `coldchain`: nothing here starts by
+  # default. Its own Grafana (not the otel-lgtm one: that container is part of the default stack and is not recreated for
+  # this), provisioned from deploy/grafana/coldchain, reading coldchain_db through a READ-ONLY role.
+  # One-shot: creates or updates the role grafana_reader (deploy/local/timescaledb/grafana-reader.sh). It runs after
+  # ms-cold-chain is healthy, because the grants name the tables its migrations create; it is idempotent, so it also runs
+  # on a database that already existed (an init script would run only on an empty volume).
+  coldchain-grafana-reader:
+    profiles: ["coldchain-grafana"]
+    image: postgres:16-alpine
+    restart: "no"
+    mem_limit: 64m
+    entrypoint: ["sh", "/grafana-reader.sh"]
+    environment:
+      PGHOST: timescaledb
+      PGUSER: postgres
+      PGPASSWORD: ${TIMESCALE_ADMIN_PASSWORD:?set TIMESCALE_ADMIN_PASSWORD in deploy/local/.env (see .env.example)}
+      PGDATABASE: ${COLDCHAIN_DB_NAME:-coldchain_db}
+      # No ":?" here (nor for the Grafana password below): Compose interpolates every service, even one of a profile that is
+      # not active, so a required variable would make "make up" fail for an .env that predates this profile. The script
+      # refuses an empty password itself, so the service still fails at start, with the message.
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+    volumes:
+      - ./timescaledb/grafana-reader.sh:/grafana-reader.sh:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      ms-cold-chain:
+        condition: service_healthy
+
+  # Grafana of the cold chain: the data sources and the dashboard come from files, nobody has to click. Metrics (ingestion
+  # panels) come from the Prometheus of otel-lgtm, which must be running (it is part of the default stack).
+  grafana-coldchain:
+    profiles: ["coldchain-grafana"]
+    image: grafana/grafana:13.3.1      # the version bundled by otel-lgtm 0.41.1
+    restart: unless-stopped
+    mem_limit: 384m
+    # Grafana falls back to the password "admin" when none is given: refuse to start instead (see the note on the reader).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        [ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "set GRAFANA_ADMIN_PASSWORD in deploy/local/.env (see .env.example)" >&2; exit 1; }
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/yawar-dashboards/coldchain.json
+      # Read by the data source file ($COLDCHAIN_GRAFANA_DB_PASSWORD): the password of the read-only role.
+      COLDCHAIN_GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${GRAFANA_COLDCHAIN_PORT:-3001}:3000"
+    volumes:
+      - ../grafana/coldchain/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/coldchain/dashboards:/var/lib/yawar-dashboards:ro
+    depends_on:
+      coldchain-grafana-reader:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
 
   # Samba AD domain controller yawar.lab (YAW-30, ADR-042). Profile `ad`: `make up PROFILE=ad && make ad-seed && make ad-test`.
   # Keycloak (YAW-32) reaches it as ldaps://samba-ad:636 on the compose network; the lab CA is exported by `make ad-cert`.

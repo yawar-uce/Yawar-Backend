@@ -52,8 +52,10 @@ class SecurityConfig {
                         // list of a point and day.
                         .pathMatchers(HttpMethod.POST, "/api/v1/appointments/*/donation").hasRole("recruitment")
                         .pathMatchers(HttpMethod.GET, "/api/v1/appointments").hasRole("recruitment")
-                        // ms-cold-chain (ADR-049): fridges and readings are logistics data. A donor gets 403.
-                        .pathMatchers(HttpMethod.GET, "/api/v1/fridges", "/api/v1/fridges/*/readings")
+                        // ms-cold-chain (ADR-049): the fridges, their readings and the dashboard (summary, detail,
+                        // excursion history, YAW-244) are logistics data. A donor gets 403.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/fridges", "/api/v1/fridges/summary",
+                                "/api/v1/fridges/*", "/api/v1/fridges/*/readings", "/api/v1/fridges/*/excursions")
                         .hasRole("logistics")
                         .pathMatchers(HttpMethod.POST, "/api/v1/fridges").hasRole("logistics")
                         // Reached only by the circuit breaker's forward: (which does not pass through this

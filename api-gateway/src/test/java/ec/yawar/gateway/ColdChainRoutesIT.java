@@ -16,8 +16,8 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 /**
  * Routes and roles of ms-cold-chain at the gateway (ADR-049): the same rules as its SecurityConfig. Fridges and
- * readings are for the logistics role only. Every request that passes reaches the WireMock stand-in, which answers 200
- * to anything.
+ * readings, and the dashboard of YAW-244 (summary, detail, excursion history), are for the logistics role only.
+ * Every request that passes reaches the WireMock stand-in, which answers 200 to anything.
  */
 class ColdChainRoutesIT extends GatewayRedisITSupport {
 
@@ -66,6 +66,21 @@ class ColdChainRoutesIT extends GatewayRedisITSupport {
     }
 
     @Test
+    void dashboard_isForLogisticsOnly() {
+        String excursions = FRIDGES + "/" + ID + "/excursions?status=OPEN&page=0&size=20";
+        List<String> uris = List.of(FRIDGES + "/summary", FRIDGES + "/" + ID, excursions);
+        for (String uri : uris) {
+            passes(HttpMethod.GET, uri, "logistics");
+            for (String role : List.of("donor", "recruitment", "hospital", "administrator", "auditor")) {
+                denied(HttpMethod.GET, uri, role);
+            }
+            COLD_CHAIN.resetRequests();
+            call(HttpMethod.GET, uri, null).expectStatus().isUnauthorized();
+            COLD_CHAIN.verify(0, anyRequestedFor(anyUrl()));
+        }
+    }
+
+    @Test
     void aToken_withoutAnyRole_isDenied() {
         denied(HttpMethod.GET, FRIDGES);
     }
@@ -92,8 +107,10 @@ class ColdChainRoutesIT extends GatewayRedisITSupport {
     void pathsThatTheServiceDoesNotExpose_areDenied() {
         denied(HttpMethod.DELETE, FRIDGES + "/" + ID, "logistics");
         denied(HttpMethod.PUT, FRIDGES + "/" + ID, "logistics");
-        denied(HttpMethod.GET, FRIDGES + "/" + ID, "logistics");
+        denied(HttpMethod.POST, FRIDGES + "/summary", "logistics");
+        denied(HttpMethod.POST, FRIDGES + "/" + ID + "/excursions", "logistics");
         denied(HttpMethod.GET, FRIDGES + "/" + ID + "/readings/extra", "logistics");
+        denied(HttpMethod.GET, FRIDGES + "/" + ID + "/excursions/extra", "logistics");
     }
 
     @Test
