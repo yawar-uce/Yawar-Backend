@@ -43,11 +43,11 @@ check() { # <name> <deployments> <service> <running|stopped>
 
 without=$(replicas)
 [ -n "$without" ] || { echo "FAIL the chart does not render with the production values"; exit 1; }
-for s in config-server discovery-service api-gateway ms-donors web; do check "full chart" "$without" "$s" running; done
+for s in config-server discovery-service api-gateway ms-donors ms-appointments ms-cold-chain web; do check "full chart" "$without" "$s" running; done
 
 with=$(replicas "${part6[@]}")
 for s in config-server discovery-service api-gateway; do check "platform part" "$with" "$s" running; done
-for s in ms-donors web; do check "platform part" "$with" "$s" stopped; done
+for s in ms-donors ms-appointments ms-cold-chain web; do check "platform part" "$with" "$s" stopped; done
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "The platform part deploys only the platform services."
