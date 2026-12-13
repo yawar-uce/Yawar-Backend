@@ -190,8 +190,9 @@ Remove it with `helm -n yawar-qa uninstall yawar` (volumes and Secrets stay) or 
 ## Pending
 - The ClusterIssuer `letsencrypt-prod` and the Ingress controller come with the cluster (YAW-215, YAW-219).
 
-## One node per microservice (qa)
-`values-qa.yaml` gives ms-donors, ms-appointments and ms-cold-chain a `nodeSelector` and a toleration for
-`yawar.io/service`; TimescaleDB, Kafka, Mosquitto and the simulator share the cold-chain node, and everything else stays
-on the first node. Terraform creates the nodes (`service_nodes` of `infra/terraform/envs/qa`) and `node-deploy.sh` labels
-and taints them. production keeps ms-appointments and ms-cold-chain off.
+## One node per microservice
+`values-qa.yaml` and `values-prod.yaml` give ms-donors, ms-appointments and ms-cold-chain a `nodeSelector` and a
+toleration for `yawar.io/service`; TimescaleDB, Kafka and Mosquitto (and, in qa only, the simulator) share the cold-chain
+node, and everything else stays on the platform nodes. Terraform creates the nodes (`service_nodes` of
+`infra/terraform/envs/<environment>`: two `t3.medium` and one `t3.large`); the step "Join the service nodes" of
+`deploy.yml` lets them join, labels and taints them.
