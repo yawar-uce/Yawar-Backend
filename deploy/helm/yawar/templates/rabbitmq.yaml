@@ -1,12 +1,23 @@
 {{- $definitions := "" }}
 {{- if .Values.n8n.enabled }}
-{{- /* The queue of the n8n workflow and its binding (as deploy/n8n/setup.mjs declares them), loaded by the broker
-       itself: they exist whether or not n8n has started. */}}
+{{- /* The queues of the n8n workflows and their bindings (as deploy/n8n/setup.mjs declares them), loaded by the broker
+       itself: they exist whether or not n8n has started. n8n.donor-registered: the demo of ms-donors;
+       n8n.coldchain-alerts: the excursion alerts of ms-cold-chain (ADR-049). */}}
 {{- $vhost := printf "yawar-%s" (include "yawar.env" .) }}
 {{- $exchange := dict "name" "yawar.events" "vhost" $vhost "type" "topic" "durable" true "auto_delete" false "internal" false "arguments" (dict) }}
-{{- $queue := dict "name" "n8n.donor-registered" "vhost" $vhost "durable" true "auto_delete" false "arguments" (dict "x-queue-type" "quorum") }}
-{{- $binding := dict "source" "yawar.events" "vhost" $vhost "destination" "n8n.donor-registered" "destination_type" "queue" "routing_key" "donors.donor.registered" "arguments" (dict) }}
-{{- $definitions = dict "exchanges" (list $exchange) "queues" (list $queue) "bindings" (list $binding) | toJson }}
+{{- $queues := list }}
+{{- $bindings := list }}
+{{- range $queue, $keys := dict "n8n.donor-registered" (list "donors.donor.registered") "n8n.coldchain-alerts" (list "coldchain.excursion.started" "coldchain.excursion.closed") }}
+{{- $queues = append $queues (dict "name" $queue "vhost" $vhost "durable" true "auto_delete" false "arguments" (dict "x-queue-type" "quorum")) }}
+{{- range $key := $keys }}
+{{- $bindings = append $bindings (dict "source" "yawar.events" "vhost" $vhost "destination" $queue "destination_type" "queue" "routing_key" $key "arguments" (dict)) }}
+{{- end }}
+{{- end }}
+{{- /* A failed alert is nacked by the workflow; the broker redelivers it 5 times and then moves it to the .dlq queue
+       (as deploy/n8n/setup.mjs declares it: a policy, not queue arguments, so an existing queue is never refused). */}}
+{{- $queues = append $queues (dict "name" "n8n.coldchain-alerts.dlq" "vhost" $vhost "durable" true "auto_delete" false "arguments" (dict "x-queue-type" "quorum")) }}
+{{- $policy := dict "vhost" $vhost "name" "n8n-coldchain-alerts-delivery" "pattern" "^n8n\\.coldchain-alerts$" "apply-to" "queues" "priority" 0 "definition" (dict "delivery-limit" 5 "dead-letter-exchange" "" "dead-letter-routing-key" "n8n.coldchain-alerts.dlq") }}
+{{- $definitions = dict "exchanges" (list $exchange) "queues" $queues "bindings" $bindings "policies" (list $policy) | toJson }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap

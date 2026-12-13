@@ -19,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
  * The processor: one transaction per batch of records of {@code coldchain.readings}. Every reading is inserted with
  * the natural key as arbiter, so the batch can be delivered again (Kafka replay, offset not committed after a
  * failure) with no effect. A record that is not a valid reading is counted and skipped. Any other failure rolls the
- * batch back and propagates: the offsets are not committed and the batch is delivered again.
+ * batch back and propagates: the offsets are not committed and the batch is delivered again. The readings that were
+ * new are then handed to the excursion detection, in the same transaction.
  */
 @Service
 class ReadingProcessor implements ReadingProcessing {
@@ -31,15 +32,18 @@ class ReadingProcessor implements ReadingProcessing {
     private final ReadingStore store;
     private final UnknownFridgePolicy unknownFridgePolicy;
     private final ReadingMetrics metrics;
+    private final ExcursionDetection excursions;
     private final Clock clock;
 
     ReadingProcessor(ReadingCodec codec, ReadingLimits limits, ReadingStore store,
-            UnknownFridgePolicy unknownFridgePolicy, ReadingMetrics metrics, Clock clock) {
+            UnknownFridgePolicy unknownFridgePolicy, ReadingMetrics metrics, ExcursionDetection excursions,
+            Clock clock) {
         this.codec = codec;
         this.limits = limits;
         this.store = store;
         this.unknownFridgePolicy = unknownFridgePolicy;
         this.metrics = metrics;
+        this.excursions = excursions;
         this.clock = clock;
     }
 
@@ -68,6 +72,8 @@ class ReadingProcessor implements ReadingProcessing {
         List<Reading> inserted = store.insertNew(accepted);
         metrics.stored(inserted.size());
         metrics.duplicates(accepted.size() - inserted.size());
+        // Same transaction: the excursion rows and their outbox messages commit or roll back with the readings.
+        excursions.afterStored(inserted);
     }
 
     private List<Reading> applyUnknownFridgePolicy(List<Reading> readings) {

@@ -27,13 +27,14 @@ class ReadingProcessorTest {
     private static final Instant T0 = Instant.parse("2026-12-11T10:00:00Z");
     private final ReadingCodec codec = mock(ReadingCodec.class);
     private final ReadingStore store = mock(ReadingStore.class);
+    private final ExcursionDetection detection = mock(ExcursionDetection.class);
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private final ReadingLimits limits = new ReadingLimits(-80, 60, Duration.ofMinutes(5), Duration.ofDays(7));
     private final UUID known = UUID.randomUUID();
     private final UUID unknown = UUID.randomUUID();
 
     private ReadingProcessor processor(UnknownFridgePolicy policy) {
-        return new ReadingProcessor(codec, limits, store, policy, new ReadingMetrics(meters),
+        return new ReadingProcessor(codec, limits, store, policy, new ReadingMetrics(meters), detection,
                 java.time.Clock.fixed(T0.plusSeconds(60), java.time.ZoneOffset.UTC));
     }
 
@@ -66,6 +67,32 @@ class ReadingProcessorTest {
         assertThat(inserted()).containsExactly(a, b);
         assertThat(count("coldchain.readings.stored")).isEqualTo(1);
         assertThat(count("coldchain.readings.duplicates")).isEqualTo(1);
+    }
+
+    @Test
+    void onlyTheReadingsThatWereNewGoToTheExcursionDetection() {
+        Reading a = new Reading(known, T0, 4.0);
+        Reading b = new Reading(known, T0.plusSeconds(1), 9.0);
+        when(codec.decode(any(), any())).thenReturn(a, b);
+        when(store.registeredFridges(anyCollection())).thenReturn(Set.of(known));
+        when(store.insertNew(anyCollection())).thenReturn(List.of(b));
+
+        processor(UnknownFridgePolicy.STORE).process(List.of(raw(known, "a"), raw(known, "b")));
+
+        verify(detection).afterStored(List.of(b));
+    }
+
+    @Test
+    void aFailureOfTheDetectionPropagatesSoTheReadingsRollBackWithIt() {
+        Reading a = new Reading(known, T0, 4.0);
+        when(codec.decode(any(), any())).thenReturn(a);
+        when(store.registeredFridges(anyCollection())).thenReturn(Set.of(known));
+        when(store.insertNew(anyCollection())).thenReturn(List.of(a));
+        org.mockito.Mockito.doThrow(new IllegalStateException("outbox down")).when(detection).afterStored(any());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> processor(UnknownFridgePolicy.STORE).process(List.of(raw(known, "a"))))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

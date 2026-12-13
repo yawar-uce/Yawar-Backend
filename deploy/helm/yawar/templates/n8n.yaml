@@ -1,7 +1,7 @@
 {{- if .Values.n8n.enabled }}
 {{- $url := include "yawar.publicUrl" . }}
 {{- $files := dict }}
-{{- range $name := list "setup.mjs" "start.mjs" "check.mjs" "donor-registered.json" "nginx.conf" }}
+{{- range $name := list "setup.mjs" "start.mjs" "check.mjs" "donor-registered.json" "excursion-alerts.json" "nginx.conf" }}
 {{- $_ := set $files $name ($.Files.Get (printf "files/n8n/%s" $name) | required (printf "files/n8n/%s is missing" $name)) }}
 {{- end }}
 apiVersion: v1
@@ -90,6 +90,12 @@ spec:
             - { name: MAIL_FROM, value: {{ .Values.n8n.mailFrom | quote }} }
             - { name: MAIL_ADMIN, value: {{ .Values.n8n.adminEmail | quote }} }
             {{- end }}
+            # Cold-chain alerts by Telegram when this optional Secret exists (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID);
+            # without it they go by email.
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom: { secretKeyRef: { name: n8n-telegram, key: TELEGRAM_BOT_TOKEN, optional: true } }
+            - name: TELEGRAM_CHAT_ID
+              valueFrom: { secretKeyRef: { name: n8n-telegram, key: TELEGRAM_CHAT_ID, optional: true } }
             - { name: N8N_PATH, value: /n8n/ }
             - { name: N8N_EDITOR_BASE_URL, value: "{{ $url }}/n8n/" }
             - { name: WEBHOOK_URL, value: "{{ $url }}/n8n/" }

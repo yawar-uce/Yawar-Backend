@@ -61,6 +61,10 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
       properties:
         enable.idempotence: true
+        # kafka-clients 4.x defaults to 5. The ingestor publishes one reading at a time and waits for the ack (the MQTT
+        # message is acknowledged only after it), so lingering would add 5 ms to every reading and cap one replica at
+        # about 170 readings/s. 0 keeps the same semantics: synchronous, at-least-once, per-fridge order.
+        linger.ms: 0
         delivery.timeout.ms: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}
         request.timeout.ms: 4000
         max.block.ms: 3000          # a down broker fails the publish fast instead of hanging a virtual thread for 60 s
@@ -160,6 +164,19 @@ yawar:
       # could otherwise fill the table with invented fridges) or STORE (dev and the simulator, where a fridge may be
       # registered after its first readings). Always counted.
       unknown-fridge: ${COLDCHAIN_UNKNOWN_FRIDGE:DROP}
+    excursion:
+      # Two thresholds, on sensor time, from the first out-of-range reading of a run (ADR-049).
+      # alert-after: the excursion opens and the alert is raised. HU-14 wants the alert within 30 s of the reading
+      #   arriving, so the default is the first out-of-range reading; a positive value filters flapping sensors.
+      alert-after: 0s
+      # allowed-time: the excursion exceeds the allowed time (RF-30, HU-15): TemperatureExcursionDetected, units are
+      #   quarantined. ASSUMPTION: the documents name no value; 30 s keeps the value this service started with.
+      allowed-time: 30s
+      # A transition caused by a reading older than this when it is processed is published all the same, flagged
+      # detectedLate (alerts may be worded or suppressed, a quarantine never is).
+      late-after: 15m
+      lookback: 5m                  # looked at before the oldest new reading, to find where a run began (>= allowed-time)
+      max-span: 1h                  # at most this much before the newest new reading; a late reading is read in [-1h-5m, +5m]
     kafka:
       name: coldchain.readings      # key = fridgeId
       partitions: 6

@@ -22,6 +22,7 @@
         <springdoc.version>3.2.1</springdoc.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <archunit.version>1.5.1</archunit.version>
+        <json-schema-validator.version>3.0.9</json-schema-validator.version>
         <jacoco.version>0.8.16</jacoco.version>
         <!-- Not managed by the Spring Boot or Spring Integration BOMs: spring-integration-mqtt declares it optional at 1.2.5. -->
         <paho.version>1.2.5</paho.version>
@@ -168,6 +169,13 @@
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
             <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- 3.x is built on Jackson 3 (tools.jackson), like Spring Boot 4: used by the AsyncAPI payload contract test -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>${json-schema-validator.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- Runtime, not test: springdoc needs it at startup (YAML api-docs), and a test scope here would override the

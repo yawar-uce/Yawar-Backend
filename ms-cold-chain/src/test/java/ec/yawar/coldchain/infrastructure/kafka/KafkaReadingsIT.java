@@ -100,11 +100,13 @@ class KafkaReadingsIT {
     }
 
     @Test
-    void theProducerIsIdempotentAndWaitsForAllReplicas() {
+    void theProducerIsIdempotentWaitsForAllReplicasAndDoesNotLinger() {
         Map<String, Object> config = template.getProducerFactory().getConfigurationProperties();
 
         assertThat(config).containsEntry(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
-                .containsEntry(ProducerConfig.ACKS_CONFIG, "all");
+                .containsEntry(ProducerConfig.ACKS_CONFIG, "all")
+                // kafka-clients 4.x defaults to 5 ms, which caps a replica at about 170 readings/s (one send, one ack).
+                .containsEntry(ProducerConfig.LINGER_MS_CONFIG, "0");
     }
 
     @Test

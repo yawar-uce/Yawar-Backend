@@ -182,8 +182,8 @@ services:
       start_period: 5s
 
   # n8n demo workflow (YAW-218, profile `automation`): http://localhost:5678, login N8N_OWNER_EMAIL /
-  # N8N_OWNER_PASSWORD. DonorRegistered on RabbitMQ -> email to N8N_ADMIN_EMAIL in Mailpit (deploy/n8n/README.md).
-  # n8n-setup creates its queue and its read-only broker user, then exits.
+  # N8N_OWNER_PASSWORD. DonorRegistered on RabbitMQ -> email to N8N_ADMIN_EMAIL in Mailpit; excursions of ms-cold-chain ->
+  # Telegram or email (deploy/n8n/README.md). n8n-setup creates their queues and its read-only broker user, then exits.
   n8n-setup:
     profiles: ["automation"]
     image: n8nio/n8n:2.49.9
@@ -214,6 +214,9 @@ services:
       MAIL_HOST: mailpit
       MAIL_PORT: "1025"
       MAIL_ADMIN: ${N8N_ADMIN_EMAIL:-staff@yawar.lab}
+      # Cold-chain alerts go to this Telegram chat when both are set, by email (Mailpit) otherwise.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       N8N_SECURE_COOKIE: "false"            # plain HTTP on localhost
       N8N_PUBLIC_API_DISABLED: "true"
       N8N_DIAGNOSTICS_ENABLED: "false"
