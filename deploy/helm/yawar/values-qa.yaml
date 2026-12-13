@@ -1,4 +1,5 @@
-# qa (AWS account A, namespace yawar-qa): single-node cluster, test mailbox.
+# qa (AWS account A, namespace yawar-qa): test mailbox. One node for the platform and one per microservice (YAW-219,
+# infra/terraform/envs/qa): each service selects and tolerates the label and taint yawar.io/service of its node.
 global:
   env: qa
 discovery-service:
@@ -11,14 +12,28 @@ config-server:
 api-gateway:
   resources: { requests: { cpu: 50m } }
 ms-donors:
+  nodeSelector: { yawar.io/service: ms-donors }
+  tolerations: [{ key: yawar.io/service, value: ms-donors, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
 ms-appointments:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-appointments }
+  tolerations: [{ key: yawar.io/service, value: ms-appointments, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
-ms-cold-chain:            # the cold chain is off by default (YAW-241); these only apply once it is enabled
+ms-cold-chain:            # with its database and brokers on its own node
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
 timescaledb:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
 kafka:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
 postgres:
   resources: { requests: { cpu: 50m } }
@@ -42,3 +57,12 @@ n8n:                      # sends real email (Keycloak keeps Mailpit)
   resources: { requests: { cpu: 25m, memory: 448Mi } }
 ingress:
   tls: { enabled: true, clusterIssuer: letsencrypt-prod }
+mosquitto:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+coldchainSimulator:       # simulated fridge sensors, so the dashboard has data
+  enabled: true
+  allowQa: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]

@@ -33,3 +33,13 @@ app.kubernetes.io/part-of: yawar
 {{- define "yawar.dbParams" -}}
 {{- with .Values.global.database.sslMode }}?sslmode={{ . }}{{ end -}}
 {{- end -}}
+
+{{/* nodeSelector and tolerations of one component (a dedicated node). Argument: the values of the component. */}}
+{{- define "yawar.placement" -}}
+{{- with .nodeSelector }}
+nodeSelector: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .tolerations }}
+tolerations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}

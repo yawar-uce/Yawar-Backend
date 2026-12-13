@@ -19,6 +19,12 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/part-of: yawar
     spec:
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
       automountServiceAccountToken: false
       # Service links would define variables such as REDIS_PORT=tcp://... that the applications read.
       enableServiceLinks: false

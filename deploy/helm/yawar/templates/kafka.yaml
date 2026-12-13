@@ -25,6 +25,9 @@ spec:
     metadata:
       labels: {{- include "yawar.labels" "kafka" | nindent 8 }}
     spec:
+      {{- with include "yawar.placement" .Values.kafka }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 }
