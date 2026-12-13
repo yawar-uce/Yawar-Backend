@@ -3,3 +3,6 @@
 {{- if not .Values.keycloak.config.smtpSecret }}{{ fail "keycloak.config.smtpSecret is required in production" }}{{ end }}
 {{- if and .Values.n8n.enabled (not .Values.n8n.smtpSecret) }}{{ fail "n8n.smtpSecret is required in production" }}{{ end }}
 {{- end }}
+{{- if not .Values.postgres.enabled }}
+{{- if or (not .Values.global.database.host) (eq .Values.global.database.host "postgres") }}{{ fail "postgres.enabled=false needs global.database.host, the endpoint of RDS (--set global.database.host=<endpoint>)" }}{{ end }}
+{{- end }}

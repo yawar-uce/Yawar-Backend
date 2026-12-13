@@ -66,6 +66,11 @@ upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
+# Roles of ms-appointments and n8n on PostgreSQL (RDS mode, ADR-050): a Secret of their own, because postgres-secrets of an
+# existing cluster is never changed. In RDS mode the ms-appointments pod reads its login from this Secret (secretEnv of
+# values-rds.yaml), the same one the Job rds-bootstrap uses, whatever ms-appointments-secrets holds.
+appointments_db=$(keep postgres-services APPOINTMENTS_DB_PASSWORD "$(random)")
+n8n_db=$(keep postgres-services N8N_DB_PASSWORD "$(random)")
 rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
 redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
 config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
@@ -106,8 +111,12 @@ fi
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
   KEYCLOAK_DB_NAME keycloak KEYCLOAK_DB_USER keycloak KEYCLOAK_DB_PASSWORD "$keycloak_db"
+create postgres-services APPOINTMENTS_DB_NAME appointments_db APPOINTMENTS_DB_USER appointments_app \
+  APPOINTMENTS_DB_PASSWORD "$appointments_db" N8N_DB_NAME n8n N8N_DB_USER n8n_app N8N_DB_PASSWORD "$n8n_db"
 create rabbitmq-secrets RABBITMQ_DEFAULT_USER yawar RABBITMQ_DEFAULT_PASS "$rabbit"
 create redis-secrets REDIS_PASSWORD "$redis"
+# The Secret rds-master (RDS master login) is not made here: rds_refresh_master_secret in deploy/aws/node-lib.sh does it at
+# every deployment in RDS mode and at every db backup and restore, because RDS rotates that password.
 create keycloak-secrets KC_BOOTSTRAP_ADMIN_USERNAME admin KC_BOOTSTRAP_ADMIN_PASSWORD "$keycloak_admin"
 create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "$(random)"
 

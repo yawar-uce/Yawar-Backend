@@ -190,6 +190,20 @@ jobs:
             echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
 
+      # YAW-103 (ADR-050): where the database is. The outputs are null while rds_enabled is false (the default): then
+      # every value stays empty, nothing fails and the deployment is the one of today. No secret is read here: the ARN
+      # of the master secret is only a name; the node reads the secret itself.
+      - name: Read the RDS outputs
+        id: rds
+        if: ${{ env.MODE != 'terraform' }}
+        run: |
+          tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
+          for pair in address:rds_address master_secret_arn:rds_master_user_secret_arn master_username:rds_master_username \
+            master_password_parameter:rds_master_password_parameter engine_major_version:rds_engine_major_version; do
+            value=$(tf output -json "${pair#*:}" 2>/dev/null | jq -r '. // ""' || true)
+            echo "${pair%%:*}=$value" >> "$GITHUB_OUTPUT"
+          done
+
       # YAW-230: a custom domain must already point to every public IP, or Let's Encrypt cannot issue its certificate
       # and the site would stay without HTTPS. Stops before Helm with the exact DNS records to create.
       - name: Check the domain
@@ -292,16 +306,27 @@ jobs:
           aws ssm put-parameter --cli-input-json "file://$RUNNER_TEMP/input.json" >/dev/null
           rm "$RUNNER_TEMP/input.json"
 
+      # RDS_*: empty unless Terraform created the instance (rds_enabled), see "Read the RDS outputs". RDS_ALLOW_LEAVE_RDS is
+      # the variable of the GitHub environment that allows going back to the in-cluster PostgreSQL on purpose.
       - name: Deploy with Helm on the node
         if: ${{ env.MODE != 'terraform' }}
         env:
           TIMEOUT_S: "3000"
+          RDS_ADDRESS: ${{ steps.rds.outputs.address }}
+          RDS_MASTER_SECRET_ARN: ${{ steps.rds.outputs.master_secret_arn }}
+          RDS_MASTER_USERNAME: ${{ steps.rds.outputs.master_username }}
+          RDS_MASTER_PASSWORD_PARAMETER: ${{ steps.rds.outputs.master_password_parameter }}
+          RDS_ENGINE_MAJOR: ${{ steps.rds.outputs.engine_major_version }}
+          RDS_ALLOW_LEAVE_RDS: ${{ vars.RDS_ALLOW_LEAVE_RDS }}
         run: |
           deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-deploy.sh \
             "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}" \
             "REGISTRY=${{ steps.infra.outputs.ecr_registry }}" "IMAGE_TAG=${{ steps.images.outputs.tag }}" \
             "IMAGE_TAGS=${{ steps.images.outputs.tags }}" "HELM_EXTRA_ARGS=${{ steps.images.outputs.helm_extra }}" \
-            "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER"
+            "WEB_TAG=${{ steps.images.outputs.web }}" "AWS_REGION=$AWS_REGION" "INPUT_PARAMETER=$INPUT_PARAMETER" \
+            "RDS_ADDRESS=$RDS_ADDRESS" "RDS_MASTER_SECRET_ARN=$RDS_MASTER_SECRET_ARN" "RDS_MASTER_USERNAME=$RDS_MASTER_USERNAME" \
+            "RDS_MASTER_PASSWORD_PARAMETER=$RDS_MASTER_PASSWORD_PARAMETER" "RDS_ENGINE_MAJOR=$RDS_ENGINE_MAJOR" \
+            "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS"
 
       # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
       # the platform services is what `helm --wait` verifies.
