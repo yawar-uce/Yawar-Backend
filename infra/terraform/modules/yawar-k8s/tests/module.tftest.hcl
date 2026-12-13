@@ -114,4 +114,8 @@ run "one_node_per_service" {
     condition     = aws_instance.node[var.node_count].instance_type == "t3.medium"
     error_message = "The service node takes its own instance type."
   }
+  assert {
+    condition     = endswith(aws_instance.node[var.node_count].private_ip, ".${100 + var.node_count}")
+    error_message = "A service node takes an address of its own range."
+  }
 }
