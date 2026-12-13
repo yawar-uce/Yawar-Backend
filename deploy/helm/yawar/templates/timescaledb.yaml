@@ -37,6 +37,9 @@ spec:
       annotations:
         checksum/init: {{ .Files.Get "files/timescaledb/10-create-coldchain-owner.sh" | sha256sum }}
     spec:
+      {{- with include "yawar.placement" .Values.timescaledb }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70 }

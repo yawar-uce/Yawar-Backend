@@ -39,6 +39,9 @@ spec:
       annotations:
         checksum/config: {{ printf "%s%s" (.Files.Get "files/mosquitto/mosquitto.conf") (.Files.Get "files/mosquitto/mosquitto-entrypoint.sh") | sha256sum }}
     spec:
+      {{- with include "yawar.placement" .Values.mosquitto }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: { runAsNonRoot: true, runAsUser: 1883, runAsGroup: 1883, fsGroup: 1883 }

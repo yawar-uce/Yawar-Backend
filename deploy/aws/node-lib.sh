@@ -152,3 +152,37 @@ rds_deploy_guard() {
     fi
   fi
 }
+
+# Dedicated nodes (one per microservice). NODE_ROLES is "<private ip>=<service>,...". The join token in the bootstrap of the
+# control plane expires after 24 h, so it is made valid again for the workers that are still trying to join; then each node
+# gets the label and the taint yawar.io/service=<service>, which only the pods of that service select and tolerate.
+prepare_service_nodes() {
+  local roles=${NODE_ROLES:-} config=${KUBEADM_CONFIG:-/etc/kubernetes/kubeadm.yaml} pair ip service node token missing
+  [ -n "$roles" ] || return 0
+  local -a pairs
+  IFS=, read -ra pairs <<<"$roles"
+  missing=no
+  for pair in "${pairs[@]}"; do [ -n "$(node_by_ip "${pair%%=*}")" ] || missing=yes; done
+  if [ "$missing" = yes ]; then
+    token=$(sed -n 's/^ *- token: "\(.*\)"$/\1/p' "$config")
+    [ -n "$token" ] || { echo "no join token in $config" >&2; return 1; }
+    kubeadm token list -o jsonpath='{.token}{"\n"}' 2>/dev/null | grep -qxF "$token" || kubeadm token create "$token" --ttl 2h >/dev/null
+  fi
+  for pair in "${pairs[@]}"; do
+    ip=${pair%%=*} service=${pair#*=} node=
+    for _ in $(seq 1 "${NODE_JOIN_ATTEMPTS:-180}"); do
+      node=$(node_by_ip "$ip")
+      [ -n "$node" ] && break
+      sleep "${NODE_JOIN_WAIT_S:-10}"
+    done
+    [ -n "$node" ] || { echo "the node of $service ($ip) did not join: see /var/log/yawar-bootstrap.log on it" >&2; return 1; }
+    kubectl label node "$node" "yawar.io/service=$service" --overwrite >/dev/null
+    kubectl taint node "$node" "yawar.io/service=$service:NoSchedule" --overwrite >/dev/null
+    echo "node $node: $service"
+  done
+}
+
+node_by_ip() {
+  kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{" "}{.metadata.name}{"\n"}{end}' |
+    awk -v ip="$1" '$1 == ip {print $2}'
+}

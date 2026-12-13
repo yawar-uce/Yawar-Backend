@@ -67,3 +67,8 @@ output "nlb_listener_arns" {
 output "nlb_security_group_id" {
   value = one(aws_security_group.nlb[*].id)
 }
+
+output "node_roles" {
+  description = "\"<private ip>=<service>\" of every dedicated node, comma separated (node-deploy.sh labels and taints them)."
+  value       = join(",", [for i, n in var.service_nodes : "${local.node_ips[var.node_count + i]}=${n.name}"])
+}

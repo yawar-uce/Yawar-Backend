@@ -10,6 +10,7 @@
 #                        to rds_refresh_master_secret (node-lib.sh; required with RDS_ADDRESS: the deployment stops without one of them).
 #                        Empty: PostgreSQL stays in the cluster, but a release that already runs on RDS refuses the
 #                        deployment (rds_deploy_guard in node-lib.sh) unless RDS_ALLOW_LEAVE_RDS=yes.
+#      NODE_ROLES        optional "ip=service,...": the dedicated nodes (node-lib.sh)
 #      RDS_ENGINE_MAJOR  PostgreSQL major version of the instance (Terraform output): the image tag of the Job and of the tools
 #      INPUT_PARAMETER   SSM SecureString with a JSON object: CONFIG_GIT_TOKEN, SMTP_USER, SMTP_PASSWORD, ...
 #      REPO_URL, SRC_DIR, BOOTSTRAP_MARKER, HELM_EXTRA_ARGS: overrides for tests
@@ -34,6 +35,7 @@ git -C "$SRC_DIR" checkout -q --force "$GIT_SHA"
 
 # After a start of a stopped instance the API server needs a moment.
 for _ in $(seq 1 60); do kubectl get --raw=/readyz >/dev/null 2>&1 && break; sleep 10; done
+prepare_service_nodes || exit 1
 kubectl wait --for=condition=Ready nodes --all --timeout=10m >/dev/null
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=baseline app.kubernetes.io/part-of=yawar --overwrite >/dev/null
@@ -64,6 +66,7 @@ for pair in "${pairs[@]}"; do
   service=${pair%%=*} tag=${pair#*=}
   key=$service
   if [ "$service" = samba-ad ]; then key=sambaAd; fi
+  if [ "$service" = coldchain-simulator ]; then key=coldchainSimulator; fi
   tag_args+=(--set-string "$key.image.tag=$tag")
 done
 if ! helm upgrade --install yawar "$chart" -n "$NS" -f "$chart/values-$values.yaml" \
