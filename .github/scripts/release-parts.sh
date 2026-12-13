@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # First promotion to production in parts (YAW-29, docs/BRANCHING.md). The files that differ between origin/production and
-# origin/qa are grouped by microservice or function (the groups below: CI, Maven and docs, Terraform, api-gateway, ...) and
-# every group that production lacks something of is ONE part, however many files it has: a microservice is never split
-# between two pull requests. Every part is a PR from release/production-<n> whose files are identical to origin/qa. The
-# parts share no file of their own, so they can all be open at the same time and be merged in any order. The last part is
-# the normal PR qa -> production: it carries what is left (nothing, or a late fix of at most MAX_FILES files), runs the
-# full deployment and gets the tag.
+# origin/qa are grouped (the groups below) and every group that production lacks something of is ONE part, however many
+# files it has: a microservice is never split between two pull requests. The last group is not a branch: it is the normal
+# PR qa -> production, which carries it (and anything no other group takes), runs the full deployment and gets the tag.
+# Every other part is a PR from release/production-<n> whose files are identical to origin/qa. Those share no file of
+# their own, so they can all be open at the same time and be merged in any order; the PR from qa comes after them.
 #
 # A group keeps its number while the others are merged: the numbers are not counted on what production still lacks but on
 # a fixed commit, the one of production that merged the last of the SIZE_PARTS parts that were cut by size (40 to 50 files)
@@ -27,8 +26,8 @@
 #        release-parts.sh original-prs <n>       the pull requests to dev that part n brings, with their titles, by type
 #        release-parts.sh verify [head]          branch-guard: every file that differs from production is the one of qa,
 #                                                and qa has a successful deployment
-#        release-parts.sh check-size [head]      branch-guard of qa -> production: at most 50 files before the first release
-#                                                (the parts go first)
+#        release-parts.sh check-size [head]      branch-guard of qa -> production before the first release: only the files
+#                                                of the last group (the parts go first)
 #        release-parts.sh mode <sha>             "<full|verify|terraform|platform> <part|-> <pr|->" of a commit pushed to production
 #        release-parts.sh release-version <sha>  the version to tag: empty for the parts, next-version.sh for the last one
 #        release-parts.sh ci-scope <event> <base> <head> <head repo> <ref name> <sha>
@@ -49,7 +48,6 @@ set -euo pipefail
 
 QA=${QA_REF:-origin/qa}
 PRODUCTION=${PRODUCTION_REF:-origin/production}
-MAX_FILES=50
 SIZE_PARTS=${SIZE_PARTS:-3}
 CARRIED='.github/workflows/release-ci.yml .github/scripts/release-parts.sh'
 read -ra gh <<<"${GH:-gh}"
@@ -57,27 +55,22 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 die() { echo "::error::$*" >&2; exit 1; }
 
-# The parts, in order. index, key, what production deploys when the group is complete in it, name, path prefixes ('.' = the
-# files of the repository root, '*' = whatever is left). A group is one part.
+# The parts, in order: index, key, what production deploys when the part is complete, name, path prefixes ('.' = the files
+# of the repository root, '*' = whatever is left). The last row is the pull request qa -> production.
+TERRAFORM_PATHS='infra/'
+CHART_PATHS='deploy/aws/ deploy/helm/ deploy/keycloak/'
 groups() {
   printf '%s\t%s\t%s\t%s\t%s\n' \
-    1 ci none 'CI' '.github/' \
-    2 maven none 'root Maven, docs, load-tests, local stack and kind' '. .mvn/ docs/ load-tests/ deploy/local/ deploy/kind/ deploy/grafana/' \
-    3 terraform terraform 'Terraform' 'infra/' \
-    4 gateway none 'api-gateway' 'api-gateway/' \
-    5 services none 'config-server, discovery-service, e2e-tests, n8n and AD' 'config-server/ discovery-service/ e2e-tests/ deploy/n8n/ deploy/ad/' \
-    6 platform none 'yawar-platform' 'yawar-platform/' \
-    7 helm platform 'AWS scripts, Helm and Keycloak' 'deploy/aws/ deploy/helm/ deploy/keycloak/' \
-    8 donors none 'ms-donors' 'ms-donors/' \
-    9 appointments none 'ms-appointments' 'ms-appointments/' \
-    10 coldchain none 'ms-cold-chain' 'ms-cold-chain/ coldchain-simulator/' \
-    11 other none 'other files' '*'
+    1 base terraform 'CI, docs, local stack and infrastructure' ".github/ . .mvn/ docs/ load-tests/ deploy/local/ deploy/kind/ deploy/grafana/ $TERRAFORM_PATHS $CHART_PATHS" \
+    2 platform platform 'platform services' 'yawar-platform/ api-gateway/ config-server/ discovery-service/ e2e-tests/ deploy/n8n/ deploy/ad/' \
+    3 donors none 'ms-donors' 'ms-donors/' \
+    4 appointments none 'ms-appointments' 'ms-appointments/' \
+    5 coldchain none 'ms-cold-chain' 'ms-cold-chain/ coldchain-simulator/ *'
 }
+FINAL_GROUP=5
 
 # The code that the platform deployment runs: its images come from a qa run whose code is the one now in production.
 platform_code() { printf '%s\n' api-gateway config-server discovery-service yawar-platform; }
-
-group_prefixes() { groups | awk -F'\t' -v k="$1" '$2 == k {print $5}'; }
 
 changed() { git -c core.quotepath=off diff --name-only --no-renames "$PRODUCTION" "$QA" "$@"; }
 
@@ -130,8 +123,9 @@ carried() {
 }
 
 # PLAN: "<part>\t<group>\t<path>" for every file production lacks, M parts that were cut before this plan, N the last part
-# (the merge from qa), TOTAL files. A group is one part. Its number is M plus its place among the groups of the plan: the
-# ones that qa changed since the commit of plan_base, so it does not move when another part is merged first.
+# (the merge from qa, which carries FINAL_GROUP), TOTAL files. A group is one part. Its number is M plus its place among
+# the groups of the plan: the ones that qa changed since the commit of plan_base, so it does not move when another part is
+# merged first.
 PLAN=
 M=0
 N=0
@@ -146,10 +140,10 @@ load_plan() {
   planned=$({
     git -c core.quotepath=off diff --name-only --no-renames "$base" "$QA" | classify
     printf '%s\n' "$stream"
-  } | awk -F'\t' 'NF {print $1}' | sort -n -u)
+  } | awk -F'\t' -v last="$FINAL_GROUP" 'NF && $1 != last {print $1}' | sort -n -u)
   N=$((M + $(grep -c . <<<"$planned" || true) + 1))
-  PLAN=$(P=$planned awk -F'\t' -v m="$M" '
-    BEGIN { n = split(ENVIRON["P"], g, "\n"); for (i = 1; i <= n; i++) number[g[i]] = m + i }
+  PLAN=$(P=$planned awk -F'\t' -v m="$M" -v last="$FINAL_GROUP" -v n="$N" '
+    BEGIN { c = split(ENVIRON["P"], g, "\n"); for (i = 1; i <= c; i++) number[g[i]] = m + i; number[last] = n }
     NF { print number[$1] "\t" $1 "\t" $2 }' <<<"$stream")
 }
 
@@ -191,12 +185,16 @@ part_deploy() {
 # The numbers of the parts that production still lacks (the last one included).
 pending() { { awk -F'\t' 'NF {print $1}' <<<"$PLAN"; echo "$N"; } | sort -n -u; }
 
+final_topic() { # "qa → production: <name of the last group>, tag and Release"
+  echo "qa → production: $(groups | awk -F'\t' -v g="$FINAL_GROUP" '$1 == g {print $4}'), tag and Release"
+}
+
 list() {
   load_plan
   local n
   while read -r n; do
     if [ "$n" -ge "$N" ]; then
-      printf '%s\t%s\t%s\t%s\n' "$n" 0 full 'qa → production, tag and Release'
+      printf '%s\t%s\t%s\t%s\n' "$n" "$(own_files "$N" | grep -c . || true)" full "$(final_topic)"
     else
       printf '%s\t%s\t%s\t%s\n' "$n" "$(part_files "$n" | grep -c . || true)" "$(part_deploy "$n")" "$(part_topic "$n")"
     fi
@@ -221,7 +219,7 @@ is_part() { [[ ${1:-} =~ ^[1-9][0-9]*$ ]] && [ "$1" -lt "$N" ] && [ -n "$(own_fi
 
 title() {
   load_plan
-  if [ "${1:-}" = "$N" ]; then echo "🚀 release(production): part $N of $N — qa → production, tag and Release"; return; fi
+  if [ "${1:-}" = "$N" ]; then echo "🚀 release(production): part $N of $N — $(final_topic)"; return; fi
   is_part "${1:-}" || die "part ${1:-} is not one of the parts left: $(pending | paste -sd' ' -)"
   echo "🚀 release(production): part $1 of $N — $(part_topic "$1")"
 }
@@ -278,9 +276,10 @@ update() {
 # commits ("Merge pull request #<n> from <owner>/<branch>", with the title in the body); promotions and parts are left out.
 original_prs() {
   load_plan
-  is_part "${1:-}" || die "part ${1:-} is not one of the parts left: $(pending | paste -sd' ' -)"
+  [ "${1:-}" = "$N" ] || is_part "${1:-}" || die "part ${1:-} is not one of the parts left: $(pending | paste -sd' ' -)"
   local files merges f blob c commits="" m number title type
   files=$(own_files "$1")
+  [ -n "$files" ] || { echo "No pull request to dev changed these files."; return; }
   # Commits that changed a file of the part since the version of production.
   while IFS= read -r f; do
     blob=$(git rev-parse -q --verify "$PRODUCTION:$f" 2>/dev/null || true)
@@ -337,17 +336,18 @@ verify() {
   echo "qa deployment $run succeeded for $(git rev-parse --short "$QA")."
 }
 
-# The last part (qa -> production) is a normal PR, but before the first release it comes after the parts: it only has room
-# for a late fix.
+# The last part (qa -> production) is a normal PR, but before the first release it comes after the parts: it may only carry
+# the files of the last group (and what no other group takes).
 check_size() {
-  local head=${1:-HEAD} files
+  local head=${1:-HEAD} others
   if git tag --list 'v[0-9]*' | grep -q .; then
     echo "There is already a version tag: not the first promotion, no limit."
     return 0
   fi
-  files=$(git diff --name-only --no-renames "$PRODUCTION" "$head" | grep -c . || true)
-  [ "$files" -le "$MAX_FILES" ] || die "$files files of qa are not in production yet (the last part has room for $MAX_FILES): merge the parts first (make release-parts)."
-  echo "$files files: within the $MAX_FILES of the last part."
+  others=$(git -c core.quotepath=off diff --name-only --no-renames "$PRODUCTION" "$head" | classify |
+    awk -F'\t' -v g="$FINAL_GROUP" 'NF && $1 != g {print $2}')
+  [ -z "$others" ] || die "$(grep -c . <<<"$others") files of other parts are not in production yet: merge the parts first (make release-parts)."
+  echo "Only files of the last part: ready for the first release."
 }
 
 # The id of the successful qa deployment of the commit of qa; stops when there is none.
@@ -508,9 +508,9 @@ mode() { # <sha>
   read -r branch pr <<<"$line"
   files=$(pr_files "$pr")
   touches() { local p; for p in "$@"; do grep -q "^${p%/}/" <<<"$files" && return 0; done; return 1; }
-  # shellcheck disable=SC2046  # the prefixes are paths without spaces
-  if touches $(group_prefixes terraform) && git diff --quiet "$sha" "$QA" -- $(group_prefixes terraform); then kind=terraform; fi
-  mapfile -t platform < <(platform_code; group_prefixes helm | tr ' ' '\n')
+  # shellcheck disable=SC2086  # the prefixes are paths without spaces
+  if touches $TERRAFORM_PATHS && git diff --quiet "$sha" "$QA" -- $TERRAFORM_PATHS; then kind=terraform; fi
+  mapfile -t platform < <(platform_code; tr ' ' '\n' <<<"$CHART_PATHS")
   if touches "${platform[@]}" && git diff --quiet "$sha" "$QA" -- "${platform[@]}"; then kind=platform; fi
   echo "$kind ${branch##*-} $pr"
 }
@@ -519,8 +519,8 @@ mode() { # <sha>
 # services and their chart for the platform, the files of the part otherwise.
 verify_paths() { # <mode> <pr>
   case ${1:?usage: $0 verify-paths <mode> <pr>} in
-    terraform) group_prefixes terraform | tr ' ' '\n' ;;
-    platform) platform_code; group_prefixes helm | tr ' ' '\n' ;;
+    terraform) tr ' ' '\n' <<<"$TERRAFORM_PATHS" ;;
+    platform) platform_code; tr ' ' '\n' <<<"$CHART_PATHS" ;;
     *) pr_files "${2:?pr}" | sed 's/^/:(literal)/' ;;
   esac
 }

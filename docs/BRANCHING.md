@@ -15,31 +15,23 @@ feature/YAW-xx-name ──PR──▶ dev ──PR──▶ qa ──PR──▶
 
 Direct pushes, force pushes and deletion are blocked on the three branches.
 
-## First promotion to production, one part per microservice
+## First promotion to production, in five pull requests
 
-`production` is far behind `qa`, so the first promotion goes in several PRs: **one per microservice or function**,
-whatever its size. A microservice is never split between two PRs. The parts share no file of their own, so they are
-**all open at the same time and can be merged in any order**. There is one tag, `v1.0.0`, and one GitHub Release, both
-on the last part. Every part but the last comes from `release/production-<n>`; the last one is the normal PR
-`qa → production`, opened when the others are merged: it changes no file (or a late fix of at most 50), runs the full
-deployment and gets the tag.
+`production` is far behind `qa`, so the first promotion goes in five pull requests, grouped by function. A microservice
+is never split between two of them, whatever its size. There is one tag, `v1.0.0`, and one GitHub Release, both on the
+last one. The first four come from `release/production-<n>`; they share no file of their own, so they are **open at the
+same time and can be merged in any order** (each needs its own approval). The fifth is the normal PR `qa → production`,
+opened when the other four are merged: it carries the last group, runs the full deployment and gets the tag.
 
-The first three parts were cut by size (40 to 50 files) and are in production; the numbers go on from them. The parts
-are not fixed lists: every group below that `origin/production` lacks something of is a part.
+The first three parts were cut by size (40 to 50 files) and are in production; the numbers go on from them (4 to 8).
 
 | Order | Group | Files |
 |---|---|---|
-| 1 | CI: workflows and scripts | `.github/` |
-| 2 | root Maven, docs, load-tests, local stack and kind | root files, `.mvn/`, `docs/`, `load-tests/`, `deploy/local/`, `deploy/kind/`, `deploy/grafana/` |
-| 3 | Terraform | `infra/` |
-| 4 | api-gateway | `api-gateway/` |
-| 5 | config-server, discovery-service, e2e-tests, n8n and AD | their folders, `deploy/n8n/`, `deploy/ad/` |
-| 6 | yawar-platform | `yawar-platform/` |
-| 7 | AWS scripts, Helm and Keycloak | `deploy/aws/` (what runs on the node), `deploy/helm/`, `deploy/keycloak/` |
-| 8 | ms-donors | `ms-donors/` |
-| 9 | ms-appointments | `ms-appointments/` |
-| 10 | ms-cold-chain | `ms-cold-chain/`, `coldchain-simulator/` |
-| 11 | anything else | the rest |
+| 1 | CI, docs, local stack and infrastructure | `.github/`, root files, `.mvn/`, `docs/`, `load-tests/`, `deploy/local/`, `deploy/kind/`, `deploy/grafana/`, `infra/`, `deploy/aws/`, `deploy/helm/`, `deploy/keycloak/` |
+| 2 | platform services | `yawar-platform/`, `api-gateway/`, `config-server/`, `discovery-service/`, `e2e-tests/`, `deploy/n8n/`, `deploy/ad/` |
+| 3 | ms-donors | `ms-donors/` |
+| 4 | ms-appointments | `ms-appointments/` |
+| 5 (`qa → production`) | ms-cold-chain | `ms-cold-chain/`, `coldchain-simulator/`, and anything no other group takes |
 
 The groups live in `.github/scripts/release-parts.sh`. `make release-parts` lists the parts that are still to send,
 with their number of files, what each one deploys and its contents:
@@ -47,26 +39,19 @@ with their number of files, what each one deploys and its contents:
 ```
 Parts 1 to 3 were cut by size and are in production.
 part       files  deploys    contents
-4 of 14       14  verifies   CI
-...
-7 of 14       64  verifies   api-gateway
-...
-10 of 14      75  platform   AWS scripts, Helm and Keycloak
-11 of 14     146  verifies   ms-donors
-12 of 14     171  verifies   ms-appointments
-13 of 14     157  verifies   ms-cold-chain
-14 of 14       0  full + tag qa → production, tag and Release
+4 of 8       168  terraform  CI, docs, local stack and infrastructure
+5 of 8       186  platform   platform services
+6 of 8       147  verifies   ms-donors
+7 of 8       172  verifies   ms-appointments
+8 of 8       156  full + tag qa → production: ms-cold-chain, tag and Release
 ```
 
 **A group keeps its number while the others are merged.** The numbers are not counted on what production still lacks
-but on a fixed commit: the one of production that merged the last part cut by size. Merging part 12 before part 7
-changes neither number.
+but on a fixed commit: the one of production that merged the last part cut by size.
 
-**Every part carries the two files that test it** while production has older ones than qa:
+**Every branch part carries the two files that test it** while production has older ones than qa:
 `.github/workflows/release-ci.yml` and `.github/scripts/release-parts.sh`. A pull request is tested with the workflow
-and the script of its own merge commit, so without them a part would be tested by the previous plan. They are
-identical in every part (they are the ones of qa), so they never conflict; once one part is merged, the parts created
-afterwards no longer bring them.
+and the script of its own merge commit. They are identical in every part, so they never conflict.
 
 **Every part declares what production does with it:**
 
@@ -90,8 +75,8 @@ applies Terraform as part of the platform deployment.
   production has.
 - `branch-guard` accepts that branch only if **every file that differs from `production` is identical to the one in
   `origin/qa`** and `origin/qa` has a successful `deploy` run (qa); a part has no limit of files. It runs the script
-  of `origin/qa`, and there is no label, input or variable to skip it. The PR `qa → production` has room for at most
-  50 files while there is no version tag: the parts go first.
+  of `origin/qa`, and there is no label, input or variable to skip it. Before the first release the PR `qa → production` may only
+  carry the files of the last group: the other parts go first.
 - The PR of a part is tested by `release-ci.yml` (`ci.yml` handles dev, qa and pushes). It checks out the `origin/qa` commit
   the parts were cut from (the one with a successful qa deployment) and runs **only the tests of the code the part
   carries**, chosen by its files and not by its number (`release-parts.sh test-plan`), never the suite of other modules:

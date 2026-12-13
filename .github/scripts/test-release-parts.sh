@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests of release-parts.sh (YAW-29) in a throw-away repository with a fake gh:
-#   - the plan: the files that qa has and production lacks, one part per group (CI, Maven and docs, Terraform, api-gateway,
-#     ..., one per microservice) whatever its size, so a module is never split; the parts never share a file of their own or
-#     lose one; what each part deploys; the last part is the merge from qa;
+#   - the plan: the files that qa has and production lacks, one part per group (base and infrastructure, platform
+#     services, ms-donors, ms-appointments, ms-cold-chain) whatever its size, so a module is never split; the parts never
+#     share a file of their own or lose one; what each part deploys; the last group is the merge from qa;
 #   - the numbers: a group keeps its number when other parts are merged first, in any order, and they go on from the parts
 #     that were cut by size before this plan;
 #   - every part carries the workflow and the script that test it while production has older ones;
@@ -10,7 +10,7 @@
 #   - the pull requests to dev that a part brings, by type;
 #   - the guard passes with a part identical to qa, whatever its size, and fails when one file differs from qa, when a
 #     file is not in qa, when qa deleted a file the part keeps and when qa has no successful deployment; the pull request
-#     from qa has room for 50 files before the first release;
+#     from qa may only carry the files of the last group before the first release;
 #   - the deployment mode and the version: Terraform and the platform are deployed by the part that completes them,
 #     whichever it is; the parts are never tagged, the merge from qa gets v1.0.0;
 #   - what a part tests depends only on its files (test-plan), a job that does not apply is not created, and a part
@@ -118,27 +118,27 @@ own() { grep -vxF -e .github/scripts/release-parts.sh -e .github/workflows/relea
 # --- the plan: one part per group ---
 count_out=$("$parts" count)
 list_out=$("$parts" list)
-eq "ten groups make ten parts and the merge from qa" 11 "$(wc -l <<<"$list_out")"
-eq "the parts are numbered 1 to 11" "1,2,3,4,5,6,7,8,9,10,11" "$(cut -f1 <<<"$list_out" | paste -sd, -)"
-eq "the contents of the parts, in order" \
-  "CI|root Maven, docs, load-tests, local stack and kind|Terraform|api-gateway|config-server, discovery-service, e2e-tests, n8n and AD|yawar-platform|AWS scripts, Helm and Keycloak|ms-donors|ms-appointments|ms-cold-chain|qa → production, tag and Release" \
-  "$(cut -f4 <<<"$list_out" | paste -sd'|' -)"
-# CI has the two files that test a part as its own; every other part carries them on top of its group.
-eq "the size of each part: its group and the two files that test a part" "41,48,36,55,54,55,60,117,170,159,0" "$(cut -f2 <<<"$list_out" | paste -sd, -)"
-eq "a part can be bigger than 50 files: a microservice is not split" "117,170,159" "$(awk -F'\t' '$4 ~ /^ms-/ {print $2}' <<<"$list_out" | paste -sd, -)"
-eq "the table has a row per part" 11 "$(grep -cE '^[0-9]+ of 11 ' <<<"$count_out")"
+BASE='CI, docs, local stack and infrastructure'
+LAST='qa → production: ms-cold-chain, tag and Release'
+eq "four groups make four parts and the merge from qa" 5 "$(wc -l <<<"$list_out")"
+eq "the parts are numbered 1 to 5" "1,2,3,4,5" "$(cut -f1 <<<"$list_out" | paste -sd, -)"
+eq "the contents of the parts, in order" "$BASE|platform services|ms-donors|ms-appointments|$LAST" "$(cut -f4 <<<"$list_out" | paste -sd'|' -)"
+# The base part has the two files that test a part as its own; the other branches carry them on top of their group.
+eq "the size of each part" "179,160,117,170,157" "$(cut -f2 <<<"$list_out" | paste -sd, -)"
+eq "a part can be bigger than 50 files: a microservice is not split" "117,170" "$(awk -F'\t' '$1 < 5 && $4 ~ /^ms-/ {print $2}' <<<"$list_out" | paste -sd, -)"
+eq "the table has a row per part" 5 "$(grep -cE '^[0-9]+ of 5 ' <<<"$count_out")"
 eq "the table says that every part carries the files that test it" 1 "$(grep -c '^every part also carries: .github/workflows/release-ci.yml .github/scripts/release-parts.sh' <<<"$count_out")"
-eq "only Terraform and the platform deploy, the last part is the merge from qa" "3:terraform,7:platform,11:full" \
+eq "Terraform and the platform deploy, the last part is the merge from qa" "1:terraform,2:platform,5:full" \
   "$(awk -F'\t' '$3 != "verify" {printf "%s%s:%s", s, $1, $3; s = ","}' <<<"$list_out")"
-eq "the title of a part" "🚀 release(production): part 1 of 11 — CI" "$("$parts" title 1)"
-eq "the title of a microservice" "🚀 release(production): part 9 of 11 — ms-appointments" "$("$parts" title 9)"
-eq "the title of the last part" "🚀 release(production): part 11 of 11 — qa → production, tag and Release" "$("$parts" title 11)"
-no "there is no title for a part that does not exist" "$parts" title 12
+eq "the title of a part" "🚀 release(production): part 1 of 5 — $BASE" "$("$parts" title 1)"
+eq "the title of a microservice" "🚀 release(production): part 4 of 5 — ms-appointments" "$("$parts" title 4)"
+eq "the title of the last part" "🚀 release(production): part 5 of 5 — $LAST" "$("$parts" title 5)"
+no "there is no title for a part that does not exist" "$parts" title 6
 
-# Every part is a branch: its files are staged (and nothing else), the parts never share a file of their own and together
-# they are qa.
+# Every part but the last is a branch: its files are staged (and nothing else), the parts never share a file of their own
+# and together with the pull request from qa they are qa.
 : >"$tmp/all"
-for n in 1 2 3 4 5 6 7 8 9 10; do
+for n in 1 2 3 4; do
   "$parts" create "$n" >/dev/null
   eq "part $n stages as many files as the plan says" "$(awk -F'\t' -v n="$n" '$1 == n {print $2}' <<<"$list_out")" "$(size)"
   git diff --cached --name-only >"$tmp/part-$n"
@@ -151,15 +151,16 @@ done
 git diff --name-only qa production | sort >"$tmp/diff"
 sort "$tmp/all" >"$tmp/all-sorted"
 eq "the parts have no file of their own in common" 0 "$(uniq -d "$tmp/all-sorted" | wc -l)"
-eq "the parts carry every file that qa and production differ in, and nothing else" "" "$(comm -3 "$tmp/diff" "$tmp/all-sorted")"
-eq "all the CI is in part 1" "$(grep -c '^\.github/' "$tmp/diff") 0" "$(grep -c '^\.github/' "$tmp/part-1") $(cat "$tmp"/part-[2-9] "$tmp/part-10" | own /dev/stdin | grep -c '^\.github/' || true)"
-eq "Terraform is complete in the one part that deploys it" "34 34" \
-  "$(grep -c '^infra/' "$tmp/part-3") $(cat "$tmp"/part-[1-9] "$tmp/part-10" | grep -c '^infra/')"
+comm -23 "$tmp/diff" "$tmp/all-sorted" >"$tmp/part-5"
+eq "what no branch carries is what the pull request from qa brings: the cold chain and its simulator" "157 157" \
+  "$(wc -l <"$tmp/part-5") $(grep -cE '^(ms-cold-chain|coldchain-simulator)/' "$tmp/part-5")"
+eq "all the CI is in part 1" "$(grep -c '^\.github/' "$tmp/diff")" "$(grep -c '^\.github/' "$tmp/part-1")"
+eq "Terraform is complete in the one part that deploys it" "34" "$(grep -c '^infra/' "$tmp/part-1")"
 
 # A module or a folder is never split: it is in one part only.
 in_parts() { # <folder> -> how many parts have a file of it
   local n out=0
-  for n in 1 2 3 4 5 6 7 8 9 10; do if grep -q "^$1/" "$tmp/part-$n"; then out=$((out + 1)); fi; done
+  for n in 1 2 3 4 5; do if grep -q "^$1/" "$tmp/part-$n"; then out=$((out + 1)); fi; done
   echo "$out"
 }
 for module in api-gateway config-server discovery-service e2e-tests yawar-platform ms-donors ms-appointments ms-cold-chain \
@@ -167,8 +168,6 @@ for module in api-gateway config-server discovery-service e2e-tests yawar-platfo
   infra/terraform docs load-tests; do
   eq "$module is not split between parts" 1 "$(in_parts "$module")"
 done
-eq "ms-cold-chain and its simulator travel together" "$(grep -c '^ms-cold-chain/' "$tmp/diff") $(grep -c '^coldchain-simulator/' "$tmp/diff")" \
-  "$(grep -c '^ms-cold-chain/' "$tmp/part-10") $(grep -c '^coldchain-simulator/' "$tmp/part-10")"
 
 # --- what a part tests depends only on its files ---
 plan() { printf '%s\n' "$@" | "$parts" test-plan; }
@@ -217,7 +216,7 @@ done
 eq "why the load tests do not apply to a library" "library, it serves no traffic" "$(printf '%s\n' yawar-platform/pom.xml | "$parts" not-applicable)"
 eq "why e2e and load do not apply to the cold chain" "run by the cold chain job, on its own stack (see the other checks)" "$(printf '%s\n' ms-cold-chain/pom.xml | "$parts" not-applicable)"
 eq "why they do not apply to infrastructure code" "infrastructure code, covered by terraform test" "$(printf '%s\n' infra/terraform/main.tf | "$parts" not-applicable)"
-for n in 1 2 3 4 5 6 7 8 9 10; do
+for n in 1 2 3 4 5; do
   eq "part $n has at least one job with tests" "ok" "$("$parts" test-plan <"$tmp/part-$n" | jq -r 'if (.[0].kind != "none") then "ok" else "none" end')"
   eq "part $n runs the tests of every module it carries" "ok" \
     "$(m=$(grep -oE '^(api-gateway|config-server|discovery-service|yawar-platform|ms-donors|ms-appointments|ms-cold-chain|coldchain-simulator)/' "$tmp/part-$n" | tr -d / | sort -u | paste -sd, -); \
@@ -233,69 +232,66 @@ git commit -qm "$("$parts" title 1)"
 ok "the guard passes with a part identical to qa" "$parts" verify HEAD
 git switch -q production
 no "creating a part twice is refused" "$parts" create 1
-no "the last part is the merge from qa, not a branch" "$parts" create 11
+no "the last part is the merge from qa, not a branch" "$parts" create 5
 no "part 0 is not a branch" "$parts" create 0
-no "a part that does not exist is refused" "$parts" create 12
+no "a part that does not exist is refused" "$parts" create 6
 
 # --- the parts are merged in any order: the numbers do not move ---
-"$parts" create 9 >/dev/null
+"$parts" create 4 >/dev/null
 eq "a microservice of 168 files is one part" 170 "$(size)"
-git commit -qm "$("$parts" title 9)"
+git commit -qm "$("$parts" title 4)"
 ok "the guard passes with a part of more than 50 files" "$parts" verify HEAD
 git switch -q production
-git merge -q --no-ff release/production-9 -m "Merge pull request #19 from yawar-uce/release/production-9"
-eq "part 9 was merged first: the others keep their numbers" "1,2,3,4,5,6,7,8,10,11" "$("$parts" list | cut -f1 | paste -sd, -)"
-eq "the plan keeps its eleven parts" "🚀 release(production): part 4 of 11 — api-gateway" "$("$parts" title 4)"
-no "a part already in production is refused" "$parts" create 9
-no "a part already in production has no title" "$parts" title 9
+git merge -q --no-ff release/production-4 -m "Merge pull request #19 from yawar-uce/release/production-4"
+eq "part 4 was merged first: the others keep their numbers" "1,2,3,5" "$("$parts" list | cut -f1 | paste -sd, -)"
+eq "the plan keeps its five parts" "🚀 release(production): part 2 of 5 — platform services" "$("$parts" title 2)"
+no "a part already in production is refused" "$parts" create 4
+no "a part already in production has no title" "$parts" title 4
 git merge -q --no-ff release/production-1 -m "Merge pull request #11 from yawar-uce/release/production-1"
-eq "part 1 was merged after part 9" "2,3,4,5,6,7,8,10,11" "$("$parts" list | cut -f1 | paste -sd, -)"
-eq "production has the files that test a part: the next parts do not carry them" "46,34,53,52,53,58,115,157,0" "$("$parts" list | cut -f2 | paste -sd, -)"
+eq "part 1 was merged after part 4" "2,3,5" "$("$parts" list | cut -f1 | paste -sd, -)"
+eq "production has the files that test a part: the next parts do not carry them" "158,115,157" "$("$parts" list | cut -f2 | paste -sd, -)"
 eq "the table no longer says that the parts carry them" 0 "$("$parts" count | grep -c '^every part also carries' || true)"
 eq "the parts that are left add up to what production lacks" "$(git diff --name-only qa production | wc -l)" "$("$parts" list | awk -F'\t' '{s += $2} END {print s}')"
 
 "$parts" create 2 >/dev/null
-eq "part 2 has what the plan says after two parts are merged" 46 "$(size)"
+eq "part 2 has what the plan says after two parts are merged" 158 "$(size)"
 git commit -qm "$("$parts" title 2)"
 git switch -q production
 git merge -q --ff-only release/production-2
-eq "a part merged with rebase and merge is counted too" "3,4,5,6,7,8,10,11" "$("$parts" list | cut -f1 | paste -sd, -)"
+eq "a part merged with rebase and merge is counted too" "3,5" "$("$parts" list | cut -f1 | paste -sd, -)"
 
 "$parts" create 3 >/dev/null
-eq "part 3 removes what qa removed" "" "$(git ls-files infra/old.tf)"
-ok "the guard passes when the part deletes what qa deleted" "$parts" verify HEAD
 git commit -qm "$("$parts" title 3)"
+git switch -q production
 
 # --- update: qa changes after the part was cut; the branch follows it with one more commit, no rewriting ---
-git switch -q production
-"$parts" create 4 >/dev/null
-git commit -qm "$("$parts" title 4)"
+git switch -q release/production-3
 before=$(git rev-parse HEAD)
-eq "an up-to-date part has nothing to update" 0 "$("$parts" update 4 >/dev/null; git diff --cached --name-only | wc -l)"
+eq "an up-to-date part has nothing to update" 0 "$("$parts" update 3 >/dev/null; git diff --cached --name-only | wc -l)"
 git switch -q qa
-echo changed >api-gateway/f1.txt
-echo brand-new >api-gateway/brand-new.txt
+echo changed >ms-donors/f1.txt
+echo brand-new >ms-donors/brand-new.txt
 echo late-fix >.github/scripts/late-fix.sh
 git add -A && git commit -qm "qa changes after the part was cut"
-git switch -q release/production-4
-"$parts" update 4 >/dev/null
+git switch -q release/production-3
+"$parts" update 3 >/dev/null
 git commit -qm "update"
 ok "the updated part is identical to qa" "$parts" verify HEAD
 eq "the update is one more commit on top of the old head" "$before" "$(git rev-parse HEAD~1)"
-eq "the updated part is the part 4 of the new plan" "$("$parts" list | awk -F'\t' '$1 == 4 {print $2}')" "$(git diff --name-only production HEAD | wc -l)"
+eq "the updated part is the part 3 of the new plan" "$("$parts" list | awk -F'\t' '$1 == 3 {print $2}')" "$(git diff --name-only production HEAD | wc -l)"
 eq "the updated part has the new file of its group and not the one of another group" "1 0" \
-  "$(git diff --name-only production HEAD | grep -c '^api-gateway/brand-new.txt$') $(git diff --name-only production HEAD | grep -c '^\.github/' || true)"
-eq "a group that is in production again gets its number back when qa changes it" "1" "$("$parts" list | awk -F'\t' '$4 == "CI" {print $1}')"
-no "update only works on the branch of the part" "$parts" update 5
+  "$(git diff --name-only production HEAD | grep -c '^ms-donors/brand-new.txt$') $(git diff --name-only production HEAD | grep -c '^\.github/' || true)"
+eq "a group that is in production again gets its number back when qa changes it" "1" "$("$parts" list | awk -F'\t' -v b="$BASE" '$4 == b {print $1}')"
+no "update only works on the branch of the part" "$parts" update 2
 git switch -q qa
 git reset -q --hard HEAD~1
 git switch -q production
-git branch -q -D release/production-4
-git switch -q release/production-3
+git branch -q -D release/production-3
 
 # --- the guard ---
-echo other >infra/terraform/f1.txt
-git commit -qam "different from qa"
+git switch -q -c release/production-differs production
+mkdir -p ms-donors; echo other >ms-donors/f1.txt
+git add -A && git commit -qm "different from qa"
 no "the guard fails when a file differs from qa" "$parts" verify HEAD
 
 git switch -q production
@@ -305,28 +301,36 @@ git add -A && git commit -qm "file that qa does not have"
 no "the guard fails when a file is not in qa" "$parts" verify HEAD
 
 git switch -q production
-git switch -q -c release/production-keeps-deleted
-echo changed >infra/old.tf
-git add -A && git commit -qm "keeps a file that qa deleted, changed"
-no "the guard fails when qa deleted the file and the part changes it" "$parts" verify HEAD
-
-git switch -q production
 git switch -q -c release/production-big
-git diff --name-only --diff-filter=A production qa -- yawar-platform ms-donors | xargs git checkout qa --
-git commit -qm "168 files of two modules"
+git diff --name-only --diff-filter=A production qa -- ms-donors ms-cold-chain | xargs git checkout qa --
+git commit -qm "the files of two modules"
 ok "the guard has no limit of files for a part" "$parts" verify HEAD
 FAKE_QA_RUN= no "the guard fails without a successful qa deployment" "$parts" verify HEAD
 ok "the guard passes again with the deployment" "$parts" verify HEAD
 git switch -q production
 
-# The last part is a PR from qa: before the first release the parts go first, it only has room for a late fix.
-no "qa into production over 50 files is refused before the first release" "$parts" check-size qa
+# The last part is a PR from qa: before the first release it may only carry the files of the last group.
+no "qa into production is refused while other parts are not in production" "$parts" check-size qa
+git switch -q -c after-the-parts production
+git checkout -q qa -- ms-donors
+git commit -qm "the last branch part is in production"
+ok "qa into production passes when only the last group is left" env PRODUCTION_REF=after-the-parts "$parts" check-size qa
+git switch -q production
+git branch -q -D after-the-parts
 git tag -a v0.0.1 -m test qa
 ok "qa into production has no limit once there is a version" "$parts" check-size qa
 git tag -d v0.0.1 >/dev/null
 
+# --- the deletion that qa made goes up with its part ---
+git switch -q -c release/production-keeps-deleted production
+echo changed >infra/old.tf 2>/dev/null || { mkdir -p infra; echo changed >infra/old.tf; }
+git add -A && git commit -qm "keeps a file that qa deleted, changed" --allow-empty
+no "the guard fails when qa deleted the file and the part changes it" "$parts" verify HEAD
+git switch -q production
+
 # --- deployment mode and tag: files the part touches, from its pull request ---
 sha=$(git rev-parse qa) # a commit whose files are the ones of qa: every group in it is complete
+start=$(git rev-list --max-parents=0 production) # production before any part
 mode() { FAKE_PR_REFS=$1 FAKE_PR_FILES=$2 "$parts" mode "${3:-$sha}"; }
 eq "a part that completes Terraform applies it" "terraform 3 12" "$(mode 'release/production-3 12' $'infra/terraform/f1.txt\n.github/workflows/release-ci.yml')"
 eq "the part of the chart deploys the platform when the code of the platform is in production" "platform 7 13" "$(mode 'release/production-7 13' $'deploy/helm/f1.txt\ndeploy/keycloak/f1.txt')"
@@ -338,9 +342,9 @@ eq "ms-appointments and ms-cold-chain only verify" "verify 9 15,verify 10 15" \
   "$(mode 'release/production-9 15' 'ms-appointments/f1.txt'),$(mode 'release/production-10 15' $'ms-cold-chain/f1.txt\ncoldchain-simulator/f1.txt')"
 eq "a CI part only verifies" "verify 1 16" "$(mode 'release/production-1 16' '.github/scripts/f1.txt')"
 eq "a part that does not complete Terraform only verifies" "verify 2 17" \
-  "$(mode 'release/production-2 17' 'infra/terraform/f1.txt' "$(git rev-parse production)")"
+  "$(mode 'release/production-2 17' 'infra/terraform/f1.txt' "$start")"
 # The chart is merged before the services of the platform: nothing to deploy yet. The service that completes it deploys.
-git switch -q -c chart-first production
+git switch -q -c chart-first "$start"
 git checkout -q qa -- deploy/aws deploy/helm deploy/keycloak
 git commit -qm "the chart, before the platform services"
 eq "the chart merged before the platform code only verifies" "verify 7 18" "$(mode 'release/production-7 18' 'deploy/helm/f1.txt' "$(git rev-parse HEAD)")"
@@ -439,16 +443,16 @@ eq "release-ci.yml: the compose file is the one of the repository" "1 ok" \
 eq "release-ci.yml: the gate is the required check ci" "1 1" "$(count '  ci:' <"$rel") $(count 'needs: [scope, tests]' <"$rel")"
 eq "deploy.yml: the files of the part and the mode choose what qa run verifies them" "1 1" \
   "$(count 'release-parts.sh verify-paths verify "$PR"' <"$workflows/deploy.yml") $(count 'release-parts.sh verify-paths "$MODE" "$PR"' <"$workflows/deploy.yml")"
-eq "branch-guard.yml: any part number, and room for 50 files in the pull request from qa" "1 1" \
+eq "branch-guard.yml: any part number, and a check of the pull request from qa" "1 1" \
   "$(count '^release/production-[1-9][0-9]*$' <"$workflows/branch-guard.yml") $(count 'release-parts.sh" check-size HEAD' <"$workflows/branch-guard.yml")"
 
 # --- notes of the first release ---
 notes=$("$scripts/release-notes.sh" production v1.0.0)
-eq "the notes name the parts of the promotion" "### Promotion to production in 11 parts" "$(grep '^### Promotion' <<<"$notes")"
-eq "the notes list the merged parts and the last one" "4" "$(grep -c '^- Part [0-9]* of 11' <<<"$notes")"
-eq "the notes link the PR of a merged part" "- Part 1 of 11: CI, [#11](https://github.com/$GITHUB_REPOSITORY/pull/11)" "$(grep '^- Part 1 of' <<<"$notes")"
-eq "the notes list a part that was merged out of order" "- Part 9 of 11: ms-appointments, [#19](https://github.com/$GITHUB_REPOSITORY/pull/19)" "$(grep '^- Part 9 of' <<<"$notes")"
-eq "the notes end with the part of the tag" "- Part 11 of 11: qa → production, with the tag and the Release" "$(grep '^- Part 11 of' <<<"$notes")"
+eq "the notes name the parts of the promotion" "### Promotion to production in 5 parts" "$(grep '^### Promotion' <<<"$notes")"
+eq "the notes list the merged parts and the last one" "4" "$(grep -c '^- Part [0-9]* of 5' <<<"$notes")"
+eq "the notes link the PR of a merged part" "- Part 1 of 5: $BASE, [#11](https://github.com/$GITHUB_REPOSITORY/pull/11)" "$(grep '^- Part 1 of' <<<"$notes")"
+eq "the notes list a part that was merged out of order" "- Part 4 of 5: ms-appointments, [#19](https://github.com/$GITHUB_REPOSITORY/pull/19)" "$(grep '^- Part 4 of' <<<"$notes")"
+eq "the notes end with the part of the tag" "- Part 5 of 5: qa → production, with the tag and the Release" "$(grep '^- Part 5 of' <<<"$notes")"
 
 # --- the pull requests to dev that a part brings, and the parts that were cut by size before this plan ---
 git init -q -b main "$tmp/history"
@@ -489,7 +493,7 @@ promote 10
 git switch -q production
 export SIZE_PARTS=3
 list_out=$("$parts" list)
-eq "after three parts cut by size the plan goes on with one part per group" "4:CI,5:ms-donors,6:ms-appointments,7:qa → production, tag and Release" \
+eq "after three parts cut by size the plan goes on with one part per group" "4:$BASE,5:ms-donors,6:ms-appointments,7:$LAST" \
   "$(awk -F'\t' '{printf "%s%s:%s", s, $1, $4; s = ","}' <<<"$list_out")"
 eq "the table says which parts were cut by size" 1 "$("$parts" count | grep -c '^Parts 1 to 3 were cut by size and are in production.$')"
 eq "Terraform is in production: it is not a part" 0 "$(grep -c Terraform <<<"$list_out" || true)"
@@ -499,13 +503,14 @@ eq "ms-donors brings its three pull requests, by type" "**✨ Features**|- #2 �
 eq "the CI part brings only what production does not have: the fix, not the first workflow" "**🐛 Fixes**|- #6 🐛 fix(ci): retry the image pull (YAW-6)" \
   "$("$parts" original-prs 4 | grep . | paste -sd'|' -)"
 eq "ms-appointments brings its pull request" "**✨ Features**|- #7 ✨ feat(ms-appointments): booking (YAW-7)" "$("$parts" original-prs 6 | grep . | paste -sd'|' -)"
-no "the last part has no list of its own: it is the merge from qa" "$parts" original-prs 7
+eq "the last part has its list too: here no pull request changed the last group" "No pull request to dev changed these files." \
+  "$("$parts" original-prs 7 2>&1)"
 # A part of the new plan merged first (ms-appointments): CI and ms-donors keep their numbers.
 git switch -q -c release/production-6 production
 git checkout -q qa -- ms-appointments && git commit -qm "$("$parts" title 6)"
 git switch -q production
 git merge -q --no-ff release/production-6 -m "Merge pull request #11 from yawar-uce/release/production-6"
-eq "with a part of the plan merged the numbers still start after the parts cut by size" "4:CI,5:ms-donors,7:qa → production, tag and Release" \
+eq "with a part of the plan merged the numbers still start after the parts cut by size" "4:$BASE,5:ms-donors,7:$LAST" \
   "$("$parts" list | awk -F'\t' '{printf "%s%s:%s", s, $1, $4; s = ","}')"
 export SIZE_PARTS=0
 cd "$tmp/repo"
