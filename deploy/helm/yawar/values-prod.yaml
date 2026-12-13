@@ -9,6 +9,10 @@ ms-donors:
   replicaCount: 2
   env:
     TRACING_SAMPLING: "0.2"
+ms-appointments:
+  replicaCount: 2
+  env:
+    TRACING_SAMPLING: "0.2"
 keycloak:
   config:
     smtpSecret: keycloak-smtp             # deploy/keycloak/README.md, "Production email"

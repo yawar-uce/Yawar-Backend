@@ -102,6 +102,20 @@ spec:
             - { name: N8N_PERSONALIZATION_ENABLED, value: "false" }
             - { name: EXECUTIONS_DATA_MAX_AGE, value: "168" }
             - { name: GENERIC_TIMEZONE, value: America/Guayaquil }
+            {{- if eq .Values.n8n.database "postgres" }}
+            # Database n8n of global.database (RDS); its login comes from the Secret postgres-services.
+            - { name: DB_TYPE, value: postgresdb }
+            - { name: DB_POSTGRESDB_HOST, value: {{ .Values.global.database.host | quote }} }
+            - { name: DB_POSTGRESDB_PORT, value: {{ .Values.global.database.port | quote }} }
+            - { name: DB_POSTGRESDB_DATABASE, value: {{ .Values.global.database.names.n8n | quote }} }
+            {{- include "yawar.secretEnv" (list "DB_POSTGRESDB_USER" "postgres-services" "N8N_DB_USER") | nindent 12 }}
+            {{- include "yawar.secretEnv" (list "DB_POSTGRESDB_PASSWORD" "postgres-services" "N8N_DB_PASSWORD") | nindent 12 }}
+            {{- if .Values.global.database.sslMode }}
+            # RDS requires TLS (rds.force_ssl). The certificate chain is not verified, as with sslmode=require.
+            - { name: DB_POSTGRESDB_SSL_ENABLED, value: "true" }
+            - { name: DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED, value: "false" }
+            {{- end }}
+            {{- end }}
           # Imports the credentials and the workflow before the server starts.
           startupProbe:
             httpGet: { path: /healthz/readiness, port: 5678 }

@@ -12,6 +12,8 @@ api-gateway:
   resources: { requests: { cpu: 50m } }
 ms-donors:
   resources: { requests: { cpu: 50m } }
+ms-appointments:
+  resources: { requests: { cpu: 50m } }
 postgres:
   resources: { requests: { cpu: 50m } }
 rabbitmq:

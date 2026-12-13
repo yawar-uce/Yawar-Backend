@@ -11,11 +11,22 @@ import java.util.Map;
 /** The few Keycloak admin REST calls the tests need: a temporary client, users and their tokens. */
 final class KeycloakAdmin {
 
+    /** The admin token of the master realm lives about a minute; a run lasts longer, so it is renewed on demand. */
+    private static final long RENEW_MARGIN_MS = 15_000;
+
     private final E2eConfig config;
-    private final String adminToken;
+    private String adminToken;
+    private long adminTokenValidUntil;
 
     KeycloakAdmin(E2eConfig config) {
         this.config = config;
+        adminToken();    // fails early when the credentials are wrong
+    }
+
+    private synchronized String adminToken() {
+        if (adminToken != null && System.currentTimeMillis() < adminTokenValidUntil - RENEW_MARGIN_MS) {
+            return adminToken;
+        }
         Response res = given().baseUri(config.keycloakUrl()).contentType(ContentType.URLENC)
                 .formParam("grant_type", "password").formParam("client_id", "admin-cli")
                 .formParam("username", config.adminUser()).formParam("password", config.adminPassword())
@@ -24,12 +35,14 @@ final class KeycloakAdmin {
             throw new IllegalStateException("Keycloak admin login failed (" + res.statusCode() + ") at "
                     + config.keycloakUrl() + ": check KEYCLOAK_URL and the KEYCLOAK_ADMIN_* variables");
         }
-        this.adminToken = res.path("access_token");
+        adminToken = res.path("access_token");
+        adminTokenValidUntil = System.currentTimeMillis() + res.<Integer>path("expires_in") * 1000L;
+        return adminToken;
     }
 
     private io.restassured.specification.RequestSpecification admin() {
         return given().baseUri(config.keycloakUrl()).basePath("/admin/realms/" + config.realm())
-                .auth().oauth2(adminToken).contentType(ContentType.JSON);
+                .auth().oauth2(adminToken()).contentType(ContentType.JSON);
     }
 
     private static String idFromLocation(Response created, String what) {
@@ -105,7 +118,7 @@ final class KeycloakAdmin {
         user.put("username", email);
         user.put("email", email);
         user.put("firstName", "E2E");
-        user.put("lastName", "Prueba");
+        user.put("lastName", "Test");
         user.put("enabled", true);
         user.put("emailVerified", true);
         user.put("attributes", Map.of("privacy_consent", List.of("accepted")));
@@ -118,6 +131,21 @@ final class KeycloakAdmin {
         List<Map<String, Object>> roles = admin().get("/users/" + userId + "/role-mappings/realm")
                 .then().statusCode(200).extract().jsonPath().getList("$");
         admin().body(roles).delete("/users/" + userId + "/role-mappings/realm").then().statusCode(204);
+    }
+
+    /**
+     * Adds one realm role (for example {@code recruitment}) to the user, on top of the default roles. The role must
+     * exist in the realm file; the user is deleted at the end of the run, so nothing stays assigned.
+     */
+    void assignRealmRole(String userId, String roleName) {
+        Response role = admin().get("/roles/" + roleName);
+        if (role.statusCode() != 200) {
+            throw new IllegalStateException("Realm role '" + roleName + "' not found in realm " + config.realm() + " ("
+                    + role.statusCode() + "): run make keycloak-import");
+        }
+        Map<String, Object> representation = role.jsonPath().getMap("$");
+        admin().body(List.of(representation)).post("/users/" + userId + "/role-mappings/realm")
+                .then().statusCode(204);
     }
 
     void deleteUser(String id) {

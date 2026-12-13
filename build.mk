@@ -69,11 +69,11 @@ aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and d
 
 .PHONY: db-backup
 db-backup: ## Download an encrypted backup of the ENV databases to backups/ (asks for a passphrase)
-	@ENV=$(ENV) .github/scripts/db-backup.sh
+	@ENV=$(ENV) DB_MODE=$(DB_MODE) .github/scripts/db-backup.sh
 
 .PHONY: db-restore
 db-restore: ## REPLACE the ENV databases with the backup FILE=backups/<file>
-	@ENV=$(ENV) FILE=$(FILE) .github/scripts/db-restore.sh
+	@ENV=$(ENV) FILE=$(FILE) DB_MODE=$(DB_MODE) .github/scripts/db-restore.sh
 
 .PHONY: blood-key-export
 blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub secret (once)

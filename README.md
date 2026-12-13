@@ -117,7 +117,8 @@ Local credentials live in `deploy/local/.env` (git-ignored). Edit that file, nev
 | Mailpit | SMTP `localhost:1025`, UI http://localhost:8025 | none (accepts any SMTP auth) |
 | Eureka (`PROFILE=platform`) | dashboard http://localhost:8761 · registry `/eureka/apps` | `EUREKA_USER` / `EUREKA_PASSWORD` |
 | ms-donors (`PROFILE=platform`) | http://localhost:8081 · `/health/ready` · `/v3/api-docs` · `/swagger-ui/index.html` | Keycloak token (realm `yawar-dev`, role `donor`) |
-| API Gateway (`PROFILE=gateway` or `platform`) | http://localhost:8000 · `/api/v1/donors/**` · `/health/ready` ([api-gateway](api-gateway/README.md)) | Keycloak token (realm `yawar-dev`); 60 requests/minute per user |
+| ms-appointments (`PROFILE=platform`) | http://localhost:8082 · `/health/ready` · `/v3/api-docs` · database `appointments_db` (`APPOINTMENTS_DB_*`; an older PostgreSQL volume needs the one-off step in `deploy/local/.env.example`) | Keycloak token (realm `yawar-dev`, roles `donor`, `recruitment`, `administrator`) |
+| API Gateway (`PROFILE=gateway` or `platform`) | http://localhost:8000 · `/api/v1/donors/**`, `/api/v1/donation-points/**`, `/api/v1/appointments/**` · `/health/ready` ([api-gateway](api-gateway/README.md)) | Keycloak token (realm `yawar-dev`); 60 requests/minute per user |
 | Redis 8 | `localhost:6379` (rate limiter state) | `REDIS_PASSWORD` |
 | Config Server (`PROFILE=platform`) | http://localhost:8888/config/ms-donors/dev · `POST /busrefresh` | read: `CONFIG_SERVER_USER` / `CONFIG_SERVER_PASSWORD` · refresh: `CONFIG_ADMIN_USER` / `CONFIG_ADMIN_PASSWORD` |
 | Grafana otel-lgtm | Grafana http://localhost:3000 (traces in Tempo, logs in Loki, metrics in Prometheus); OTLP gRPC `localhost:4317`, HTTP `localhost:4318` | none (anonymous admin, bound to 127.0.0.1) |

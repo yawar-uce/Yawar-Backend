@@ -4,9 +4,30 @@ global:
   env: ""                 # qa | production: realm and RabbitMQ vhost yawar-<env>, config profile
   publicUrl: ""           # https://<host> of the web app, API (/api) and Keycloak (/auth)
   observability: true     # logs, traces and metrics in the cluster (see "observability"); false: nothing is exported
+  # RN-01, the minimum interval between two donations, is configured in two services that must agree (ADR-052): ms-donors
+  # decides eligibility (male and female) and the intake safety net of ms-appointments refuses a donation inside the
+  # interval. The safety net must never be longer than the shortest interval of ms-donors, so ms-appointments takes the
+  # male value, the shortest. Change them here, together: both services read these two values. ISO-8601, whole months.
+  minDonationInterval:
+    male: P3M
+    female: P4M
   image:
     registry: ""          # <account>.dkr.ecr.<region>.amazonaws.com
     tag: ""               # commit SHA
+  # Where the services find PostgreSQL (ADR-050). In global so the service subcharts can use it in their env templates.
+  # Default: the in-cluster Service "postgres". RDS: values-rds.yaml sets postgres.enabled=false and host=<endpoint>.
+  # Passwords are never values: they live in the Secrets (postgres-secrets, postgres-services, <service>-secrets).
+  database:
+    host: postgres
+    port: 5432
+    sslMode: ""           # sslmode of JDBC and libpq; "require" for RDS (rds.force_ssl=1); "" = driver default
+    # Names of the databases the chart builds URLs for (the same value feeds the RDS bootstrap Job). Keycloak's name is
+    # not here: its pod and the Job both read KEYCLOAK_DB_NAME of the Secret postgres-secrets.
+    names: { donors: donors_db, appointments: appointments_db, n8n: n8n }
+    # PostgreSQL major version of the server in RDS mode: the same number as engine_major_version of the Terraform module
+    # rds (node-deploy.sh sets it from the output). The RDS Job and make db-backup / db-restore use postgres:<this>-alpine,
+    # so psql and pg_dump are never older than the server. The in-cluster StatefulSet keeps using postgres.image.
+    engineMajor: "16"
 
 # ---- Services (shared chart yawar-service; env values are templates) ----
 config-server:
@@ -87,19 +108,48 @@ ms-donors:
     MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
     SWAGGER_UI_ENABLED: "false"
     LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    # RN-01 (yawar.donors.eligibility.min-interval.*). Coupled with YAWAR_APPOINTMENTS_INTAKE_MIN_INTERVAL of
+    # ms-appointments below: both come from global.minDonationInterval, so change that value, not these lines.
+    DONORS_MIN_INTERVAL_MALE: "{{ .Values.global.minDonationInterval.male }}"
+    DONORS_MIN_INTERVAL_FEMALE: "{{ .Values.global.minDonationInterval.female }}"
   envFromSecret: ms-donors-secrets
   resources:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
 
-# Under construction (YAW-237): not deployed, no image and no ECR repository while this is false. The build scripts
-# read this flag (build-images.sh --list); the last PR of the service adds its chart and removes the line.
 ms-appointments:
-  enabled: false
+  enabled: false                          # YAW-237: nothing is rendered until an environment sets it to true
+  image: { repository: yawar/ms-appointments }
+  containerPort: 8082
+  service: { port: 8082 }                 # reached only through the API Gateway
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    # Intake safety net of RN-01 (yawar.appointments.intake.min-interval). It is the shortest interval of ms-donors
+    # (the male one), never longer: it comes from the same global value as DONORS_MIN_INTERVAL_MALE above.
+    YAWAR_APPOINTMENTS_INTAKE_MIN_INTERVAL: "{{ .Values.global.minDonationInterval.male }}"
+  # APPOINTMENTS_DB_URL / _USER / _PASSWORD, RABBITMQ_*, CONFIG_SERVER_* and EUREKA_*; create-secrets.sh does not create it yet.
+  envFromSecret: ms-appointments-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
 
 # ---- Infrastructure (single instance each, in the cluster) ----
 postgres:
-  image: postgres:16-alpine
+  enabled: true           # false: PostgreSQL runs outside the cluster (RDS, values-rds.yaml); see global.database
+  image: postgres:16-alpine     # the in-cluster StatefulSet only (RDS mode: global.database.engineMajor)
   storage: 2Gi
   resources:
     requests: { cpu: 100m, memory: 256Mi }
@@ -141,6 +191,7 @@ n8n:                      # automation demo (YAW-218) at <publicUrl>/n8n/, login
   adminEmail: staff@yawar.lab   # recipient when smtpSecret is empty; empty = the sender address
   mailFrom: n8n@yawar.lab       # sender when smtpSecret is empty
   smtpSecret: ""                # Secret with MAIL_* (server, account, recipient: create-secrets.sh); empty = Mailpit
+  database: sqlite              # sqlite (volume) | postgres (database n8n of global.database, Secret postgres-services)
   deployId: ""                  # set by node-deploy.sh on every deployment; a new value restarts n8n
   resources:
     requests: { cpu: 100m, memory: 512Mi }   # about 500 MiB when idle

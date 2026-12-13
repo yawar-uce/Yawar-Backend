@@ -11,6 +11,8 @@ namespace per environment.
 |---|---|---|
 | `values-qa.yaml` | `yawar-qa` | realm and vhost `yawar-qa`, Mailpit for Keycloak, one replica of everything; n8n sends real email (Secret `n8n-smtp`) |
 | `values-prod.yaml` | `yawar-production` | realm and vhost `yawar-production`, 2 replicas of the gateway and ms-donors, real email: Keycloak from the Secret `keycloak-smtp` |
+| (all) `ms-appointments` | same namespace | `ms-appointments.enabled: false` in `values.yaml` (YAW-237): the Deployment is not rendered. Before enabling it, the cluster needs `appointments_db` and its owner role in PostgreSQL (the init script only runs on an empty volume) and the Secret `ms-appointments-secrets` (`APPOINTMENTS_DB_URL`, `_USER`, `_PASSWORD`, `RABBITMQ_*`, `CONFIG_SERVER_*`, `EUREKA_*`), which `create-secrets.sh` does not create yet |
+| `values-rds.yaml` | any | overlay, [RDS mode](#rds-mode) (ADR-050): no in-cluster PostgreSQL; the services, Keycloak and n8n use the RDS endpoint. Not used by default |
 | `values-kind.yaml` | `yawar-qa` (local) | on top of qa: local images, `http://localhost`, local configuration, no n8n, no observability |
 
 ## Required values
@@ -48,6 +50,8 @@ login when it is given).
 | `samba-ad-secrets` | AD administrator, `svc.keycloak` and `passwords.env` with the 10 staff passwords |
 | `config-server-secrets` | HTTP Basic users, broker credentials and `CONFIG_GIT_TOKEN` (environment variable of the script) |
 | `discovery-service-secrets`, `api-gateway-secrets`, `ms-donors-secrets` | credentials of each service; `ms-donors-secrets` also holds `DONORS_BLOOD_TYPE_KEY`, which encrypts the blood types (never change it: in qa and production it comes from the GitHub environment, see [docs/DEPLOYMENT.md](../../../docs/DEPLOYMENT.md#blood-type-key)), and `DONORS_KEYCLOAK_CLIENT_SECRET`, the secret of the Keycloak client `ms-donors`, also read by the realm config Job |
+| `postgres-services` | roles of ms-appointments and n8n on PostgreSQL (`APPOINTMENTS_DB_*`, `N8N_DB_*`), used by the RDS bootstrap Job, by n8n and, in RDS mode, by the ms-appointments pod (explicit `secretEnv`, so it cannot disagree with the Job) |
+| `rds-master` | RDS mode only: master `username` and `password`, refreshed on the node from Secrets Manager (`RDS_MASTER_SECRET_ARN`) or SSM by `rds_refresh_master_secret` (`deploy/aws/node-lib.sh`) at every deployment in RDS mode and at the start of every `make db-backup` / `make db-restore`, because RDS rotates the password |
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
@@ -78,6 +82,87 @@ stay empty; a Yawar dashboard is pending (YAW-92).
 Data is kept 72 hours (`observability.retention`; metrics also at most 1 GB) on a volume of 5 GiB. Requests: 640 MiB
 for `otel-collector` and 64 MiB for `alloy`; measured locally under 100 traces, logs and metric points per second:
 about 500 MiB and 40 MiB.
+
+## RDS mode
+Default: PostgreSQL is the in-cluster StatefulSet (`postgres.enabled: true`, `global.database.host: postgres`). With the
+overlay [`values-rds.yaml`](values-rds.yaml) the chart does not render it and uses Amazon RDS (ADR-050, Terraform module
+`infra/terraform/modules/rds`, off by default):
+
+```bash
+helm upgrade --install yawar deploy/helm/yawar -n yawar-qa -f deploy/helm/yawar/values-qa.yaml \
+  -f deploy/helm/yawar/values-rds.yaml --set-string global.database.host=<rds_address> ...
+```
+On the node, `deploy/aws/node-deploy.sh` does this when `RDS_ADDRESS` is set.
+
+| Where | Setting |
+|---|---|
+| Endpoint, port, TLS | `global.database.host`, `.port`, `.sslMode` (`require`); required, the chart fails without a host |
+| Database names | `global.database.names` (`donors_db`, `appointments_db`, `n8n`) feed both the URLs and the Job. Keycloak's name is `KEYCLOAK_DB_NAME` of `postgres-secrets`, read by the Keycloak pod and by the Job |
+| PostgreSQL version | `global.database.engineMajor` (default `16`), the same number as `engine_major_version` of the Terraform module (`node-deploy.sh` sets it from the output `rds_engine_major_version`). The Job and `make db-backup` / `db-restore` use `postgres:<engineMajor>-alpine`, so `psql` and `pg_dump` are never older than the server. Images are pinned by tag, not by digest, like every other image of the chart |
+| ms-donors, ms-appointments | `DONORS_DB_URL` and `APPOINTMENTS_DB_URL` built from those values in `values-rds.yaml`. User and password are explicit `secretEnv` variables (they win over `<service>-secrets`): ms-donors from `postgres-secrets`, ms-appointments from `postgres-services`, the Secrets the Job reads, so the pod and the Job cannot disagree |
+| Keycloak | `KC_DB_URL` from the same values (`?sslmode=...`); user, password and name from `postgres-secrets` |
+| n8n | `n8n.database: postgres`: `DB_POSTGRESDB_*` from the values and `postgres-services` (the same Secret and database name as the Job); its workflows move from the volume to the database (the demo workflow is imported again at start) |
+| Name `postgres` | a Service of type ExternalName to the endpoint, so URLs that still say `postgres:5432` keep working |
+
+**Databases and roles.** The Job `rds-bootstrap` (hook `pre-install,pre-upgrade`, idempotent) runs
+`files/rds/bootstrap-databases.sh` with the Secret `rds-master`: it creates one database and one owner role per service and
+sets each role's password from its Secret again (the Secrets are the source of truth). A service whose Secret has no
+password yet is skipped. Terraform never creates them: it cannot reach a private instance and would hold the passwords.
+Each session sets `log_min_error_statement = panic` and `log_statement = none` and uses terse errors, so a statement that
+fails (it contains the role's password) is neither logged by the server nor echoed by `psql`; if the master user may not
+set those parameters the Job prints a warning and goes on (ADR-050, open items). Nothing prints a password.
+Logs: `kubectl -n <ns> logs job/rds-bootstrap` (the Job is deleted when it succeeds).
+
+**RDS mode is sticky.** `deploy/aws/node-deploy.sh` refuses (non-zero, before any Secret or release is touched) a
+deployment without `RDS_ADDRESS` when the Service `postgres` of the namespace is already an ExternalName: it would render
+the in-cluster PostgreSQL on an empty volume while the data stays in RDS. The deliberate way back, after a `make
+db-backup`, is `RDS_ALLOW_LEAVE_RDS=yes`. With `RDS_ADDRESS` it also stops unless `RDS_MASTER_SECRET_ARN` or
+`RDS_MASTER_PASSWORD_PARAMETER` (and `RDS_MASTER_USERNAME`) gives the master login. Tested by
+`.github/scripts/test-rds-deploy-guard.sh` (fake kubectl).
+
+**ms-cold-chain.** `coldchain_db` is not on RDS (ADR-049/050); when ms-cold-chain is added it gets its own StatefulSet,
+independent of `postgres.enabled`. The chart has no TimescaleDB yet, so today `postgres.enabled: false` removes only this
+chart's PostgreSQL.
+
+**Moving an environment.** Switching a running environment from the in-cluster PostgreSQL to RDS needs a backup and a restore
+(`make db-backup ENV=qa`, then the chart in RDS mode, then `make db-restore ENV=qa DB_MODE=rds FILE=...`, see
+[Backup and restore](#backup-and-restore-with-rds)): the in-cluster volume is not copied.
+
+### Backup and restore with RDS
+Two layers, for different failures:
+
+| Layer | Covers | How |
+|---|---|---|
+| RDS automated backups (primary, V-13) | a bad deploy, a deleted row, a lost instance **in the same account** | daily snapshot plus transaction logs, `rds_backup_retention_days` (qa 1, production 7); point-in-time recovery to a **new** instance, see the [module README](../../../infra/terraform/modules/rds/README.md#restore-from-rds-backups) |
+| `make db-backup` / `make db-restore` (portable) | moving to another lab account, rehearsing a restore, a copy outside RDS | one `pg_dump -Fc` per database, encrypted with your passphrase |
+
+`DB_MODE=rds` (default `in-cluster`) makes both scripts work against RDS:
+
+```bash
+make db-backup  ENV=qa DB_MODE=rds                              # encrypted file in backups/
+make db-restore ENV=qa DB_MODE=rds FILE=backups/qa-<time>.tar.gpg
+```
+`make db-restore` prints the mode and the target host (the RDS endpoint, or `postgres-0` of the namespace) and asks you to
+type the environment name before it replaces anything.
+- The instance is private, so the node starts a short-lived Pod `yawar-db-tools` (`postgres:<engineMajor>-alpine`, the
+  version the chart recorded on the Service `postgres`; `DB_TOOLS_IMAGE` overrides) in the environment's namespace. First it
+  refreshes the Secret `rds-master` from Secrets Manager (or SSM), so a rotated master password does not break the run:
+  with no variables it asks RDS for the instance `yawar-<env>-postgres`. The Pod reads the login from that Secret by
+  reference, reaches RDS through the Service `postgres` with TLS and is deleted when the script ends. `pg_dumpall` is not used: RDS does not allow it, so
+  there is one custom-format dump per database (`donors_db`, `appointments_db`, `keycloak`, `n8n`); the internal database
+  `rdsadmin` is skipped. Roles are not dumped: the Job `rds-bootstrap` creates them from the Secrets.
+- **Where the dump goes.** Unchanged: the node encrypts the archive with GnuPG (AES-256, passphrase from an SSM
+  SecureString) and uploads it to the private, versioned downloads bucket in S3, then `make db-backup` downloads it to
+  `backups/` and deletes it from the bucket. S3 is available in the lab, the bucket already exists, only ciphertext
+  leaves the node, and nothing depends on RDS being reachable from outside. RDS snapshots cannot do this job: they
+  cannot be shared with another Academy account (the `aws/rds` key).
+- `make db-restore` stops the writers (the Deployments and the n8n StatefulSet), drops and recreates each database
+  with its owner (the master user must be a member of the owner role: `rds-bootstrap` does that, so deploy first),
+  restores, checks the row counts and the blood type key, and starts the writers again.
+- The cold chain database (`coldchain_db`, in-cluster TimescaleDB, ADR-049) is not on RDS and is not part of the RDS
+  dump; it needs its own dump once ms-cold-chain is in the chart.
+- Not run against a real RDS instance yet: the first rehearsal in a lab account must also check that `drop database`
+  and `create database ... owner` are allowed to the master user under AWS Academy.
 
 ## Realm config Job
 `keycloak-config` runs after every install and upgrade (Helm hook) with `IMPORT_CACHE_ENABLED=false`, imports

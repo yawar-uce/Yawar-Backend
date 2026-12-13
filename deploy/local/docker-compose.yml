@@ -1,6 +1,6 @@
 # Yawar local environment: shared infrastructure for development.
 # Use the Makefile at the repository root (`make up`, `make ps`, `make down`, `make reset`).
-# Optional profiles: `platform` (config-server, discovery-service, api-gateway, ms-donors; `make up PROFILE=platform`),
+# Optional profiles: `platform` (config-server, discovery-service, api-gateway, ms-donors, ms-appointments; `make up PROFILE=platform`),
 # `automation` (n8n, YAW-218: `make up PROFILE="platform automation"`, deploy/n8n/README.md),
 # `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
 
@@ -17,6 +17,10 @@ services:
       DONORS_DB_NAME: ${DONORS_DB_NAME}
       DONORS_DB_USER: ${DONORS_DB_USER}
       DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
+      # Optional: an .env created before YAW-237 has none of them and the init script then skips appointments_db.
+      APPOINTMENTS_DB_NAME: ${APPOINTMENTS_DB_NAME:-appointments_db}
+      APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
+      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:-}
       KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME}
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
@@ -333,6 +337,10 @@ services:
       DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
       DONORS_BLOOD_TYPE_KEY: ${DONORS_BLOOD_TYPE_KEY:?set DONORS_BLOOD_TYPE_KEY in deploy/local/.env (see .env.example)}
       DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env}
+      # RN-01 (ADR-052). Coupled with the intake safety net of ms-appointments, which takes DONORS_MIN_INTERVAL_MALE
+      # (the shortest) below: change both through these variables of deploy/local/.env.
+      DONORS_MIN_INTERVAL_MALE: ${DONORS_MIN_INTERVAL_MALE:-P3M}
+      DONORS_MIN_INTERVAL_FEMALE: ${DONORS_MIN_INTERVAL_FEMALE:-P4M}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
@@ -357,6 +365,56 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # ms-appointments (YAW-237). Uses appointments_db in the shared local PostgreSQL, like ms-donors. It has no Keycloak
+  # client of its own: it only validates the tokens of the users (issuer and audience yawar-api). The databases are
+  # created when the PostgreSQL volume is empty; on an older volume see the note at APPOINTMENTS_DB_* in .env.example.
+  ms-appointments:
+    profiles: ["platform"]
+    build:
+      context: ../..
+      dockerfile: ms-appointments/Dockerfile
+    image: yawar/ms-appointments:local
+    restart: unless-stopped
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      APPOINTMENTS_DB_URL: jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME:-appointments_db}
+      APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
+      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:?set APPOINTMENTS_DB_PASSWORD in deploy/local/.env (see .env.example)}
+      # Intake safety net of RN-01: never longer than the shortest interval of ms-donors, so it takes the same variable
+      # as the ms-donors male interval above (ADR-052).
+      YAWAR_APPOINTMENTS_INTAKE_MIN_INTERVAL: ${DONORS_MIN_INTERVAL_MALE:-P3M}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/yawar-dev
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/yawar-dev/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${APPOINTMENTS_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health/ready >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 20

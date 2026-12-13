@@ -28,3 +28,8 @@ app.kubernetes.io/part-of: yawar
   valueFrom:
     secretKeyRef: { name: {{ index . 1 }}, key: {{ index . 2 }} }
 {{- end -}}
+
+{{/* Query string of the JDBC URL of the database (empty by default): ?sslmode=require for RDS */}}
+{{- define "yawar.dbParams" -}}
+{{- with .Values.global.database.sslMode }}?sslmode={{ . }}{{ end -}}
+{{- end -}}

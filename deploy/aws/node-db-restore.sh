@@ -4,7 +4,9 @@
 # A wrong passphrase or a damaged file stop it before anything is touched; if it fails later, the services stay
 # stopped and running it again is safe.
 #
-# Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR
+# Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
+#      DB_MODE (in-cluster | rds, default in-cluster). With rds the databases and their owner roles must already exist
+#      (the Job rds-bootstrap of the chart) and the restore runs in a Pod inside the cluster against the RDS endpoint.
 set -euo pipefail
 export PATH=$PATH:/snap/bin
 : "${ENVIRONMENT:?}" "${BUCKET:?}" "${OBJECT:?}" "${PASSPHRASE_PARAMETER:?}"
@@ -23,19 +25,19 @@ finish() {
   elif [ "$status" -ne 0 ]; then
     start_writers || true
   fi
+  db_tools_stop
   rm -rf "$work"
 }
 trap finish EXIT
+db_tools_start
 
-pg() { # <command using $POSTGRES_USER>, stdin passed through
-  kubectl -n "$NS" exec -i postgres-0 -c postgres -- sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"
-}
+pg() { pg_exec "$1"; } # <command using $POSTGRES_USER>, stdin passed through
 sql() { pg "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $1 -tA"; } # <database>, statements on stdin
 
 start_writers() {
   local app
   for app in "${!replicas[@]}"; do
-    kubectl -n "$NS" scale deployment "$app" --replicas="${replicas[$app]}" >/dev/null
+    kubectl -n "$NS" scale "$(workload_kind "$app")" "$app" --replicas="${replicas[$app]}" >/dev/null
   done
 }
 
@@ -67,10 +69,10 @@ for db in "${!owners[@]}"; do
     app=ms-${db%_db}
     app=${app//_/-}
   fi
-  current=$(kubectl -n "$NS" get deployment "$app" --ignore-not-found -o 'jsonpath={.spec.replicas}')
+  current=$(kubectl -n "$NS" get "$(workload_kind "$app")" "$app" --ignore-not-found -o 'jsonpath={.spec.replicas}')
   [ -z "$current" ] && continue
   replicas[$app]=$current
-  kubectl -n "$NS" scale deployment "$app" --replicas=0 >/dev/null
+  kubectl -n "$NS" scale "$(workload_kind "$app")" "$app" --replicas=0 >/dev/null
   echo "stopped $app"
 done
 
@@ -105,7 +107,7 @@ kubectl -n "$NS" patch secret keycloak-secrets --type merge --patch-file "$work/
 replacing=no
 start_writers
 for app in "${!replicas[@]}"; do
-  kubectl -n "$NS" rollout status "deployment/$app" --timeout=10m >/dev/null
+  kubectl -n "$NS" rollout status "$(workload_kind "$app")/$app" --timeout=10m >/dev/null
   echo "started $app"
 done
 

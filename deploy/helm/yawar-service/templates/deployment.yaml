@@ -34,11 +34,18 @@ spec:
             - secretRef:
                 name: {{ . }}
           {{- end }}
-          {{- with .Values.env }}
+          {{- if or .Values.env .Values.secretEnv }}
           env:
-            {{- range $key, $value := . }}
+            {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ tpl (toString $value) $ | quote }}
+            {{- end }}
+            {{- range $key, $ref := .Values.secretEnv }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ref.secret | quote }}
+                  key: {{ $ref.key | quote }}
             {{- end }}
           {{- end }}
           startupProbe:
