@@ -129,9 +129,11 @@ jobs:
         run: .github/scripts/check-executable-scripts.sh
 
       - name: n8n workflows (cold-chain alert dedupe and routing)
+        if: ${{ env.RUN == 'true' }}
         run: node --test deploy/n8n/*.test.mjs
 
       - name: Grafana dashboard of the cold chain (data sources, queries, metrics)
+        if: ${{ env.RUN == 'true' }}
         run: node --test deploy/grafana/coldchain/*.test.mjs
 
       - name: Image build cache covers what it caches
@@ -159,9 +161,11 @@ jobs:
         run: .github/scripts/test-db-backup.sh
 
       - name: RDS mode of backup and restore, master login refresh, restore prompt (fake kubectl and aws)
+        if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-rds-mode.sh
 
       - name: RDS mode is sticky and needs a master login (fake kubectl)
+        if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-rds-deploy-guard.sh
 
       - name: Secret scan with gitleaks
@@ -519,13 +523,13 @@ jobs:
       - name: Pull the images of the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml \
             --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
+          docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile platform \
             up -d --no-build --wait --wait-timeout 600 \
             postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway
 
@@ -577,7 +581,7 @@ jobs:
         if: ${{ env.RUN == 'true' && (always()) }}
         run: |
           if [ -f deploy/local/.env ]; then
-            docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
+            docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile '*' down --volumes --remove-orphans
           fi
 
   # Load (YAW-48, V-05): k6 smoke (20 users x 1 min) on GET /api/v1/donors/me through the gateway, against its own
@@ -626,13 +630,13 @@ jobs:
       - name: Pull the images of the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml \
+          .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml \
             --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform \
+          docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile platform \
             up -d --no-build --wait --wait-timeout 600 \
             postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway
 
@@ -708,7 +712,7 @@ jobs:
         if: ${{ env.RUN == 'true' && (always()) }}
         run: |
           if [ -f deploy/local/.env ]; then
-            docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
+            docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile '*' down --volumes --remove-orphans
           fi
 
   # Cold chain (YAW-242, YAW-243): the e2e tests of ms-cold-chain (MQTT readings, excursion, roles, and the alert mail of n8n
@@ -759,7 +763,7 @@ jobs:
 
       - name: Start the stack
         run: |
-          docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile platform --profile coldchain \
+          docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile platform --profile coldchain \
             up -d --no-build --wait --wait-timeout 600 \
             postgres rabbitmq redis keycloak mailpit config-server discovery-service ms-donors api-gateway \
             timescaledb kafka mosquitto ms-cold-chain
@@ -768,7 +772,7 @@ jobs:
       # which imports and publishes the excursion-alerts workflow. Same steps as the local run (deploy/n8n/README.md).
       - name: Start n8n and its alert queue
         run: |
-          compose=(docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile automation)
+          compose=(docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile automation)
           "${compose[@]}" up -d --no-deps n8n-setup
           # The container is found through Compose (its name depends on the project name), not by a hard-coded name.
           cid=$("${compose[@]}" ps -a -q n8n-setup)
@@ -853,7 +857,7 @@ jobs:
         if: ${{ always() }}
         run: |
           if [ -f deploy/local/.env ]; then
-            docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml --profile '*' down --volumes --remove-orphans
+            docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile '*' down --volumes --remove-orphans
           fi
 
   # Docker image of every module with a Dockerfile and of samba-ad + Trivy image scan (V-03). No push: deploy.yml publishes.

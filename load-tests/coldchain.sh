@@ -28,7 +28,7 @@ ENV_FILE=${ENV_FILE:-deploy/local/.env}
 if [ -n "${COMPOSE:-}" ]; then
   read -r -a compose <<<"$COMPOSE"
 else
-  compose=(docker compose --env-file "$ENV_FILE" -f deploy/local/docker-compose.yml)
+  compose=(docker compose --env-file "$ENV_FILE" -f deploy/local/compose.yaml)
 fi
 set -a
 # shellcheck disable=SC1090

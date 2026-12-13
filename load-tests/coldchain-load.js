@@ -11,7 +11,7 @@
 // KEYCLOAK_ADMIN_USER / KEYCLOAK_ADMIN_PASSWORD (setup creates and teardown deletes a client and the users), VUS, DURATION
 // (time at full load), FLEET (fridges the users read, default 50, SHORT 10), SHORT.
 //
-// The limits: p95 < 1.5 s, below the gateway's own cut at 2 s (RNF-05, a call over it is answered 503 and counted as an
+// The limits: p95 < 1.5 s, below the gateway's own cut at 2 s (RNF-05, a call over it is answered 504 and counted as an
 // error, and the p95 is read from the answers that did arrive, so a limit of 2 s would be met by a service whose answers all
 // come just before the cut); the same limit as the stress script. Errors (anything but 200 or the bulkhead's 503) < 1 %; the bulkhead's 503 (load shedding, Retry-After 1) is not an error but is counted and may not
 // exceed 5 % of the requests: more than that means the route is undersized for this load.

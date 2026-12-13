@@ -122,8 +122,9 @@ class DonationPointController {
     @PutMapping("/{id}")
     @Operation(operationId = "updateDonationPoint", summary = "Edit or close a donation point (recruitment, administrator)",
             description = "Replaces the editable data and regenerates the free future slots: slots with bookings are "
-                    + "kept, so existing appointments are honoured. With `status` CLOSED the point is closed for good "
-                    + "and no longer offered. When the point is already CLOSED and the request says CLOSED, the body is "
+                    + "kept, so an edit honours the existing appointments. With `status` CLOSED the point is closed "
+                    + "for good and no longer offered, and every future BOOKED appointment of the point is cancelled "
+                    + "with `cancelReason` POINT_CLOSED (the donor sees it in `GET /appointments/me`). When the point is already CLOSED and the request says CLOSED, the body is "
                     + "ignored and 200 is returned with the point as it is, whatever `If-Match` says. Send the ETag of "
                     + "the last read in `If-Match`; only the strong single form `\"<version>\"` matches (`*`, weak "
                     + "validators and lists answer 412).")

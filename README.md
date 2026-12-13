@@ -96,7 +96,7 @@ Each session: Start Lab, `make aws-secrets ENV=qa|production`, merge. Details: [
 
 ## Local environment
 
-Shared infrastructure for development, defined in [deploy/local/docker-compose.yml](deploy/local/docker-compose.yml).
+Shared infrastructure for development, defined in [deploy/local/compose.yaml](deploy/local/compose.yaml).
 
 **Requirements:** Docker (Docker Desktop with WSL integration on Windows), GNU make, bash.
 

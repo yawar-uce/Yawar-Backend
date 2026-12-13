@@ -11,7 +11,9 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-@Schema(name = "PointResponse", description = "A donation point with its schedule and the free slots of the next days")
+@Schema(name = "PointResponse", description = "A donation point with its schedule and the free slots of the next days",
+        requiredProperties = {"id", "type", "name", "address", "lat", "lon", "validFrom", "validTo", "status",
+                "schedules", "freeSlots"})
 record PointResponse(
         UUID id,
         PointType type,
@@ -19,14 +21,17 @@ record PointResponse(
         String address,
         @Schema(description = "Latitude of the point") double lat,
         @Schema(description = "Longitude of the point") double lon,
-        @Schema(description = "First day of a TEMPORARY point (local date); null for a FIXED point") LocalDate validFrom,
-        @Schema(description = "Last day of a TEMPORARY point (local date); null for a FIXED point") LocalDate validTo,
+        @Schema(description = "First day of a TEMPORARY point (local date); null for a FIXED point", nullable = true)
+        LocalDate validFrom,
+        @Schema(description = "Last day of a TEMPORARY point (local date); null for a FIXED point", nullable = true)
+        LocalDate validTo,
         PointStatus status,
         List<ScheduleDto> schedules,
         @Schema(description = "Slots with free places in the next days, by start; always empty for a closed point")
         List<FreeSlot> freeSlots) {
 
-    @Schema(name = "FreeSlot")
+    @Schema(name = "FreeSlot",
+            requiredProperties = {"id", "startsAt", "capacity", "free"})
     record FreeSlot(UUID id,
             @Schema(description = "Start of the slot (UTC instant; the point works in America/Guayaquil)") Instant startsAt,
             int capacity,

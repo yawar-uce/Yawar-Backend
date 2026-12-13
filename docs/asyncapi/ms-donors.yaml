@@ -128,7 +128,34 @@ channels:
     messages:
       EligibilityChanged:
         $ref: '#/components/messages/EligibilityChanged'
+  donationRecorded:
+    address: appointments.donation.recorded
+    description: >-
+      Staff recorded a donation at intake. Produced by ms-appointments and consumed here from the quorum queue
+      `donors.donations` bound to this routing key (retry queue `donors.donations.retry`, dead-letter queue
+      `donors.donations.dlq`). The message is defined once, in the contract of its producer.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DonationRecorded:
+        $ref: './ms-appointments.yaml#/components/messages/DonationRecorded'
 operations:
+  receiveDonationRecorded:
+    action: receive
+    summary: >-
+      Consume DonationRecorded from ms-appointments: keep the latest donation date and recompute the eligibility
+      (queue donors.donations)
+    channel:
+      $ref: '#/channels/donationRecorded'
+    messages:
+      - $ref: '#/channels/donationRecorded/messages/DonationRecorded'
   publishEligibilityChanged:
     action: send
     summary: >-

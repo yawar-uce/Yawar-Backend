@@ -8,7 +8,7 @@
 // Every request carries the tag stage=sN, and a recorder threshold per stage (always true) makes k6 keep one
 // sub-metric of p95 and errors per stage. The summary then names the first stage in which p95 reached the limit or
 // more than 1 % of the requests failed: that stage is the breaking point. The limit is 2 s because the gateway cuts
-// every call at 2 s (RNF-05) and answers 503, which counts as an error: above 2 s latency shows up as errors, and the
+// every call at 2 s (RNF-05) and answers 504, which counts as an error: above 2 s latency shows up as errors, and the
 // p95 limit is what the answers that do arrive must keep. The global thresholds (p95 < 2 s,
 // errors < 1 % over the whole run) fail the run (exit code 99) as soon as any stage broke them, so a stress run that
 // finds the limit ends with FAILED thresholds; that is the finding, not a defect of the script. A run that stays

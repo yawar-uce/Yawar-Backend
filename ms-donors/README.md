@@ -9,7 +9,7 @@ database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (H
 |---|---|
 | Tables | `donor` (blood type as AES-GCM ciphertext + key id, `version` for If-Match), `consent` (one active per purpose), `last_donation` (projection of DonationRecorded), `deleted_account` (hash of the deleted `sub` and when), `outbox`, `inbox` |
 | Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` · `GET /api/v1/donors/me/export` · `DELETE /api/v1/donors/me` (ADR-047) |
-| Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked, PersonalDataAccessed (outbox) |
+| Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked (outbox). PersonalDataAccessed is documented but not published yet: no endpoint lets staff read a donor's personal data (ADR-047, ADR-048) |
 | Consumes | DonationRecorded (inbox, `BaseConsumer`) |
 
 ## `GET /api/v1/donors/me` (HU-01)
@@ -90,7 +90,7 @@ Replaces the editable profile of the caller: `birthDate`, `sex` (`FEMALE`/`MALE`
 and `preferredChannel` (`TELEGRAM`/`EMAIL`/`PUSH`). A field left out or `null` is cleared. Nothing is
 mandatory to save; `birthDate` and `sex` make the profile complete (`missingFields` says which are empty), and the save
 that completes it publishes `donors.profile.completed` with the field names. `If-Match` carries the `ETag` read:
-`428` without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before
+`428` (`if-match-required`) without it, `412` if the profile changed meanwhile, `400` for invalid values (names the fields only), `404` before
 the first `GET`.
 ```bash
 curl -i -X PUT http://localhost:8000/api/v1/donors/me -H "Authorization: Bearer $ACCESS_TOKEN" \

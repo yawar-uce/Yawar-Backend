@@ -48,12 +48,14 @@ class FridgeDashboardController {
         this.dashboard = dashboard;
     }
 
-    @Schema(name = "LastReading", description = "The most recent reading of a fridge")
+    @Schema(name = "LastReading", description = "The most recent reading of a fridge",
+            requiredProperties = {"measuredAt", "temperature"})
     record LastReadingResponse(@Schema(description = "When the sensor measured (UTC)") Instant measuredAt,
             @Schema(description = "Degrees Celsius") double temperature) {
     }
 
-    @Schema(name = "OpenExcursion", description = "The excursion that is open: the fridge is out of its range")
+    @Schema(name = "OpenExcursion", description = "The excursion that is open: the fridge is out of its range",
+            requiredProperties = {"id", "startedAt", "exceededAllowedTime", "exceededAt", "durationSeconds"})
     record OpenExcursionResponse(UUID id,
             @Schema(description = "First out-of-range reading of the run (sensor time, UTC)") Instant startedAt,
             @Schema(description = "True once it has lasted the allowed time and the units are quarantined (RF-30)")
@@ -63,7 +65,9 @@ class FridgeDashboardController {
     }
 
     @Schema(name = "FridgeDashboardItem", description = "A fridge as the dashboard shows it: range, status, last "
-            + "reading and open excursion")
+            + "reading and open excursion",
+            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "createdAt",
+                    "status", "silent", "lastReading", "openExcursion"})
     record FridgeDashboardItem(UUID id, @Schema(description = LABEL_DESCRIPTION) String label, UUID locationId,
             Component component, double tempMin, double tempMax, @Schema(description = "When it was registered (UTC)") Instant createdAt,
             @Schema(description = "`EXCURSION`: an excursion is open, or the last reading is fresh and outside the "
@@ -89,7 +93,8 @@ class FridgeDashboardController {
         }
     }
 
-    @Schema(name = "FridgePage", description = "One page of fridges")
+    @Schema(name = "FridgePage", description = "One page of fridges",
+            requiredProperties = {"items", "page", "size", "total"})
     record FridgePageResponse(List<FridgeDashboardItem> items, @Schema(description = "Page number, from 0") int page,
             @Schema(description = "Items per page") int size,
             @Schema(description = "All fridges that match the filter") long total) {
@@ -100,12 +105,15 @@ class FridgeDashboardController {
         }
     }
 
-    @Schema(name = "StatusCounts", description = "Fridges per status")
+    @Schema(name = "StatusCounts", description = "Fridges per status",
+            requiredProperties = {"inRange", "excursion", "noData"})
     record StatusCountsResponse(long inRange, long excursion, long noData) {
     }
 
     @Schema(name = "FridgeOverview", description = "The counts of the whole fleet at one instant, taken by one "
-            + "statement so that they add up")
+            + "statement so that they add up",
+            requiredProperties = {"generatedAt", "fridges", "byStatus", "silent", "openExcursions",
+                    "openExceededAllowedTime", "startedLast24h"})
     record FridgeOverviewResponse(@Schema(description = "When the counts were taken (UTC)") Instant generatedAt,
             @Schema(description = "Registered fridges") long fridges, StatusCountsResponse byStatus,
             @Schema(description = "Fridges whose sensor is silent (no reading or an old one)") long silent,
@@ -122,7 +130,9 @@ class FridgeDashboardController {
         }
     }
 
-    @Schema(name = "ExcursionItem", description = "One excursion of a fridge")
+    @Schema(name = "ExcursionItem", description = "One excursion of a fridge",
+            requiredProperties = {"id", "status", "startedAt", "endedAt", "exceededAllowedTime", "exceededAt",
+                    "durationSeconds"})
     record ExcursionItemResponse(UUID id, ExcursionStatus status,
             @Schema(description = "First out-of-range reading of the run (sensor time, UTC)") Instant startedAt,
             @Schema(description = "First reading back in range after it; null while it is open") Instant endedAt,
@@ -138,7 +148,8 @@ class FridgeDashboardController {
         }
     }
 
-    @Schema(name = "ExcursionPage", description = "One page of the excursions of a fridge, newest first")
+    @Schema(name = "ExcursionPage", description = "One page of the excursions of a fridge, newest first",
+            requiredProperties = {"fridgeId", "from", "to", "items", "page", "size", "total"})
     record ExcursionPageResponse(UUID fridgeId,
             @Schema(description = "Start of the period, inclusive (UTC)") Instant from,
             @Schema(description = "End of the period, exclusive (UTC)") Instant to,

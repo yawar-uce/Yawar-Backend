@@ -12,7 +12,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/../.." && pwd)"
 ENV_FILE="${ENV_FILE:-deploy/local/.env}"; case "$ENV_FILE" in /*) ;; *) ENV_FILE="$ROOT/$ENV_FILE" ;; esac
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$ROOT/deploy/local/docker-compose.yml")
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$ROOT/deploy/local/compose.yaml")
 SECRETS="${AD_SECRETS_DIR:-$DIR/.secrets}"; PWFILE="$SECRETS/passwords.env"
 BASE_DN="DC=yawar,DC=lab"; OU_USERS="OU=Personal,OU=Yawar"; OU_GROUPS="OU=Grupos,OU=Yawar"
 RESET=0; MUST=0

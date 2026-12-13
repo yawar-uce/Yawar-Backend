@@ -82,6 +82,7 @@ class StaffBloodTypeController {
                 UserId.fromSubject(jwt.getSubject()));
     }
 
+    @Schema(requiredProperties = {"donorId", "requestedAt"})
     record PendingCorrection(UUID donorId, Instant requestedAt) {
     }
 

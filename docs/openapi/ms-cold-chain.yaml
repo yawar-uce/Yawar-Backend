@@ -19,6 +19,11 @@ components:
           description: "Lowest reading of the bucket, degrees Celsius"
           format: double
           type: number
+      required:
+      - avg
+      - bucket
+      - max
+      - min
       type: object
     ExcursionItem:
       description: One excursion of a fridge
@@ -56,6 +61,14 @@ components:
           - OPEN
           - CLOSED
           type: string
+      required:
+      - durationSeconds
+      - endedAt
+      - exceededAllowedTime
+      - exceededAt
+      - id
+      - startedAt
+      - status
       type: object
     ExcursionPage:
       description: "One page of the excursions of a fridge, newest first"
@@ -87,6 +100,14 @@ components:
           description: All excursions of the period that match the filter
           format: int64
           type: integer
+      required:
+      - fridgeId
+      - from
+      - items
+      - page
+      - size
+      - to
+      - total
       type: object
     FridgeDashboardItem:
       description: "A fridge as the dashboard shows it: range, status, last reading\
@@ -146,6 +167,18 @@ components:
         tempMin:
           format: double
           type: number
+      required:
+      - component
+      - createdAt
+      - id
+      - label
+      - lastReading
+      - locationId
+      - openExcursion
+      - silent
+      - status
+      - tempMax
+      - tempMin
       type: object
     FridgeOverview:
       description: "The counts of the whole fleet at one instant, taken by one statement\
@@ -178,6 +211,14 @@ components:
             \ `generatedAt`"
           format: int64
           type: integer
+      required:
+      - byStatus
+      - fridges
+      - generatedAt
+      - openExceededAllowedTime
+      - openExcursions
+      - silent
+      - startedLast24h
       type: object
     FridgePage:
       description: One page of fridges
@@ -198,6 +239,11 @@ components:
           description: All fridges that match the filter
           format: int64
           type: integer
+      required:
+      - items
+      - page
+      - size
+      - total
       type: object
     FridgeRequest:
       description: A fridge to register. Without `tempMin` and `tempMax` it takes
@@ -268,6 +314,14 @@ components:
         tempMin:
           format: double
           type: number
+      required:
+      - component
+      - createdAt
+      - id
+      - label
+      - locationId
+      - tempMax
+      - tempMin
       type: object
     LastReading:
       description: The most recent reading of a fridge
@@ -280,6 +334,9 @@ components:
           description: Degrees Celsius
           format: double
           type: number
+      required:
+      - measuredAt
+      - temperature
       type: object
     OpenExcursion:
       description: "The excursion that is open: the fridge is out of its range"
@@ -305,6 +362,12 @@ components:
           description: "First out-of-range reading of the run (sensor time, UTC)"
           format: date-time
           type: string
+      required:
+      - durationSeconds
+      - exceededAllowedTime
+      - exceededAt
+      - id
+      - startedAt
       type: object
     Problem:
       description: RFC 7807 problem details. `type` ends with the stable error code;
@@ -356,6 +419,9 @@ components:
           description: Degrees Celsius
           format: double
           type: number
+      required:
+      - measuredAt
+      - temperature
       type: object
     ReadingsPage:
       description: "One page of the readings of a fridge: `readings` when the resolution\
@@ -395,6 +461,14 @@ components:
           description: All items of the period
           format: int64
           type: integer
+      required:
+      - fridgeId
+      - from
+      - page
+      - resolution
+      - size
+      - to
+      - total
       type: object
     StatusCounts:
       description: Fridges per status
@@ -408,6 +482,10 @@ components:
         noData:
           format: int64
           type: integer
+      required:
+      - excursion
+      - inRange
+      - noData
       type: object
   securitySchemes:
     keycloak:
@@ -417,7 +495,16 @@ components:
       type: http
 info:
   description: "Fridges, temperature readings and excursions. Reached through the\
-    \ API Gateway."
+    \ API Gateway. Errors produced by the API Gateway itself, before a request reaches\
+    \ this service, are `application/problem+json` with `type` `about:blank` (no error\
+    \ code, decide by status): 401 without a valid token, 403 without the role, 429\
+    \ over the rate limit (with `Retry-After`), 503 when the service is unavailable\
+    \ or the gateway sheds load (nothing was done; `Retry-After` only when the gateway\
+    \ knows how long to wait) and 504 when the call was cut after 2 s (the outcome\
+    \ is unknown: repeat with the same `Idempotency-Key`). The service itself can\
+    \ answer any operation, as `application/problem+json` with these codes, 404 `not-found`\
+    \ (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and 500\
+    \ `internal-error` (an unexpected failure; the body says nothing about it)."
   title: ms-cold-chain API
   version: 0.1.0
 openapi: 3.1.0

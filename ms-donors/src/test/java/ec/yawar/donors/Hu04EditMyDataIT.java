@@ -84,6 +84,19 @@ class Hu04EditMyDataIT extends AbstractDonorsIT {
     }
 
     @Test
+    void withoutIfMatchTheAnswerIsAProblemWithItsCode() throws Exception {
+        register();
+
+        mvc.perform(put("/api/v1/donors/me").with(donorToken(sub)).contentType("application/json")
+                        .content("{\"phone\":\"0990000000\"}"))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/if-match-required"))
+                .andExpect(jsonPath("$.status").value(428));
+
+        mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andExpect(jsonPath("$.phone").doesNotExist());
+    }
+
+    @Test
     void invalidContactDataIsRejectedNamingTheFieldsOnly() throws Exception {
         register();
 

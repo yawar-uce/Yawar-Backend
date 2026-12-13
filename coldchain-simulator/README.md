@@ -8,7 +8,7 @@ Local run (the fridge ids to register come from the log, or are set with `SIMULA
 
     make up PROFILE="platform coldchain coldchain-simulator"
     SIMULATOR_SCENARIO=EXCURSION SIMULATOR_SCENARIO_START_S=30 SIMULATOR_SCENARIO_DURATION_S=300 \
-      docker compose -f deploy/local/docker-compose.yml --profile coldchain-simulator up coldchain-simulator
+      docker compose -f deploy/local/compose.yaml --profile coldchain-simulator up coldchain-simulator
 
 | Variable | Default | Meaning |
 |---|---|---|

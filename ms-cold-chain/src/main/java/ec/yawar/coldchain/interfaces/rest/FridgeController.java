@@ -78,7 +78,8 @@ class FridgeController {
             @Schema(description = "Highest acceptable temperature, degrees Celsius", example = "-18") Double tempMax) {
     }
 
-    @Schema(name = "FridgeResponse", description = "A registered fridge; its id is also the id of its sensor")
+    @Schema(name = "FridgeResponse", description = "A registered fridge; its id is also the id of its sensor",
+            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "createdAt"})
     record FridgeResponse(UUID id, @Schema(description = LABEL_DESCRIPTION) String label, UUID locationId, Component component, double tempMin, double tempMax,
             @Schema(description = "When it was registered (UTC)") Instant createdAt) {
 
@@ -124,12 +125,14 @@ class FridgeController {
                 .body(FridgeResponse.of(registration.fridge(), registration.createdAt()));
     }
 
-    @Schema(name = "ReadingPoint", description = "One raw reading")
+    @Schema(name = "ReadingPoint", description = "One raw reading",
+            requiredProperties = {"measuredAt", "temperature"})
     record ReadingPointResponse(@Schema(description = "When the sensor measured (UTC)") Instant measuredAt,
             @Schema(description = "Degrees Celsius") double temperature) {
     }
 
-    @Schema(name = "BucketPoint", description = "Minimum, maximum and average of one 5-minute bucket")
+    @Schema(name = "BucketPoint", description = "Minimum, maximum and average of one 5-minute bucket",
+            requiredProperties = {"bucket", "min", "max", "avg"})
     record BucketPointResponse(@Schema(description = "Start of the bucket (UTC)") Instant bucket,
             @Schema(description = "Lowest reading of the bucket, degrees Celsius") double min,
             @Schema(description = "Highest reading of the bucket, degrees Celsius") double max,
@@ -137,7 +140,8 @@ class FridgeController {
     }
 
     @Schema(name = "ReadingsPage", description = "One page of the readings of a fridge: `readings` when the resolution "
-            + "is `raw`, `buckets` when it is `5min` (the other member is absent)")
+            + "is `raw`, `buckets` when it is `5min` (the other member is absent)",
+            requiredProperties = {"fridgeId", "resolution", "from", "to", "page", "size", "total"})
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record ReadingsPageResponse(UUID fridgeId, @Schema(description = "`raw` or `5min`") String resolution,
             @Schema(description = "Start of the period, inclusive (UTC)") Instant from,

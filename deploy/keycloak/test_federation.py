@@ -78,7 +78,7 @@ def samba(*args):
     # AD_SAMBA_CMD: how to run samba-tool outside the local compose stack, e.g. "kubectl ... exec ... -- samba-tool".
     command = shlex.split(os.environ.get("AD_SAMBA_CMD", "")) or [
         "docker", "compose", "--env-file", str(ROOT / "deploy/local/.env"), "-f",
-        str(ROOT / "deploy/local/docker-compose.yml"), "exec", "-T", "samba-ad", "samba-tool"]
+        str(ROOT / "deploy/local/compose.yaml"), "exec", "-T", "samba-ad", "samba-tool"]
     cmd = [*command, *args]
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, cwd=ROOT).returncode == 0
 
@@ -296,7 +296,7 @@ def disabled_check():
         reenabled = samba("user", "enable", DISABLE_USER)
         if not reenabled:
             print(f"\n!!! WARNING: could not re-enable {DISABLE_USER} in AD. Run manually:\n"
-                  f"!!!   docker compose --env-file deploy/local/.env -f deploy/local/docker-compose.yml "
+                  f"!!!   docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml "
                   f"exec samba-ad samba-tool user enable {DISABLE_USER}\n")
     after, err_after = sign_in(DISABLE_USER, pw)
     tr.check("disabled AD account cannot sign in, and can again once re-enabled",

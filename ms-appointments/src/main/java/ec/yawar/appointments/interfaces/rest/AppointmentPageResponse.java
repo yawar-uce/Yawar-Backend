@@ -4,7 +4,8 @@ import ec.yawar.appointments.application.AppointmentPage;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
-@Schema(name = "AppointmentPageResponse", description = "One page of the caller's appointments, newest first")
+@Schema(name = "AppointmentPageResponse", description = "One page of the caller's appointments, newest first",
+        requiredProperties = {"items", "page", "size", "hasNext"})
 record AppointmentPageResponse(List<AppointmentResponse> items, int page, int size,
         @Schema(description = "True when a next page exists") boolean hasNext) {
 

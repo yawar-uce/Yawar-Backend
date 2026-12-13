@@ -28,7 +28,7 @@ record CreatePointRequest(
         @Schema(description = "Last day of a TEMPORARY point (local date, inclusive)", example = "2026-12-18")
         LocalDate validTo,
         @Schema(description = "Weekly schedule; windows of the same day must not overlap")
-        @NotEmpty @Size(max = 28) List<@Valid @NotNull ScheduleDto> schedules) {
+        @NotEmpty @Size(min = 1, max = 28) List<@Valid @NotNull ScheduleDto> schedules) {
 
     PointData toData() {
         return new PointData(type, name, address, lat, lon, validFrom, validTo,

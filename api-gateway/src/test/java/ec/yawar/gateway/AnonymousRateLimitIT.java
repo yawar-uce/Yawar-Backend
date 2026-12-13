@@ -36,6 +36,37 @@ class AnonymousRateLimitIT extends GatewayRedisITSupport {
     }
 
     @Test
+    void deniedRequestFromTheWebClient_carriesCorsHeaders() {
+        String ip = randomIp();
+        for (int i = 1; i <= 60; i++) {
+            anonymous(ip);
+        }
+
+        EntityExchangeResult<byte[]> denied = client.get().uri("/api/v1/donors/me").header("X-Forwarded-For", ip)
+                .header("Origin", "http://localhost:5173").exchange().expectBody().returnResult();
+
+        assertThat(denied.getStatus().value()).isEqualTo(429);
+        assertThat(denied.getResponseHeaders().get("Access-Control-Allow-Origin"))
+                .containsExactly("http://localhost:5173");
+        assertThat(denied.getResponseHeaders().getFirst("Access-Control-Expose-Headers")).contains("Retry-After");
+        assertThat(denied.getResponseHeaders().getFirst("Retry-After")).isEqualTo("60");
+    }
+
+    @Test
+    void deniedRequestFromAnotherOrigin_staysA429WithoutCorsHeaders() {
+        String ip = randomIp();
+        for (int i = 1; i <= 60; i++) {
+            anonymous(ip);
+        }
+
+        EntityExchangeResult<byte[]> denied = client.get().uri("/api/v1/donors/me").header("X-Forwarded-For", ip)
+                .header("Origin", "https://evil.example").exchange().expectBody().returnResult();
+
+        assertThat(denied.getStatus().value()).isEqualTo(429);
+        assertThat(denied.getResponseHeaders().getFirst("Access-Control-Allow-Origin")).isNull();
+    }
+
+    @Test
     void preflight_isNotCounted() {
         String ip = randomIp();
         for (int i = 0; i < 70; i++) {
