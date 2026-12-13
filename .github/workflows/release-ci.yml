@@ -207,9 +207,12 @@ jobs:
           helm dependency build deploy/helm/yawar >/dev/null
           set_args="--set global.publicUrl=https://yawar.example --set global.image.registry=registry.example --set-string global.image.tag=aaaa --set-string web.image.tag=bbbb"
           cases=("lint yawar-service::helm lint deploy/helm/yawar-service")
+          # values-kind.yaml is not a whole environment: it goes on top of values-qa.yaml (deploy/kind/helm-install.sh).
           for values in kind qa prod; do
-            cases+=("lint yawar with values-$values::helm lint deploy/helm/yawar -f deploy/helm/yawar/values-$values.yaml $set_args")
-            cases+=("template yawar with values-$values::helm template yawar deploy/helm/yawar -n yawar -f deploy/helm/yawar/values-$values.yaml $set_args >/dev/null")
+            files="-f deploy/helm/yawar/values-$values.yaml"
+            if [ "$values" = kind ]; then files="-f deploy/helm/yawar/values-qa.yaml $files"; fi
+            cases+=("lint yawar with values-$values::helm lint deploy/helm/yawar $files $set_args")
+            cases+=("template yawar with values-$values::helm template yawar deploy/helm/yawar -n yawar $files $set_args >/dev/null")
           done
           cases+=("platform deployment only deploys the platform services::.github/scripts/test-platform-release.sh")
           .github/scripts/junit-cases.sh helm reports/helm.xml "${cases[@]}"
