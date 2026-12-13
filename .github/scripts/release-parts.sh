@@ -386,6 +386,8 @@ pr_files() { "${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/pulls/${1:?usage: $0 p
 #   docs/openapi, docs/asyncapi    contracts (lint)
 #   infra/terraform                terraform (fmt, validate, terraform test)
 #   deploy/local, deploy/kind      local stack, kind (smoke tests)
+#   deploy/local, deploy/keycloak  e2e and load (k6) too: they are the stack and the realm both suites run on, so the part
+#                                  that carries them shows the four kinds of tests (unit, functional, e2e, load)
 #   api-gateway, config-server,
 #   discovery-service, ms-donors,
 #   ms-appointments, e2e-tests     e2e (the suite through the gateway, on the stack built from qa)
@@ -412,8 +414,8 @@ test_plan() {
   if has '^infra/terraform/'; then jobs+=("$(json terraform terraform)"); fi
   if has '^deploy/local/'; then jobs+=("$(json local 'local stack')"); fi
   if has '^deploy/kind/'; then jobs+=("$(json kind kind)"); fi
-  if has '^(api-gateway|config-server|discovery-service|ms-donors|ms-appointments|e2e-tests)/'; then jobs+=("$(json e2e e2e)"); fi
-  if has '^(api-gateway|ms-donors|ms-appointments|load-tests)/'; then jobs+=("$(json load 'load (k6)' "$mods")"); fi
+  if has '^(api-gateway|config-server|discovery-service|ms-donors|ms-appointments|e2e-tests|deploy/local|deploy/keycloak)/'; then jobs+=("$(json e2e e2e)"); fi
+  if has '^(api-gateway|ms-donors|ms-appointments|load-tests|deploy/local|deploy/keycloak)/'; then jobs+=("$(json load 'load (k6)' "$mods")"); fi
   if has '^(ms-cold-chain|coldchain-simulator)/'; then jobs+=("$(json coldchain 'cold chain')"); fi
   if has '^deploy/n8n/'; then jobs+=("$(json n8n n8n)"); fi
   if has '^deploy/ad/'; then jobs+=("$(json ad ad)"); fi
