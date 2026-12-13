@@ -24,6 +24,7 @@
         <module>api-gateway</module>
         <module>ms-donors</module>
         <module>ms-appointments</module>
+        <module>ms-cold-chain</module>
     </modules>
 
     <profiles>

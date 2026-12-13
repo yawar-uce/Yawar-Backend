@@ -1,0 +1,1 @@
+../../../../local/timescaledb/init/10-create-coldchain-owner.sh

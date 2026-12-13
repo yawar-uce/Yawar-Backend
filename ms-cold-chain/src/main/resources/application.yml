@@ -1,0 +1,170 @@
+# ms-cold-chain (YAW-241). Local defaults; config-server (yawar-config/ms-cold-chain.yml, application*.yml) overrides them
+# per environment. Secrets only from the environment (deploy/local/.env, Kubernetes Secrets).
+server:
+  port: ${COLDCHAIN_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: ms-cold-chain
+  config:
+    # Optional locally (the service also starts from the IDE without config-server); Kubernetes sets
+    # CONFIG_IMPORT_MODE to an empty value so the import is required (with CONFIG_FAIL_FAST=true).
+    import: "${CONFIG_IMPORT_MODE:optional:}configserver:${CONFIG_SERVER_URL:http://localhost:8888/config}"
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+      profile: ${YAWAR_ENV:dev}
+      fail-fast: ${CONFIG_FAIL_FAST:false}
+      request-read-timeout: 5000
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # coldchain_db runs on TimescaleDB (a PostgreSQL 16 image with the extension), ADR-024 and ADR-049: not on RDS.
+    url: ${COLDCHAIN_DB_URL:jdbc:postgresql://localhost:5433/coldchain_db}
+    username: ${COLDCHAIN_DB_USER:coldchain_app}
+    password: ${COLDCHAIN_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 2000
+      data-source-properties:
+        # YAW-DOC-07 §9.4: statements never run longer than 5 s, lock waits never longer than 2 s.
+        options: "-c statement_timeout=5000 -c lock_timeout=2000"
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate      # schema only through Flyway
+  flyway:
+    locations: classpath:db/yawar-platform,classpath:db/migration
+    # Migrations are not requests: no 5 s statement limit, a longer lock wait (hypertable and policy DDL).
+    init-sqls: "SET statement_timeout = 0; SET lock_timeout = '10s'"
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:yawar}
+    password: ${RABBITMQ_PASSWORD:}
+    virtual-host: ${RABBITMQ_VHOST:yawar-dev}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        prefetch: 20
+  kafka:
+    # Kafka carries only coldchain.readings (C-09), a single KRaft broker in the lab (ADR-049). PLAINTEXT: the broker is
+    # reachable only inside the compose network / the cluster.
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all                     # with idempotence: no loss, no duplicate from producer retries
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}
+        request.timeout.ms: 4000
+        max.block.ms: 3000          # a down broker fails the publish fast instead of hanging a virtual thread for 60 s
+    consumer:
+      group-id: coldchain-processor
+      enable-auto-commit: false     # offsets are committed after the port returns (manual ack below)
+      auto-offset-reset: earliest   # a new group replays the 7 days kept, the inserts are idempotent
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      max-poll-records: 200
+    listener:
+      ack-mode: manual
+      concurrency: ${KAFKA_CONSUMER_CONCURRENCY:1}   # up to 6, the partitions of the topic
+    admin:
+      fail-fast: false              # a down broker must not stop the REST API from starting
+      modify-topic-configs: true    # keep the retention of an existing topic equal to yawar.coldchain.kafka.retention
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # The token's iss as the browser sees Keycloak; keys fetched from jwk-set-uri (inside compose/k8s
+          # Keycloak has another host name). audiences: tokens issued for other clients are rejected.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/yawar-dev}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/yawar-dev/protocol/openid-connect/certs}
+          audiences: yawar-api
+
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      # Same expression as yawar-config/application.yml (which overrides it when config-server runs).
+      defaultZone: http://${EUREKA_USER:eureka}:${EUREKA_PASSWORD:}@${EUREKA_HOST:localhost}:${EUREKA_PORT:8761}/eureka/
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health,info
+  info:
+    env:
+      enabled: true           # info.* properties (environment, config refresh demo) at /info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        live:
+          include: livenessState
+        ready:
+          # The database and the RabbitMQ outbox relay are needed to serve and to publish. Kafka and the MQTT broker
+          # are deliberately NOT here (YAW-DOC-07 §9.5, "Kafka down: stop acknowledging MQTT"): when one of them is
+          # down the ingestor pauses (the persistent MQTT session keeps the readings) while the REST API keeps
+          # answering from the database, so the pod must stay in the Service.
+          include: readinessState,db,rabbit
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${SWAGGER_UI_ENABLED:true}
+
+info:
+  yawar:
+    environment: ${YAWAR_ENV:dev}
+
+yawar:
+  platform:
+    resilience:
+      # The API Gateway gives a request 2 s; this service has no external HTTP adapter.
+      timeout: 1500ms
+  coldchain:
+    kafka:
+      name: coldchain.readings      # key = fridgeId
+      partitions: 6
+      replication-factor: ${KAFKA_REPLICATION_FACTOR:1}
+      retention: 7d
+      publish-timeout: ${KAFKA_DELIVERY_TIMEOUT_MS:10000}ms
+      consumer-enabled: true
+    mqtt:
+      enabled: true
+      server-uri: ${MQTT_URL:tcp://localhost:1883}
+      username: ${MQTT_USER:}
+      password: ${MQTT_PASSWORD:}   # never a default: set in deploy/local/.env or the Kubernetes Secret
+      # Fixed, not random: the persistent session belongs to this id. One replica per id (see MqttProperties).
+      client-id: ${MQTT_CLIENT_ID:ms-cold-chain-ingestor}
+      shared-group: coldchain-ingestors
+      topic-filter: yawar/coldchain/+/temp
+      qos: 1
+      session-expiry: 1h            # QoS 1 messages are kept this long while the ingestor is away
+      keep-alive: 30s
+      connection-timeout: 5s
+      receive-maximum: 100          # unacknowledged messages the broker may send: the backpressure window
