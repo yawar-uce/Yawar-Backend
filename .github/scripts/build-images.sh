@@ -39,6 +39,18 @@ else
     mapfile -t disabled < <(awk '/^[A-Za-z0-9_-]+:/ { key = $1; sub(/:$/, "", key); next }
       /^  enabled:[ ]*false([ ]|$)/ && key != "" { print key }' "$values")
   fi
+  # qa turns a service on before values.yaml does (production keeps it off): its image is needed all the same, and the
+  # same digest is what production will receive.
+  qa_values=deploy/helm/yawar/values-qa.yaml
+  if [ -f "$qa_values" ] && [ ${#disabled[@]} -gt 0 ]; then
+    mapfile -t in_qa < <(awk '/^[A-Za-z0-9_-]+:/ { key = $1; sub(/:$/, "", key); next }
+      /^  enabled:[ ]*true([ ]|$)/ && key != "" { print key }' "$qa_values")
+    still=()
+    for d in "${disabled[@]}"; do
+      case " ${in_qa[*]} " in *" $d "*) ;; *) still+=("$d") ;; esac
+    done
+    disabled=("${still[@]}")
+  fi
   mapfile -t found < <(
     for f in */Dockerfile; do if [ -f "$f" ]; then dirname "$f"; fi; done
     for m in "${!elsewhere[@]}"; do if [ -f "${elsewhere[$m]}/Dockerfile" ]; then echo "$m"; fi; done
