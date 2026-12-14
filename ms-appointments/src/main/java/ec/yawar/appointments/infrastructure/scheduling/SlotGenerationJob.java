@@ -33,7 +33,7 @@ public class SlotGenerationJob {
 
     /** Outcome of a run; {@code skipped} means another instance holds the lock. */
     public record Result(int inserted, int failedPoints, boolean skipped) {
-        static final Result SKIPPED = new Result(0, 0, true);
+        static final Result SKIPPED_RUN = new Result(0, 0, true);
     }
 
     private final DataSource dataSource;
@@ -75,7 +75,7 @@ public class SlotGenerationJob {
     public Result run() {
         try (Connection lockConnection = dataSource.getConnection()) {
             if (!tryLock(lockConnection)) {
-                return Result.SKIPPED;
+                return Result.SKIPPED_RUN;
             }
             try {
                 return generateAll();

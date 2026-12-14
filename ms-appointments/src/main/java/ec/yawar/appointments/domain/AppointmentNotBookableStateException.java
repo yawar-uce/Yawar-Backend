@@ -3,7 +3,7 @@ package ec.yawar.appointments.domain;
 /** The appointment is not BOOKED, so it cannot be cancelled or rescheduled (409 appointment-not-bookable-state). */
 public class AppointmentNotBookableStateException extends RuntimeException {
 
-    public static final String CODE = "appointment-not-bookable-state";
+    public static final String ERROR_CODE = "appointment-not-bookable-state";
 
     private final AppointmentStatus status;
 
@@ -13,7 +13,7 @@ public class AppointmentNotBookableStateException extends RuntimeException {
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 
     public AppointmentStatus status() {

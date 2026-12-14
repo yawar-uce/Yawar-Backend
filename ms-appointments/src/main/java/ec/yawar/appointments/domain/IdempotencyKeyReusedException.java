@@ -7,13 +7,13 @@ package ec.yawar.appointments.domain;
  */
 public class IdempotencyKeyReusedException extends RuntimeException {
 
-    public static final String CODE = "idempotency-key-reused";
+    public static final String ERROR_CODE = "idempotency-key-reused";
 
     public IdempotencyKeyReusedException() {
         super("the Idempotency-Key was already used for a booking of another slot");
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 }

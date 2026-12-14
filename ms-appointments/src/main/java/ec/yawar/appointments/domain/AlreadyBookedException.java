@@ -6,13 +6,13 @@ package ec.yawar.appointments.domain;
  */
 public class AlreadyBookedException extends RuntimeException {
 
-    public static final String CODE = "already-booked";
+    public static final String ERROR_CODE = "already-booked";
 
     public AlreadyBookedException(DonorId donorId) {
         super("donor " + donorId + " already has an active appointment or one on that day");
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 }
