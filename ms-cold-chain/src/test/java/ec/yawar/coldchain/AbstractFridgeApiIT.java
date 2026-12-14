@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,7 +49,7 @@ abstract class AbstractFridgeApiIT extends AbstractPipelineIT {
     protected UUID fridge() throws Exception {
         String created = register(key(), body("Readings " + UUID.randomUUID(), UUID.randomUUID(), "RED_CELLS", null),
                 "logistics").andReturn().getResponse().getContentAsString();
-        return UUID.fromString(created.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+        return UUID.fromString(JsonPath.read(created, "$.id"));
     }
 
     protected void seed(UUID fridge, Instant at, double temperature) {

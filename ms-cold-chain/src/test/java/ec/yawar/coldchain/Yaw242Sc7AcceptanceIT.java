@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ class Yaw242Sc7AcceptanceIT extends AbstractFridgeApiIT {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.tempMin").value(-40.0)).andExpect(jsonPath("$.tempMax").value(-18.0))
                 .andReturn().getResponse().getContentAsString();
-        UUID id = UUID.fromString(created.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+        UUID id = UUID.fromString(JsonPath.read(created, "$.id"));
         register(key(), body("Plasma freezer 2", location, "PLASMA", "\"tempMin\":-30,\"tempMax\":-20"), "logistics")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.tempMin").value(-30.0))
                 .andExpect(jsonPath("$.tempMax").value(-20.0));
