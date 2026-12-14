@@ -204,10 +204,11 @@ class GrafanaDashboardQueriesIT extends AbstractDashboardIT {
             assertThatThrownBy(() -> run(c, "SELECT count(*) FROM inbox")).hasMessageContaining("permission denied");
             assertThatThrownBy(() -> run(c, "SELECT count(*) FROM flyway_schema_history"))
                     .hasMessageContaining("permission denied");
-            assertThatThrownBy(() -> c.createStatement().execute("DELETE FROM fridge"))
-                    .hasMessageContaining("read-only transaction");
-            assertThatThrownBy(() -> c.createStatement().execute("CREATE TABLE gf_x (a int)"))
-                    .isInstanceOf(SQLException.class);
+            // The statement exists before each lambda, so only execute() can be what throws.
+            try (Statement st = c.createStatement()) {
+                assertThatThrownBy(() -> st.execute("DELETE FROM fridge")).hasMessageContaining("read-only transaction");
+                assertThatThrownBy(() -> st.execute("CREATE TABLE gf_x (a int)")).isInstanceOf(SQLException.class);
+            }
         }
         // Even with the session flipped to writable, the role has no privilege to write.
         try (Connection c = reader(); Statement st = c.createStatement()) {
