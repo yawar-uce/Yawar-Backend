@@ -11,7 +11,9 @@ const WORKFLOWS = [
   { id: 'yawarDonorReg001', name: 'donor' },
   { id: 'yawarColdChain001', name: 'cold-chain alert' },
 ];
-const n8n = (...args) => execFileSync('n8n', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+/** The n8n binary of the n8nio/n8n image, by absolute path: what runs does not depend on PATH. */
+const N8N_BIN = '/usr/local/bin/n8n';
+const n8n = (...args) => execFileSync(N8N_BIN, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const problems = [];
 
 const active = n8n('list:workflow', '--active=true', '--onlyId').split('\n');
