@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * RabbitMQ topology of this service (YAW-DOC-07 §8.2). The queue {@value DonationRecordedConsumer#QUEUE} is a quorum
+ * RabbitMQ topology of this service (YAW-DOC-07 §8.2). The queue {@value DonationRecordedConsumer#QUEUE_NAME} is a quorum
  * queue bound to {@code yawar.events}; with it come {@code .retry} (30 s TTL, dead-letters back) and {@code .dlq} for
  * manual review after 5 attempts. Spring AMQP declares everything on startup.
  */
@@ -15,6 +15,6 @@ class MessagingConfig {
 
     @Bean
     Declarables donorsEventsQueues() {
-        return ConsumerTopology.events(DonationRecordedConsumer.QUEUE, DonationRecordedMessage.EVENT_TYPE);
+        return ConsumerTopology.events(DonationRecordedConsumer.QUEUE_NAME, DonationRecordedMessage.EVENT_TYPE);
     }
 }

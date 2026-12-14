@@ -39,7 +39,7 @@ public class EligibilityPublicationJob {
 
     /** Outcome of a run; {@code skipped} means another instance holds the lock. */
     public record Result(int released, int backfilled, boolean skipped) {
-        static final Result SKIPPED = new Result(0, 0, true);
+        static final Result SKIPPED_RUN = new Result(0, 0, true);
     }
 
     private final DataSource dataSource;
@@ -77,7 +77,7 @@ public class EligibilityPublicationJob {
     public Result run(LocalDate today) {
         try (Connection lockConnection = dataSource.getConnection()) {
             if (!tryLock(lockConnection)) {
-                return Result.SKIPPED;
+                return Result.SKIPPED_RUN;
             }
             try {
                 int released = drain(() -> eligibility.releaseEndedDeferrals(today, BATCH));

@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class DonationRecordedConsumer extends BaseConsumer {
 
-    public static final String QUEUE = "donors.donations";
+    public static final String QUEUE_NAME = "donors.donations";
 
     private static final Logger log = LoggerFactory.getLogger(DonationRecordedConsumer.class);
 
@@ -35,7 +35,7 @@ public class DonationRecordedConsumer extends BaseConsumer {
 
     @Override
     public String queue() {
-        return QUEUE;
+        return QUEUE_NAME;
     }
 
     @Override

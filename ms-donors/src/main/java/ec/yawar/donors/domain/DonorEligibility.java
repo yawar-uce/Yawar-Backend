@@ -10,7 +10,7 @@ import java.util.Objects;
  */
 public record DonorEligibility(boolean eligible, LocalDate nextEligibleDate) {
 
-    public static final DonorEligibility ELIGIBLE = new DonorEligibility(true, null);
+    public static final DonorEligibility ALWAYS_ELIGIBLE = new DonorEligibility(true, null);
 
     /** Nobody can donate as this donor: no date will ever lift it. */
     public static final DonorEligibility NEVER = new DonorEligibility(false, null);
@@ -30,7 +30,7 @@ public record DonorEligibility(boolean eligible, LocalDate nextEligibleDate) {
      * @param today    the current local date: a date that is today or earlier no longer defers anything
      */
     public static DonorEligibility of(LocalDate earliest, LocalDate today) {
-        return earliest != null && earliest.isAfter(today) ? deferredUntil(earliest) : ELIGIBLE;
+        return earliest != null && earliest.isAfter(today) ? deferredUntil(earliest) : ALWAYS_ELIGIBLE;
     }
 
     /**
