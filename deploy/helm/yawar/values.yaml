@@ -194,9 +194,11 @@ rabbitmq:
     limits: { memory: 768Mi }
 redis:                    # rate limiter of the API Gateway; no persistence
   image: redis:8.2-alpine
+  # ephemeral-storage: without a limit one pod can fill the node disk and get the others evicted. Redis keeps nothing on
+  # disk (--save ''), so the limit only bounds its logs and the writable layer.
   resources:
-    requests: { cpu: 25m, memory: 32Mi }
-    limits: { memory: 128Mi }
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { memory: 128Mi, ephemeral-storage: 256Mi }
 # Cold chain (YAW-241, ADR-049): all off until an environment enables them together with ms-cold-chain. The Secrets
 # timescaledb-secrets (POSTGRES_PASSWORD, COLDCHAIN_DB_USER, COLDCHAIN_DB_PASSWORD) and mosquitto-secrets
 # (MQTT_INGESTOR_USER/_PASSWORD, MQTT_SENSOR_USER/_PASSWORD) are created outside the chart. Memory: the three together
