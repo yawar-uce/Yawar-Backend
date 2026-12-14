@@ -66,6 +66,10 @@ run "single_node" {
     error_message = "no bastion; the node is kept running"
   }
   assert {
+    condition     = aws_instance.node[0].associate_public_ip_address
+    error_message = "a qa node declares its public address"
+  }
+  assert {
     condition     = length(aws_ecr_repository.this) == 9 && contains(keys(aws_ecr_repository.this), "ms-appointments") && contains(keys(aws_ecr_repository.this), "ms-cold-chain") && contains(keys(aws_ecr_repository.this), "coldchain-simulator") && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
     error_message = "nine immutable repositories yawar/*, ms-appointments, ms-cold-chain and coldchain-simulator among them"
   }

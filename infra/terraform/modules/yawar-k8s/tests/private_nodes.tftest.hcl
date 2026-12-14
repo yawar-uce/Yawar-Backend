@@ -74,6 +74,10 @@ run "private_nodes_behind_a_nat_bastion" {
     error_message = "the bastion accepts traffic from the nodes; no node holds a public address"
   }
   assert {
+    condition     = alltrue([for n in aws_instance.node : !n.associate_public_ip_address]) && aws_instance.bastion[0].associate_public_ip_address
+    error_message = "the public address is declared: none on the nodes, one on the bastion"
+  }
+  assert {
     condition     = length(aws_lb.this[0].subnet_mapping) == 2 && length(aws_eip.lb_extra) == 1 && aws_lb.this[0].enable_cross_zone_load_balancing
     error_message = "the load balancer spans both zones"
   }
