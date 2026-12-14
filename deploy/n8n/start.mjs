@@ -19,6 +19,8 @@ const WORKFLOWS = [
   { id: 'yawarDonorReg001', file: 'donor-registered.json' },
   { id: 'yawarColdChain001', file: 'excursion-alerts.json' },
 ];
+/** The n8n binary of the n8nio/n8n image, by absolute path: what runs does not depend on PATH. */
+const N8N_BIN = '/usr/local/bin/n8n';
 const bcrypt = createRequire('/usr/local/lib/node_modules/n8n/package.json')('bcryptjs');
 
 const env = (name, fallback) => {
@@ -78,7 +80,7 @@ for (const name of ['N8N_OWNER_PASSWORD', 'N8N_RABBITMQ_PASSWORD', 'MAIL_PASSWOR
 }
 
 const work = mkdtempSync(join(tmpdir(), 'yawar-'));
-const n8n = (...args) => execFileSync('n8n', args, { stdio: 'inherit', env: n8nEnv });
+const n8n = (...args) => execFileSync(N8N_BIN, args, { stdio: 'inherit', env: n8nEnv });
 try {
   writeFileSync(join(work, 'credentials.json'), JSON.stringify(credentials), { mode: 0o600 });
   n8n('import:credentials', `--input=${join(work, 'credentials.json')}`);
@@ -91,6 +93,6 @@ try {
   rmSync(work, { recursive: true, force: true });
 }
 
-const server = spawn('n8n', ['start'], { stdio: 'inherit', env: n8nEnv });
+const server = spawn(N8N_BIN, ['start'], { stdio: 'inherit', env: n8nEnv });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal));
 server.on('exit', (code) => process.exit(code ?? 1));
