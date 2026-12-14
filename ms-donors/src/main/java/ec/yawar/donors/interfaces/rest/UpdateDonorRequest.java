@@ -26,7 +26,7 @@ public record UpdateDonorRequest(
         @Schema(description = "Declared blood type, unconfirmed until staff confirm it", example = "O+", nullable = true)
         @Pattern(regexp = "(O|A|B|AB)[+-]") String bloodType,
         @Schema(description = "Phone, digits with an optional leading +", example = "+593990000000", nullable = true)
-        @Pattern(regexp = Contact.PHONE) String phone,
+        @Pattern(regexp = Contact.PHONE_PATTERN) String phone,
         @Schema(description = "Telegram username; a leading @ is removed", example = "yawar_donor", nullable = true)
         @Pattern(regexp = Contact.TELEGRAM_USERNAME) String telegramUsername,
         @Schema(description = "How the donor wants to be contacted", nullable = true) PreferredChannel preferredChannel) {
