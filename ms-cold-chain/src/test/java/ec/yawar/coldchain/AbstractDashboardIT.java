@@ -2,6 +2,7 @@ package ec.yawar.coldchain;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
+import com.jayway.jsonpath.JsonPath;
 import ec.yawar.coldchain.application.RawReading;
 import ec.yawar.coldchain.application.ReadingProcessing;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +31,7 @@ abstract class AbstractDashboardIT extends AbstractFridgeApiIT {
     protected UUID dashFridge(String name, String component, String range) throws Exception {
         String created = register(key(), body(PREFIX + name + "-" + UUID.randomUUID().toString().substring(0, 8),
                 UUID.randomUUID(), component, range), "logistics").andReturn().getResponse().getContentAsString();
-        return UUID.fromString(created.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1"));
+        return UUID.fromString(JsonPath.read(created, "$.id"));
     }
 
     /** What one Kafka batch does: store, update the last reading, evaluate the excursion, all in one transaction. */

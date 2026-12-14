@@ -55,6 +55,12 @@ class SimulatorMqttIT {
             .withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/bin/sh", "/opt/yawar/mosquitto-entrypoint.sh"))
             .waitingFor(Wait.forListeningPort());
 
+    /** The temperature of a payload whose shape was just checked: what follows the key, up to the closing brace. */
+    private static double temperatureOf(String payload) {
+        String key = "\"temperature\":";
+        return Double.parseDouble(payload.substring(payload.indexOf(key) + key.length(), payload.length() - 1));
+    }
+
     private static String url() {
         return "tcp://" + MOSQUITTO.getHost() + ":" + MOSQUITTO.getMappedPort(1883);
     }
@@ -122,8 +128,7 @@ class SimulatorMqttIT {
             // What the ingestor parses: exactly ts and temperature, an excursion above the range maximum.
             for (String payload : received.get("yawar/coldchain/" + config.fridgeIds().get(0) + "/temp")) {
                 assertThat(payload).matches("\\{\"ts\":\"[^\"]+\",\"temperature\":\\d+\\.\\d{2}\\}");
-                assertThat(Double.parseDouble(payload.replaceAll(".*\"temperature\":", "").replace("}", "")))
-                        .isGreaterThanOrEqualTo(8.5);
+                assertThat(temperatureOf(payload)).isGreaterThanOrEqualTo(8.5);
             }
         } finally {
             listener.disconnect();

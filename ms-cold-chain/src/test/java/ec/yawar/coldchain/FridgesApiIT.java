@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -136,12 +137,10 @@ class FridgesApiIT extends AbstractFridgeApiIT {
     void theListShowsEachFridgeWithItsLatestReadingByLabelAndIsPaginated() throws Exception {
         UUID location = UUID.randomUUID();
         String label = "ZList-" + UUID.randomUUID().toString().substring(0, 8);
-        String id = register(key(), body(label + "-b", location, "RED_CELLS", null), "logistics")
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()
-                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
-        String idA = register(key(), body(label + "-a", location, "RED_CELLS", null), "logistics")
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()
-                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        String id = JsonPath.read(register(key(), body(label + "-b", location, "RED_CELLS", null), "logistics")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        String idA = JsonPath.read(register(key(), body(label + "-a", location, "RED_CELLS", null), "logistics")
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
         Instant older = Instant.now().minusSeconds(120).truncatedTo(ChronoUnit.SECONDS);
         Instant newer = older.plusSeconds(60);
         // Through the store, as the pipeline does: it also keeps the last reading the list shows.
