@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -501,6 +502,43 @@ class ReservationServiceTest {
         verify(units, never()).save(any());
         verify(reservations, never()).save(any());
         verify(events, never()).unitsDelivered(any(), any());
+    }
+
+    @Test
+    void aReserveThatArrivesAfterItsReleaseIsRejectedWithTheRequestOfTheCommand() {
+        ReserveRequest request = request(1);
+        when(reservations.findByIdForUpdate(request.reservationId()))
+                .thenReturn(Optional.of(Reservation.tombstone(request.reservationId())));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.reserve(request));
+
+        CommandRejected expected = new CommandRejected("inventory.reserve", request.reservationId(),
+                request.requestId(), CommandRejection.RELEASED_BEFORE_RESERVED, "released-before-reserved");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(events, never()).reservationRejected(any());
+        verify(reservations, never()).insert(any());
+    }
+
+    @Test
+    void notEnoughStockIsTheNormalRejectionOfAReserveNotACommandRejection() {
+        ReserveRequest request = request(2);
+        when(reservations.findByIdForUpdate(request.reservationId())).thenReturn(Optional.empty());
+        when(units.lockAvailableFefo(any(), any(), any(), anyInt(), any())).thenReturn(List.of());
+
+        assertThat(answerTo(SagaCommand.reserve(request))).isEmpty();
+
+        verify(events).reservationRejected(any());
+        verify(events, never()).commandRejected(any(), anyLong());
+    }
+
+    @Test
+    void onlyAReserveCommandCarriesAReserveRequest() {
+        assertThatThrownBy(() -> new SagaCommand(SagaCommand.Type.RESERVE, UUID.randomUUID(), null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SagaCommand(SagaCommand.Type.RELEASE, UUID.randomUUID(), request(1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

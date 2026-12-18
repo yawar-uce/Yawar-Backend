@@ -67,11 +67,14 @@ public class ReservationService {
     }
 
     /** One command of the dispatch saga, as the consumer read it. */
-    public record SagaCommand(Type type, UUID reservationId) {
+    public record SagaCommand(Type type, UUID reservationId, ReserveRequest reserve) {
 
         /** The commands and their routing keys on {@code yawar.commands} (the {@code commandType} of a refusal). */
         public enum Type {
-            DISPATCH("inventory.dispatch"), DELIVER("inventory.deliver"), RELEASE("inventory.release");
+            RESERVE("inventory.reserve"),
+            RELEASE("inventory.release"),
+            DISPATCH("inventory.dispatch"),
+            DELIVER("inventory.deliver");
 
             private final String routingKey;
 
@@ -84,8 +87,20 @@ public class ReservationService {
             }
         }
 
+        public SagaCommand {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(reservationId, "reservationId");
+            if ((type == Type.RESERVE) != (reserve != null)) {
+                throw new IllegalArgumentException("only a reserve command carries a reserve request");
+            }
+        }
+
+        public static SagaCommand reserve(ReserveRequest request) {
+            return new SagaCommand(Type.RESERVE, request.reservationId(), request);
+        }
+
         public static SagaCommand of(Type type, UUID reservationId) {
-            return new SagaCommand(type, reservationId);
+            return new SagaCommand(type, reservationId, null);
         }
     }
 
@@ -113,6 +128,13 @@ public class ReservationService {
      */
     @Transactional
     public Optional<CommandRejected> handle(SagaCommand command) {
+        if (command.type() == SagaCommand.Type.RESERVE) {
+            // The tombstone of an earlier release: the saga had given up, and is told so.
+            return reserve(command.reserve()).isTombstone()
+                    ? Optional.of(reject(command, CommandRejection.RELEASED_BEFORE_RESERVED,
+                            RELEASED_BEFORE_RESERVED_CODE))
+                    : Optional.empty();
+        }
         try {
             switch (command.type()) {
                 case DISPATCH -> confirmDispatch(command.reservationId());
@@ -134,11 +156,18 @@ public class ReservationService {
         }
     }
 
+    /** Code of a reserve refused by a tombstone; the other codes are the ERROR_CODE of the rule that failed. */
+    public static final String RELEASED_BEFORE_RESERVED_CODE = "released-before-reserved";
+
     /** Announces the refusal of a command. Nothing else may have been written in this transaction. */
     private CommandRejected reject(SagaCommand command, CommandRejection reason, String code) {
         Optional<Reservation> known = reservations.findByIdForUpdate(command.reservationId());
+        // A reserve brings its request; for the other commands only the stored reservation knows it.
+        UUID requestId = command.reserve() != null
+                ? command.reserve().requestId()
+                : known.map(Reservation::requestId).orElse(null);
         CommandRejected rejection = new CommandRejected(command.type().routingKey(), command.reservationId(),
-                known.map(Reservation::requestId).orElse(null), reason, code);
+                requestId, reason, code);
         events.commandRejected(rejection, known.map(Reservation::version).orElse(0L));
         log.info("Command {} for the reservation {} rejected: {}", rejection.commandType(), rejection.reservationId(),
                 code);

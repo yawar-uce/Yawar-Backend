@@ -5,7 +5,6 @@ import ec.yawar.inventory.application.ReservationService.ReserveRequest;
 import ec.yawar.inventory.application.ReservationService.SagaCommand;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.InvalidUnitTransitionException;
-import ec.yawar.inventory.domain.Reservation;
 import ec.yawar.inventory.domain.UnitRuleException;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
@@ -64,7 +63,7 @@ class InventoryCommandsConsumer extends BaseConsumer {
         Payloads payload = Payloads.of(envelope);
         UUID reservationId = payload.uuid("reservationId");
         switch (envelope.eventType()) {
-            case RESERVE -> reserve(envelope, reserveRequest(reservationId, payload));
+            case RESERVE -> reserve(envelope, SagaCommand.reserve(reserveRequest(reservationId, payload)));
             case RELEASE -> answer(envelope, SagaCommand.of(SagaCommand.Type.RELEASE, reservationId));
             case DISPATCH -> answer(envelope, SagaCommand.of(SagaCommand.Type.DISPATCH, reservationId));
             case DELIVER -> answer(envelope, SagaCommand.of(SagaCommand.Type.DELIVER, reservationId));
@@ -78,11 +77,9 @@ class InventoryCommandsConsumer extends BaseConsumer {
                 rejection.code()));
     }
 
-    private void reserve(Envelope envelope, ReserveRequest request) {
+    private void reserve(Envelope envelope, SagaCommand command) {
         try {
-            Reservation result = reservations.reserve(request);
-            log.info("Command {}: reservation {} is {}", envelope.eventId(), request.reservationId(),
-                    result.status());
+            answer(envelope, command);
         } catch (InvalidUnitTransitionException | UnitRuleException e) {
             throw new NonRetryableMessageException(envelope.eventType() + " refused: " + e.getClass().getSimpleName());
         }

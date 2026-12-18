@@ -66,6 +66,8 @@ public interface InventoryEvents {
         RESERVATION_NOT_FOUND,
         /** The reservation is not in the state the command needs. */
         INVALID_RESERVATION_STATE,
+        /** A reserve for an id whose release had already arrived: the saga had given up. */
+        RELEASED_BEFORE_RESERVED,
         /** A unit of the reservation cannot make the move the command asks for. */
         UNIT_NOT_ELIGIBLE
     }
@@ -75,7 +77,7 @@ public interface InventoryEvents {
      *
      * @param commandType   routing key of the command, e.g. {@code inventory.dispatch}
      * @param reservationId the reservation the command named
-     * @param requestId     the hospital request, when the stored reservation tells it; else null
+     * @param requestId     the hospital request, when the command or the stored reservation tells it; else null
      * @param reason        the stable reason
      * @param code          the error code of the rule that failed, e.g. {@code reservation-not-found}
      */
