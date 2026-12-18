@@ -502,4 +502,14 @@ class ReservationServiceTest {
         verify(reservations, never()).save(any());
         verify(events, never()).unitsDelivered(any(), any());
     }
+
+    @Test
+    void aTechnicalFailureIsNotAnsweredSoThatTheMessageIsRetried() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenThrow(new IllegalStateException("database is away"));
+
+        assertThatThrownBy(() -> service.handle(SagaCommand.of(SagaCommand.Type.DELIVER, id)))
+                .isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(events);
+    }
 }
