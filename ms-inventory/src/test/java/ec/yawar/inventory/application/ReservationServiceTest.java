@@ -38,6 +38,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -359,5 +361,31 @@ class ReservationServiceTest {
         assertThat(result).contains(expected);
         verify(events).commandRejected(expected, 0L);
         verifyNoInteractions(units, stock);
+    }
+
+    /** A command is answered, never thrown back: an exception here would send the message to the retry queue. */
+    private Optional<CommandRejected> answerTo(SagaCommand command) {
+        try {
+            return service.handle(command);
+        } catch (RuntimeException e) {
+            throw new AssertionError("the command was not answered, it threw " + e, e);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = {"REJECTED", "RELEASED"})
+    void aDispatchOfARejectedOrReleasedReservationIsRejectedWithItsRequest(Status status) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, status, 2).withVersion(3);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 3L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
     }
 }

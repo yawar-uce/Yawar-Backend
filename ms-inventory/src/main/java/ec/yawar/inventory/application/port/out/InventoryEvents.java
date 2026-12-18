@@ -63,7 +63,9 @@ public interface InventoryEvents {
     /** Why a saga command was refused. Part of the event contract. */
     enum CommandRejection {
         /** The command names a reservation this service never stored. */
-        RESERVATION_NOT_FOUND
+        RESERVATION_NOT_FOUND,
+        /** The reservation is not in the state the command needs. */
+        INVALID_RESERVATION_STATE
     }
 
     /**

@@ -118,6 +118,9 @@ public class ReservationService {
                 } catch (ReservationNotFoundException e) {
                     return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
                             ReservationNotFoundException.ERROR_CODE));
+                } catch (InvalidReservationStateException e) {
+                    return Optional.of(reject(command, CommandRejection.INVALID_RESERVATION_STATE,
+                            InvalidReservationStateException.ERROR_CODE));
                 }
             }
             case DELIVER -> {
@@ -134,9 +137,10 @@ public class ReservationService {
 
     /** Announces the refusal of a command. Nothing else may have been written in this transaction. */
     private CommandRejected reject(SagaCommand command, CommandRejection reason, String code) {
-        CommandRejected rejection = new CommandRejected(command.type().routingKey(), command.reservationId(), null,
-                reason, code);
-        events.commandRejected(rejection, 0);
+        Optional<Reservation> known = reservations.findByIdForUpdate(command.reservationId());
+        CommandRejected rejection = new CommandRejected(command.type().routingKey(), command.reservationId(),
+                known.map(Reservation::requestId).orElse(null), reason, code);
+        events.commandRejected(rejection, known.map(Reservation::version).orElse(0L));
         log.info("Command {} for the reservation {} rejected: {}", rejection.commandType(), rejection.reservationId(),
                 code);
         return rejection;
