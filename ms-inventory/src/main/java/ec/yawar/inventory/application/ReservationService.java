@@ -43,6 +43,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Every command is idempotent by reservation id</b>: a repeat finds the stored reservation and changes nothing.
  * A release for an id never seen is remembered (tombstone), so that a reserve that arrives later is refused instead
  * of holding units for a saga that already gave up.
+ *
+ * <p><b>A command that breaks a business rule is answered, not dropped</b>: {@link #handle(SagaCommand)} catches the
+ * rule's exception inside the transaction and writes {@code inventory.command.rejected} to the outbox, so the saga
+ * compensates at once. That is only safe because nothing is written before the rule is checked: every method below
+ * runs all its domain checks on the units and the reservation first and saves afterwards.
  */
 @Service
 public class ReservationService {
@@ -122,21 +127,23 @@ public class ReservationService {
     }
 
     /**
-     * Runs one saga command.
+     * Runs one saga command. A command that breaks a business rule changes nothing and is answered with
+     * {@code inventory.command.rejected} in this same transaction; technical failures are not caught, so the message
+     * is retried.
      *
-     * @return the refusal that was announced, or empty when the command was carried out
+     * @return the refusal that was announced, or empty when the command was carried out (or was a harmless repeat)
      */
     @Transactional
     public Optional<CommandRejected> handle(SagaCommand command) {
-        if (command.type() == SagaCommand.Type.RESERVE) {
-            // The tombstone of an earlier release: the saga had given up, and is told so.
-            return reserve(command.reserve()).isTombstone()
-                    ? Optional.of(reject(command, CommandRejection.RELEASED_BEFORE_RESERVED,
-                            RELEASED_BEFORE_RESERVED_CODE))
-                    : Optional.empty();
-        }
         try {
             switch (command.type()) {
+                case RESERVE -> {
+                    // The tombstone of an earlier release: the saga had given up, and is told so.
+                    if (reserve(command.reserve()).isTombstone()) {
+                        return Optional.of(reject(command, CommandRejection.RELEASED_BEFORE_RESERVED,
+                                RELEASED_BEFORE_RESERVED_CODE));
+                    }
+                }
                 case DISPATCH -> confirmDispatch(command.reservationId());
                 case DELIVER -> confirmDelivery(command.reservationId());
                 case RELEASE -> release(command.reservationId());
@@ -193,13 +200,17 @@ public class ReservationService {
             events.reservationRejected(rejected);
             return rejected;
         }
+        // Every unit is checked before the first write, the reservation row included: a refusal half way must leave
+        // nothing behind.
+        for (BloodUnit unit : picked) {
+            unit.reserve(request.reservationId(), now);
+        }
         Reservation confirmed = reservations.insert(Reservation.confirmed(request.reservationId(),
                 request.requestId(), request.bankId(), request.bloodType(), request.component(), request.quantity(),
                 now.plus(settings.reservationTtl())));
         List<BloodUnit> reserved = new ArrayList<>(picked.size());
         List<StockKey> touched = new ArrayList<>(picked.size());
         for (BloodUnit unit : picked) {
-            unit.reserve(confirmed.id(), now);
             BloodUnit saved = units.save(unit);
             reserved.add(saved);
             StockKey.of(saved).ifPresent(touched::add);
