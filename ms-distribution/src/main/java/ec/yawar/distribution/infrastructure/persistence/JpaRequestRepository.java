@@ -86,6 +86,12 @@ class JpaRequestRepository implements RequestRepository {
     }
 
     @Override
+    public Optional<DistributionRequest> findByIdForUpdate(UUID id) {
+        return first(em.createNativeQuery("SELECT * FROM distribution_request WHERE id = :id FOR UPDATE",
+                RequestEntity.class).setParameter("id", id));
+    }
+
+    @Override
     public Optional<DistributionRequest> findByReservationForUpdate(UUID reservationId) {
         return first(em.createNativeQuery("SELECT * FROM distribution_request WHERE reservation_id = :reservation "
                 + "FOR UPDATE", RequestEntity.class).setParameter("reservation", reservationId));

@@ -17,6 +17,8 @@ public interface RequestRepository {
     /** Stores the new state and its history entries, and gives the request its new version. */
     void save(DistributionRequest request);
 
+    Optional<DistributionRequest> findByIdForUpdate(UUID id);
+
     /** Locks the request whose last reservation is that one. */
     Optional<DistributionRequest> findByReservationForUpdate(UUID reservationId);
 
