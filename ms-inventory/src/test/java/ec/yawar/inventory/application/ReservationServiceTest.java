@@ -346,4 +346,18 @@ class ReservationServiceTest {
         verify(reservations, never()).insert(any());
         verify(reservations, never()).save(any());
     }
+
+    @Test
+    void aDeliveryOfAnUnknownReservationIsRejected() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.empty());
+
+        Optional<CommandRejected> result = service.handle(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        CommandRejected expected = new CommandRejected("inventory.deliver", id, null,
+                CommandRejection.RESERVATION_NOT_FOUND, "reservation-not-found");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+    }
 }
