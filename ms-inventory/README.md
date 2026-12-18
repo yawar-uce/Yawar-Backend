@@ -6,7 +6,9 @@ Blood units and their lifecycle, FEFO reservations for the dispatch saga, aggreg
 
 - REST contract: [`docs/openapi/ms-inventory.yaml`](../docs/openapi/ms-inventory.yaml) (the web client works from that
   file only). The running service serves the generated one at `/v3/api-docs`.
-- Event contract: [below](#event-contract). ms-distribution integrates with this service through it and nothing else.
+- Event contract: [below](#event-contract), and the same messages as AsyncAPI 3 in
+  [`docs/asyncapi/ms-inventory.yaml`](../docs/asyncapi/ms-inventory.yaml). ms-distribution integrates with this
+  service through it and nothing else.
 
 ## What it does
 
@@ -32,7 +34,7 @@ every status except DELIVERED and DISCARDED ──▶ DISCARDED
 ```
 
 The table of transitions lives in `UnitStatus` and `BloodUnit` asks it before every change: an invalid transition is the
-domain error `invalid-unit-transition` wherever it starts (REST → 409, command → dead-letter queue). Shelf life by
+domain error `invalid-unit-transition` wherever it starts (REST → 409, command → `inventory.command.rejected`). Shelf life by
 component, from collection: WHOLE_BLOOD 35 days, RBC 42, PLASMA 365, PLATELETS 5.
 
 ## Design principles
@@ -110,7 +112,9 @@ Every event and command is wrapped in the Yawar envelope of `yawar-platform`:
 ```
 
 `traceparent` (W3C) and `correlationId` continue the trace of the request or message that caused the change, so one
-trace covers the whole saga. Payloads carry **identifiers only**: never a donor id, a name or any personal data (LOPDP). Changes are
+trace covers the whole saga. Both also travel as AMQP headers (`traceparent`, `x-correlation-id`), and the AMQP
+properties repeat the envelope: `message-id` = `eventId` (the **idempotency key** of the message), `type` =
+`eventType`, `app-id` = `producer`. Payloads carry **identifiers only**: never a donor id, a name or any personal data (LOPDP). Changes are
 additive; an incompatible change would be published as `schemaVersion: 2` next to the old one.
 
 ### Partition and ordering key
@@ -122,7 +126,7 @@ drop an older event of the same aggregate.
 | Aggregate type | `aggregateId` | `aggregateVersion` | Events |
 |---|---|---|---|
 | `unit` | `unitId` | version of the unit | `inventory.unit.*` |
-| `reservation` | `reservationId` | version of the reservation | `inventory.units.reserved`, `inventory.reservation.*`, `inventory.dispatch.confirmed`, `inventory.units.delivered` |
+| `reservation` | `reservationId` | version of the reservation (0 when none is stored) | `inventory.units.reserved`, `inventory.reservation.*`, `inventory.dispatch.confirmed`, `inventory.units.delivered`, `inventory.command.rejected` |
 | `stock` | `<bankId>:<bloodType>:<component>` | version of the alert | `inventory.stock.critical` |
 
 ### Published events (`yawar.events`)
@@ -139,10 +143,11 @@ drop an older event of the same aggregate.
 | `inventory.reservation.released` | reservation released (asked, expired or a unit was blocked) | ms-distribution |
 | `inventory.dispatch.confirmed` | the units of a reservation are IN_TRANSIT | ms-distribution (saga reply) |
 | `inventory.units.delivered` | the units of a reservation are DELIVERED | ms-distribution, ms-traceability |
+| `inventory.command.rejected` | a saga command broke a business rule; nothing changed | ms-distribution (saga reply) |
 | `inventory.stock.critical` | available stock fell below its minimum ("stock low") | ms-campaigns, ms-notifications, ms-analytics |
 
 Payloads (`bloodType`: `O_NEG O_POS A_NEG A_POS B_NEG B_POS AB_NEG AB_POS`; `component`: `WHOLE_BLOOD RBC PLASMA
-PLATELETS`; instants in ISO-8601 UTC; a member marked *nullable* is present with `null`):
+PLATELETS`; instants in ISO-8601 UTC; a member marked *nullable* may be `null` or absent):
 
 ```jsonc
 // inventory.unit.registered
@@ -186,6 +191,16 @@ PLATELETS`; instants in ISO-8601 UTC; a member marked *nullable* is present with
 // inventory.dispatch.confirmed and inventory.units.delivered
 { "reservationId": "…", "requestId": "…", "unitIds": ["…", "…"] }
 
+// inventory.command.rejected        commandType: inventory.reserve | inventory.release | inventory.dispatch |
+//                                   inventory.deliver
+//                                   reason: RESERVATION_NOT_FOUND | INVALID_RESERVATION_STATE |
+//                                   RELEASED_BEFORE_RESERVED | UNIT_NOT_ELIGIBLE
+//                                   code: reservation-not-found | invalid-reservation-state |
+//                                   released-before-reserved | invalid-unit-transition | unit-expired
+//                                   requestId nullable (unknown reservation)
+{ "commandType": "inventory.dispatch", "reservationId": "…", "requestId": "…",
+  "reason": "INVALID_RESERVATION_STATE", "code": "invalid-reservation-state" }
+
 // inventory.stock.critical          aggregateId "<bankId>:O_NEG:WHOLE_BLOOD"
 { "bankId": "…", "bloodType": "O_NEG", "component": "WHOLE_BLOOD", "available": 3, "minimum": 5 }
 ```
@@ -200,12 +215,12 @@ Queue `inventory.commands` (quorum, single active consumer), bound with one rout
 the outbox of the caller (`OutboxMessage.command(routingKey, …)` of `yawar-platform`), wrapped in the envelope with
 `eventType` = the routing key and a fresh `eventId` per command.
 
-| Routing key = `eventType` | Payload | Answer (event) |
-|---|---|---|
-| `inventory.reserve` | `{ "reservationId", "requestId", "bankId"?, "bloodType", "component", "quantity" }` | `inventory.units.reserved` **or** `inventory.reservation.rejected` |
-| `inventory.release` | `{ "reservationId" }` | `inventory.reservation.released` (reason `REQUESTED`) |
-| `inventory.dispatch` | `{ "reservationId" }` | `inventory.dispatch.confirmed` |
-| `inventory.deliver` | `{ "reservationId" }` | `inventory.units.delivered` |
+| Routing key = `eventType` | Payload | Answer (event) | Refused with `inventory.command.rejected` when |
+|---|---|---|---|
+| `inventory.reserve` | `{ "reservationId", "requestId", "bankId"?, "bloodType", "component", "quantity" }` | `inventory.units.reserved` **or** `inventory.reservation.rejected` | its release had already arrived (`RELEASED_BEFORE_RESERVED`) |
+| `inventory.release` | `{ "reservationId" }` | `inventory.reservation.released` (reason `REQUESTED`) | the units already left (`INVALID_RESERVATION_STATE`) |
+| `inventory.dispatch` | `{ "reservationId" }` | `inventory.dispatch.confirmed` | unknown reservation (`RESERVATION_NOT_FOUND`); rejected or released (`INVALID_RESERVATION_STATE`); a unit cannot leave (`UNIT_NOT_ELIGIBLE`) |
+| `inventory.deliver` | `{ "reservationId" }` | `inventory.units.delivered` | unknown reservation (`RESERVATION_NOT_FOUND`); not dispatched (`INVALID_RESERVATION_STATE`) |
 
 ```json
 { "reservationId": "5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55", "requestId": "a7c1…", "bankId": null,
@@ -228,14 +243,18 @@ Rules:
 - **A unit of a confirmed reservation is quarantined or discarded** (excursion or staff): the whole reservation is
   released (`UNIT_BLOCKED`), its other units go back to AVAILABLE, and the saga must reserve again.
 - **Release** of a CONFIRMED reservation frees its units; of a REJECTED or RELEASED one it does nothing. A release for
-  a `reservationId` never seen is remembered: a reserve that arrives later with that id is refused silently (no units
-  held, no event), so a saga that gave up never holds stock.
+  a `reservationId` never seen is remembered: a reserve that arrives later with that id holds no units and is refused
+  with `inventory.command.rejected` (`RELEASED_BEFORE_RESERVED`), so a saga that gave up never holds stock.
 - **Order**: `inventory.dispatch` needs a CONFIRMED reservation and `inventory.deliver` a DISPATCHED one; both are
   idempotent once done.
-- **Commands that can never succeed go to `inventory.commands.dlq` at once and nothing changes**: a malformed payload,
-  dispatch or deliver of an unknown, rejected or released reservation, deliver before dispatch, release after
-  dispatch. There is no error event: the saga's own timeout is the compensation (YAW-DOC-07 §9.5). Transient failures
-  are retried (30 s apart, 5 attempts) before the dead-letter queue.
+- **A command that breaks a business rule is answered, never dropped**: nothing changes and
+  `inventory.command.rejected { commandType, reservationId, requestId, reason, code }` is written to the outbox in the
+  transaction that consumes the command, so the saga compensates at once (the table above lists the cases). Switch on
+  `reason`; `code` is the error code of the rule that failed. The same command sent again with a new `eventId` is
+  rejected again; a redelivery of the same `eventId` is dropped by the inbox.
+- **The dead-letter queue `inventory.commands.dlq` is only for what no answer can fix**: a payload that breaks this
+  contract (missing or malformed member, unknown blood type, `quantity` out of range), at once; and a technical failure
+  that survives the retries (30 s apart, 5 attempts).
 
 ### Events consumed (`yawar.events`)
 
@@ -315,6 +334,6 @@ make coverage S=ms-inventory                         # everything + the 70 % JaC
 ```
 
 Tests: unit (`domain`, `application`, adapters without Spring), integration (`*IT`: FEFO, concurrency of
-reservations, expiry and TTL jobs, idempotent consumers, REST with MockMvc 2xx/4xx/403, security matrix, OpenAPI
+reservations, expiry and TTL jobs, idempotent consumers and rejected commands, REST with MockMvc 2xx/4xx/403, security matrix, OpenAPI
 contract), architecture rules (`ArchitectureTest`), k6 (`load-tests/inventory-load.js`) and end to end
 (`e2e-tests`, `InventoryAccessE2E`).
