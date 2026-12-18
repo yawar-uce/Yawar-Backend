@@ -8,11 +8,13 @@ import ec.yawar.inventory.application.port.out.ReservationRepository;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
+import ec.yawar.inventory.domain.InvalidUnitTransitionException;
 import ec.yawar.inventory.domain.Reservation;
 import ec.yawar.inventory.domain.Reservation.InvalidReservationStateException;
 import ec.yawar.inventory.domain.Reservation.RejectionReason;
 import ec.yawar.inventory.domain.Reservation.ReleaseReason;
 import ec.yawar.inventory.domain.Reservation.Status;
+import ec.yawar.inventory.domain.UnitRuleException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -124,6 +126,11 @@ public class ReservationService {
         } catch (InvalidReservationStateException e) {
             return Optional.of(reject(command, CommandRejection.INVALID_RESERVATION_STATE,
                     InvalidReservationStateException.ERROR_CODE));
+        } catch (InvalidUnitTransitionException e) {
+            return Optional.of(reject(command, CommandRejection.UNIT_NOT_ELIGIBLE,
+                    InvalidUnitTransitionException.ERROR_CODE));
+        } catch (UnitRuleException e) {
+            return Optional.of(reject(command, CommandRejection.UNIT_NOT_ELIGIBLE, e.code()));
         }
     }
 

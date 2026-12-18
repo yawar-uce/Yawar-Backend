@@ -65,7 +65,9 @@ public interface InventoryEvents {
         /** The command names a reservation this service never stored. */
         RESERVATION_NOT_FOUND,
         /** The reservation is not in the state the command needs. */
-        INVALID_RESERVATION_STATE
+        INVALID_RESERVATION_STATE,
+        /** A unit of the reservation cannot make the move the command asks for. */
+        UNIT_NOT_ELIGIBLE
     }
 
     /**

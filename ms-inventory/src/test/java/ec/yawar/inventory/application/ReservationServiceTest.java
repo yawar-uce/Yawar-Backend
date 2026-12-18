@@ -38,6 +38,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -420,5 +421,29 @@ class ReservationServiceTest {
         verify(events).commandRejected(expected, 2L);
         verifyNoInteractions(units, stock);
         verify(reservations, never()).save(any());
+    }
+
+    private static BloodUnit expiredHeldBy(UUID reservation) {
+        return BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, NOW.minus(Duration.ofDays(1)), NOW.minus(Duration.ofHours(1)), UnitStatus.RESERVED,
+                BANK, null, reservation, null, null, 2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, unit-expired", "false, invalid-unit-transition"})
+    void aDispatchWithAUnitThatCannotLeaveIsRejected(boolean expired, String code) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 1);
+        BloodUnit unit = expired ? expiredHeldBy(id) : heldBy(id, UnitStatus.IN_TRANSIT);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(unit));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, reservation.requestId(),
+                CommandRejection.UNIT_NOT_ELIGIBLE, code);
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verify(events, never()).dispatchConfirmed(any(), any());
     }
 }
