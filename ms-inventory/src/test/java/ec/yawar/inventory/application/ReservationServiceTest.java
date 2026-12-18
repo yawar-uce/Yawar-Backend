@@ -404,4 +404,21 @@ class ReservationServiceTest {
         verifyNoInteractions(units, stock);
         verify(reservations, never()).save(any());
     }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = {"DISPATCHED", "DELIVERED"})
+    void aReleaseAfterTheUnitsLeftIsRejectedAndFreesNothing(Status status) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, status, 1).withVersion(2);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.RELEASE, id));
+
+        CommandRejected expected = new CommandRejected("inventory.release", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 2L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
+    }
 }

@@ -69,7 +69,7 @@ public class ReservationService {
 
         /** The commands and their routing keys on {@code yawar.commands} (the {@code commandType} of a refusal). */
         public enum Type {
-            DISPATCH("inventory.dispatch"), DELIVER("inventory.deliver");
+            DISPATCH("inventory.dispatch"), DELIVER("inventory.deliver"), RELEASE("inventory.release");
 
             private final String routingKey;
 
@@ -115,6 +115,7 @@ public class ReservationService {
             switch (command.type()) {
                 case DISPATCH -> confirmDispatch(command.reservationId());
                 case DELIVER -> confirmDelivery(command.reservationId());
+                case RELEASE -> release(command.reservationId());
             }
             return Optional.empty();
         } catch (ReservationNotFoundException e) {
