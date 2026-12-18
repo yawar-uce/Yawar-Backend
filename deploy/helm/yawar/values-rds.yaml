@@ -24,5 +24,7 @@ ms-appointments:
   secretEnv:                # the role that the Job rds-bootstrap creates, whatever ms-appointments-secrets says
     APPOINTMENTS_DB_USER: { secret: postgres-services, key: APPOINTMENTS_DB_USER }
     APPOINTMENTS_DB_PASSWORD: { secret: postgres-services, key: APPOINTMENTS_DB_PASSWORD }
+# ms-inventory needs nothing here: its datasource is built from global.database (host, port, name, sslMode) in
+# values.yaml and its login comes from ms-inventory-secrets, the Secret the Job rds-bootstrap also reads.
 n8n:
   database: postgres        # the workflows move from the volume to the database n8n; the demo workflow is imported again
