@@ -1,0 +1,5 @@
+apiVersion: v2
+name: yawar-service
+description: Shared chart for every Yawar service (Deployment + ClusterIP Service)
+type: application
+version: 0.1.0

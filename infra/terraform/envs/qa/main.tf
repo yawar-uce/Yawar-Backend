@@ -7,10 +7,15 @@ module "cluster" {
   vpc_cidr           = "10.0.0.0/16"
   availability_zones = 1
   node_count         = 1
-  bastion            = true
-  admin_cidr         = var.admin_cidr
-  key_name           = var.key_name
-  public_host        = var.public_host
+  service_nodes = [ # one node per microservice (YAW-219); the platform stays on the first node
+    { name = "ms-donors", instance_type = "t3.medium" },
+    { name = "ms-appointments", instance_type = "t3.medium" },
+    { name = "ms-cold-chain", instance_type = "t3.large" }, # with TimescaleDB, Kafka, Mosquitto and the simulator
+  ]
+  bastion     = true
+  admin_cidr  = var.admin_cidr
+  key_name    = var.key_name
+  public_host = var.public_host
 
   downloads_bucket = var.downloads_bucket
 }

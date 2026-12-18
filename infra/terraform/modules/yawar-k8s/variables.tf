@@ -12,6 +12,20 @@ variable "node_count" {
   }
 }
 
+variable "service_nodes" {
+  type        = list(object({ name = string, instance_type = string }))
+  default     = []
+  description = "Extra workers after the node_count nodes, one per microservice. The deployment labels and taints them with their name."
+  validation {
+    condition     = alltrue([for n in var.service_nodes : can(regex("\\.(nano|micro|small|medium|large)$", n.instance_type))])
+    error_message = "AWS Academy allows EC2 instances up to size large."
+  }
+  validation {
+    condition     = length(var.service_nodes) <= 6
+    error_message = "At most 6 service nodes: the lab allows 9 instances."
+  }
+}
+
 variable "instance_type" {
   type    = string
   default = "t3.large"
@@ -54,7 +68,7 @@ variable "root_volume_gb" {
 
 variable "ecr_repositories" {
   type    = set(string)
-  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "samba-ad", "web"]
+  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
 }
 
 variable "downloads_bucket" {

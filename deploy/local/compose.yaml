@@ -1,0 +1,779 @@
+# Yawar local environment: shared infrastructure for development.
+# Use the Makefile at the repository root (`make up`, `make ps`, `make down`, `make reset`).
+# Optional profiles: `platform` (config-server, discovery-service, api-gateway, ms-donors, ms-appointments; `make up PROFILE=platform`),
+# `automation` (n8n, YAW-218: `make up PROFILE="platform automation"`, deploy/n8n/README.md),
+# `coldchain` (YAW-241: TimescaleDB, Kafka, Mosquitto and ms-cold-chain, which needs config-server and Eureka:
+# `make up PROFILE="platform coldchain"`; not part of `platform`, so that stays light),
+# `coldchain-simulator` (YAW-242: simulated fridge sensors, only on request: `make up PROFILE="platform coldchain coldchain-simulator"`),
+# `coldchain-grafana` (YAW-244: the cold-chain dashboard in its own Grafana on 127.0.0.1:3001, with a read-only database role;
+# `make up PROFILE="platform coldchain coldchain-grafana"`, deploy/grafana/README.md),
+# `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
+
+name: ${COMPOSE_PROJECT_NAME:-yawar}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      DONORS_DB_NAME: ${DONORS_DB_NAME}
+      DONORS_DB_USER: ${DONORS_DB_USER}
+      DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
+      # Optional: an .env created before YAW-237 has none of them and the init script then skips appointments_db.
+      APPOINTMENTS_DB_NAME: ${APPOINTMENTS_DB_NAME:-appointments_db}
+      APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
+      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:-}
+      KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME}
+      KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP (not the socket) so the temporary init server never counts; and both databases must exist.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" && for d in \"$$DONORS_DB_NAME\" \"$$KEYCLOAK_DB_NAME\"; do PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$d\" -tAc 'select 1' >/dev/null || exit 1; done"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.2.9-management-alpine
+    restart: unless-stopped
+    hostname: rabbitmq
+    entrypoint: ["/bin/sh", "/opt/yawar/rabbitmq-entrypoint.sh"]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      YAWAR_VHOSTS: ${RABBITMQ_VHOSTS}
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq-entrypoint.sh:/opt/yawar/rabbitmq-entrypoint.sh:ro
+    healthcheck:
+      # Healthy only once the broker answers AND the default user has access to every Yawar vhost.
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity && for v in $$YAWAR_VHOSTS; do rabbitmqctl -q list_permissions -p \"$$v\" 2>/dev/null | grep -q \"^$$RABBITMQ_DEFAULT_USER\" || exit 1; done"]
+      interval: 10s
+      timeout: 15s
+      retries: 20
+      start_period: 20s
+
+  # Redis 8 for the API Gateway rate limiter (YAW-33); later also Idempotency-Key and notification state. The password
+  # is passed through the environment (not on the command line shown by `ps`); data is kept in a volume (AOF).
+  redis:
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    command: ["start-dev"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME}
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_HTTP_PORT: "8080"
+      KC_HOSTNAME_STRICT: "false"
+      # Trust the lab CA of Samba AD (YAW-32): every PEM file in this directory. The directory (not a single file)
+      # is mounted so Keycloak starts the same when `make ad-cert` has not run yet (empty directory = no extra CA).
+      KC_TRUSTSTORE_PATHS: /opt/keycloak/ad-ca
+    volumes:
+      - ../ad/ca:/opt/keycloak/ad-ca:ro
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The image has no curl: query the management interface (port 9000) with bash /dev/tcp.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Applies deploy/keycloak/realms/<realm>.yaml to Keycloak (idempotent: re-running updates the realm) and exits.
+  # `make keycloak-import` re-applies it after editing the file. Secrets (Google) only from deploy/local/.env.
+  keycloak-config:
+    image: adorsys/keycloak-config-cli:6.6.0-26.8.1
+    restart: "no"
+    entrypoint: ["sh", "/import.sh"]    # the import, then Keycloak's user cache is cleared
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_USER: ${KEYCLOAK_ADMIN_USER}
+      KEYCLOAK_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KEYCLOAK_AVAILABILITYCHECK_ENABLED: "true"
+      KEYCLOAK_AVAILABILITYCHECK_TIMEOUT: 120s
+      IMPORT_FILES_LOCATIONS: /config/${KC_IMPORT_REALM:-yawar-dev}.yaml
+      IMPORT_VARSUBSTITUTION_ENABLED: "true"
+      # The file does not change when only a variable of .env does (KC_AD_ENABLED, KC_AD_BIND_PASSWORD): without this
+      # a second import is skipped as "unchanged". Same as the Helm Job.
+      IMPORT_CACHE_ENABLED: "false"
+      IMPORT_MANAGED_REQUIRED_ACTION: no-delete
+      # Without this, the import that first declares groups deletes every group made by hand.
+      IMPORT_MANAGED_GROUP: no-delete
+      KC_WEB_URL: ${KC_WEB_URL:-http://localhost:5173}
+      DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env (see .env.example)}
+      KC_SMTP_HOST: mailpit
+      KC_SMTP_PORT: "1025"
+      KC_GOOGLE_ENABLED: ${KC_GOOGLE_ENABLED:-false}
+      KC_GOOGLE_CLIENT_ID: ${KC_GOOGLE_CLIENT_ID:-not-configured}
+      KC_GOOGLE_CLIENT_SECRET: ${KC_GOOGLE_CLIENT_SECRET:-not-configured}
+      # Active Directory federation (YAW-32); disabled unless KC_AD_ENABLED=true in .env.
+      KC_AD_ENABLED: ${KC_AD_ENABLED:-false}
+      KC_AD_URL: ${KC_AD_URL:-ldaps://samba-ad:636}
+      KC_AD_BIND_DN: ${KC_AD_BIND_DN:-CN=svc.keycloak,OU=Servicios,OU=Yawar,DC=yawar,DC=lab}
+      KC_AD_BIND_PASSWORD: ${KC_AD_BIND_PASSWORD:-not-configured}
+    volumes:
+      - ../keycloak/realms:/config:ro
+      - ../keycloak/import.sh:/import.sh:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # Test-only OIDC identity provider (stands in for Google, HU-02): interactive login where the claims
+  # (email, given_name, ...) are typed in a form. Used only by deploy/keycloak/test_realm.py; never in a realm file.
+  idp-mock:
+    profiles: ["idp-mock"]
+    image: ghcr.io/navikt/mock-oauth2-server:3.0.1
+    restart: "no"
+    environment:
+      JSON_CONFIG: '{"interactiveLogin": true}'
+    ports:
+      - "127.0.0.1:${IDP_MOCK_PORT:-8099}:8080"
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    volumes:
+      - mailpit-data:/data
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  # n8n demo workflow (YAW-218, profile `automation`): http://localhost:5678, login N8N_OWNER_EMAIL /
+  # N8N_OWNER_PASSWORD. DonorRegistered on RabbitMQ -> email to N8N_ADMIN_EMAIL in Mailpit; excursions of ms-cold-chain ->
+  # Telegram or email (deploy/n8n/README.md). n8n-setup creates their queues and its read-only broker user, then exits.
+  n8n-setup:
+    profiles: ["automation"]
+    image: n8nio/n8n:2.49.9
+    restart: "no"
+    entrypoint: ["node", "/opt/yawar/setup.mjs"]
+    environment:
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_USER}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      N8N_RABBITMQ_PASSWORD: ${N8N_RABBITMQ_PASSWORD:-change-me-n8n-rabbitmq}
+    volumes:
+      - ../n8n:/opt/yawar:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  n8n:
+    profiles: ["automation"]
+    image: n8nio/n8n:2.49.9
+    restart: unless-stopped
+    entrypoint: ["tini", "--", "node", "/opt/yawar/start.mjs"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change-me-n8n-encryption-key}
+      N8N_INSTANCE_OWNER_EMAIL: ${N8N_OWNER_EMAIL:-admin@yawar.lab}
+      N8N_OWNER_PASSWORD: ${N8N_OWNER_PASSWORD:-Change-me-n8n-1}
+      N8N_RABBITMQ_PASSWORD: ${N8N_RABBITMQ_PASSWORD:-change-me-n8n-rabbitmq}
+      RABBITMQ_VHOST: yawar-dev
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_ADMIN: ${N8N_ADMIN_EMAIL:-staff@yawar.lab}
+      # Cold-chain alerts go to this Telegram chat when both are set, by email (Mailpit) otherwise.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      N8N_SECURE_COOKIE: "false"            # plain HTTP on localhost
+      N8N_PUBLIC_API_DISABLED: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      GENERIC_TIMEZONE: America/Guayaquil
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ../n8n:/opt/yawar:ro
+    depends_on:
+      n8n-setup:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz/readiness >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+
+  # Local observability: OpenTelemetry Collector + Grafana with Tempo (traces), Loki (logs) and
+  # Prometheus (metrics) in one container. Services export OTLP to localhost:4317 (gRPC) / 4318 (HTTP).
+  # Grafana allows anonymous admin access, so it is bound to 127.0.0.1 only.
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.41.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${OTLP_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
+    volumes:
+      - otel-lgtm-data:/data
+    healthcheck:
+      # Script shipped in the image: waits for the ready file, then checks Grafana, Loki, Tempo,
+      # Prometheus and the collector.
+      test: ["CMD", "/otel-lgtm/docker/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Eureka server (YAW-217). Dashboard http://localhost:8761 (EUREKA_USER / EUREKA_PASSWORD). It imports its
+  # configuration from config-server when that is running (optional import) and starts without it otherwise.
+  discovery-service:
+    profiles: ["platform", "gateway"]
+    build:
+      context: ../../discovery-service
+    image: yawar/discovery-service:local
+    restart: unless-stopped
+    environment:
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      EUREKA_SELF_PRESERVATION: "false"
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${DISCOVERY_PORT:-8761}:8761"
+    depends_on:
+      config-server:        # so the optional import really finds its configuration
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8761/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+  # Spring Cloud Config Server (YAW-216). Built from ../../config-server. CONFIG_SERVER_PROFILES=native reads the
+  # local clone ../../../yawar-config (~/yawar/yawar-config); =git reads yawar-uce/yawar-config with CONFIG_GIT_TOKEN.
+  config-server:
+    profiles: ["platform", "gateway"]
+    build:
+      context: ../../config-server
+    image: yawar/config-server:local
+    restart: unless-stopped
+    environment:
+      CONFIG_SERVER_PROFILES: ${CONFIG_SERVER_PROFILES:-native}
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in deploy/local/.env (see .env.example)}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in deploy/local/.env}
+      CONFIG_ADMIN_USER: ${CONFIG_ADMIN_USER:?set CONFIG_ADMIN_USER in deploy/local/.env}
+      CONFIG_ADMIN_PASSWORD: ${CONFIG_ADMIN_PASSWORD:?set CONFIG_ADMIN_PASSWORD in deploy/local/.env}
+      CONFIG_NATIVE_DIR: file:/config-repo
+      CONFIG_GIT_URI: ${CONFIG_GIT_URI:-https://github.com/yawar-uce/yawar-config.git}
+      CONFIG_GIT_USERNAME: ${CONFIG_GIT_USERNAME:-x-access-token}
+      CONFIG_GIT_TOKEN: ${CONFIG_GIT_TOKEN:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+    ports:
+      - "127.0.0.1:${CONFIG_SERVER_PORT:-8888}:8888"
+    volumes:
+      - ${YAWAR_CONFIG_DIR:-../../../yawar-config}:/config-repo:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8888/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 40s
+
+  # ms-donors (YAW-36). Uses donors_db in the shared local PostgreSQL (one database + owner role per service;
+  # separate instances on AWS). Imports its configuration from config-server when it is running (optional).
+  ms-donors:
+    profiles: ["platform"]
+    build:
+      context: ../..
+      dockerfile: ms-donors/Dockerfile
+    image: yawar/ms-donors:local
+    restart: unless-stopped
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      DONORS_DB_URL: jdbc:postgresql://postgres:5432/${DONORS_DB_NAME}
+      DONORS_DB_USER: ${DONORS_DB_USER}
+      DONORS_DB_PASSWORD: ${DONORS_DB_PASSWORD}
+      DONORS_BLOOD_TYPE_KEY: ${DONORS_BLOOD_TYPE_KEY:?set DONORS_BLOOD_TYPE_KEY in deploy/local/.env (see .env.example)}
+      DONORS_KEYCLOAK_CLIENT_SECRET: ${DONORS_KEYCLOAK_CLIENT_SECRET:?set DONORS_KEYCLOAK_CLIENT_SECRET in deploy/local/.env}
+      # RN-01 (ADR-052). Coupled with the intake safety net of ms-appointments, which takes DONORS_MIN_INTERVAL_MALE
+      # (the shortest) below: change both through these variables of deploy/local/.env.
+      DONORS_MIN_INTERVAL_MALE: ${DONORS_MIN_INTERVAL_MALE:-P3M}
+      DONORS_MIN_INTERVAL_FEMALE: ${DONORS_MIN_INTERVAL_FEMALE:-P4M}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${DONORS_PORT:-8081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # ms-appointments (YAW-237). Uses appointments_db in the shared local PostgreSQL, like ms-donors. It has no Keycloak
+  # client of its own: it only validates the tokens of the users (issuer and audience yawar-api). The databases are
+  # created when the PostgreSQL volume is empty; on an older volume see the note at APPOINTMENTS_DB_* in .env.example.
+  ms-appointments:
+    profiles: ["platform"]
+    build:
+      context: ../..
+      dockerfile: ms-appointments/Dockerfile
+    image: yawar/ms-appointments:local
+    restart: unless-stopped
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      APPOINTMENTS_DB_URL: jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME:-appointments_db}
+      APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
+      APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:-}
+      # Intake safety net of RN-01: never longer than the shortest interval of ms-donors, so it takes the same variable
+      # as the ms-donors male interval above (ADR-052).
+      YAWAR_APPOINTMENTS_INTAKE_MIN_INTERVAL: ${DONORS_MIN_INTERVAL_MALE:-P3M}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${APPOINTMENTS_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # API Gateway (YAW-33): the single entry point, http://localhost:8000/api/v1/... Validates Keycloak JWTs, role-based
+  # access, 60 requests/minute per user (Redis), CORS and circuit breaker; routes lb://ms-donors through Eureka.
+  api-gateway:
+    profiles: ["gateway", "platform"]
+    build:
+      context: ../../api-gateway
+    image: yawar/api-gateway:local
+    restart: unless-stopped
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis}
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:[*],http://localhost,https://localhost,capacitor://localhost}"
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # ---- Cold chain (YAW-241, ADR-049). Profile `coldchain`: `make up PROFILE="platform coldchain"`. The memory limits
+  # keep the four containers together under 2 GB; the QA memory budget is in ADR-049.
+  # Secrets of services in optional profiles (coldchain, coldchain-simulator, platform) are read with ":-", not ":?": Compose
+  # interpolates every service of the file, also those of a profile that is not started, so a ":?" there made `docker
+  # compose` (and `make up`) fail for an .env created before the profile existed. An empty value must still never start a
+  # service: Mosquitto's entrypoint refuses an empty password, the timescaledb service starts through a wrapper that refuses
+  # an empty POSTGRES_PASSWORD or COLDCHAIN_DB_PASSWORD BEFORE the image's entrypoint (the image checks the first only on an
+  # empty volume, and its init scripts run once: with a blank owner password the volume would be initialised without the
+  # role coldchain_app and every later start would find the data and come up healthy without it), and the other services
+  # fail to authenticate with an empty password.
+  # TimescaleDB: coldchain_db of ms-cold-chain (ADR-024). The superuser stays here; the service uses its own owner role.
+  timescaledb:
+    profiles: ["coldchain"]
+    image: timescale/timescaledb:2.32.3-pg16
+    restart: unless-stopped
+    mem_limit: 512m
+    # The wrapper checks the two passwords and then runs the image's own entrypoint. A Compose entrypoint clears the image's
+    # CMD, so the command is repeated here (postgres, as the image has it).
+    entrypoint: ["/bin/sh", "/opt/yawar/timescaledb-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TIMESCALE_ADMIN_PASSWORD:-}
+      POSTGRES_DB: ${COLDCHAIN_DB_NAME:-coldchain_db}
+      COLDCHAIN_DB_USER: ${COLDCHAIN_DB_USER:-coldchain_app}
+      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:-}
+      # timescaledb-tune would size shared_buffers from the host memory, not from mem_limit.
+      TS_TUNE_MEMORY: 512MB
+      TS_TUNE_NUM_CPUS: "2"
+    ports:
+      - "127.0.0.1:${COLDCHAIN_DB_PORT:-5433}:5432"
+    volumes:
+      - timescaledb-data:/var/lib/postgresql/data
+      - ./timescaledb/timescaledb-entrypoint.sh:/opt/yawar/timescaledb-entrypoint.sh:ro
+      # The image runs only the files directly in this folder, after its own 000_ and 001_ scripts.
+      - ./timescaledb/init/10-create-coldchain-owner.sh:/docker-entrypoint-initdb.d/10-create-coldchain-owner.sh:ro
+    healthcheck:
+      # TCP (not the socket) so the temporary init server never counts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  # Kafka: one KRaft node (broker and controller), replication 1, heap 256 MB. Only the topic coldchain.readings (C-09);
+  # the application creates it, so automatic topic creation is off. PLAINTEXT: reachable only on the compose network
+  # (INTERNAL) and on 127.0.0.1 (HOST, for an IDE).
+  kafka:
+    profiles: ["coldchain"]
+    image: apache/kafka:4.2.2
+    restart: unless-stopped
+    hostname: kafka
+    mem_limit: 640m
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://localhost:${KAFKA_HOST_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: "168"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx256m
+    ports:
+      - "127.0.0.1:${KAFKA_HOST_PORT:-29092}:29092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # Mosquitto: sensors publish to yawar/coldchain/{fridgeId}/temp, ms-cold-chain subscribes. Never anonymous: the
+  # accounts and ACL are written from MQTT_* by deploy/local/mosquitto/mosquitto-entrypoint.sh at start.
+  mosquitto:
+    profiles: ["coldchain"]
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    mem_limit: 64m
+    entrypoint: ["/bin/sh", "/opt/yawar/mosquitto-entrypoint.sh"]
+    environment:
+      MQTT_INGESTOR_USER: ${MQTT_INGESTOR_USER:-ms-cold-chain}
+      MQTT_INGESTOR_PASSWORD: ${MQTT_INGESTOR_PASSWORD:-}
+      MQTT_SENSOR_USER: ${MQTT_SENSOR_USER:-sensor}
+      MQTT_SENSOR_PASSWORD: ${MQTT_SENSOR_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/mosquitto-entrypoint.sh:/opt/yawar/mosquitto-entrypoint.sh:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -u \"$$MQTT_INGESTOR_USER\" -P \"$$MQTT_INGESTOR_PASSWORD\" -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  # ms-cold-chain (YAW-241): fridges, readings and excursions. Own database on TimescaleDB, readings over MQTT and Kafka,
+  # events through the RabbitMQ outbox. Like ms-appointments it needs no Keycloak client: it validates user tokens.
+  ms-cold-chain:
+    profiles: ["coldchain"]
+    build:
+      context: ../..
+      dockerfile: ms-cold-chain/Dockerfile
+    image: yawar/ms-cold-chain:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      COLDCHAIN_DB_URL: jdbc:postgresql://timescaledb:5432/${COLDCHAIN_DB_NAME:-coldchain_db}
+      COLDCHAIN_DB_USER: ${COLDCHAIN_DB_USER:-coldchain_app}
+      COLDCHAIN_DB_PASSWORD: ${COLDCHAIN_DB_PASSWORD:-}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Local only: keep the readings of sensors that are not registered yet (the simulator may start before the fridge is
+      # registered). The service's own default, used everywhere else, is DROP (ADR-049, shared sensor account).
+      COLDCHAIN_UNKNOWN_FRIDGE: STORE
+      MQTT_URL: tcp://mosquitto:1883
+      MQTT_USER: ${MQTT_INGESTOR_USER:-ms-cold-chain}
+      MQTT_PASSWORD: ${MQTT_INGESTOR_PASSWORD:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${COLDCHAIN_PORT:-8083}:8083"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      # Platform services: awaited when the profile platform is also up; without it (profile coldchain alone) the service
+      # starts with its local defaults, no central configuration and no Eureka registration (so no gateway route).
+      config-server:
+        condition: service_healthy
+        required: false
+      discovery-service:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8083/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # Simulated fridge sensors (YAW-242, ADR-049): publishes readings over MQTT with the sensor account, which the ACL
+  # limits to writing yawar/coldchain/+/temp. Its own profile on top of `coldchain`, so that starting the cold chain never
+  # starts readings by itself. Scenario, rate and fridge ids: SIMULATOR_* (coldchain-simulator/README.md); with no ids it
+  # simulates one fridge whose id is derived from the seed and printed in the log.
+  coldchain-simulator:
+    profiles: ["coldchain-simulator"]
+    build:
+      context: ../..
+      dockerfile: coldchain-simulator/Dockerfile
+    image: yawar/coldchain-simulator:local
+    restart: "no"
+    mem_limit: 128m
+    environment:
+      YAWAR_ENV: dev
+      MQTT_URL: tcp://mosquitto:1883
+      MQTT_USER: ${MQTT_SENSOR_USER:-sensor}
+      MQTT_PASSWORD: ${MQTT_SENSOR_PASSWORD:-}
+      SIMULATOR_FRIDGE_IDS: ${SIMULATOR_FRIDGE_IDS:-}
+      SIMULATOR_FRIDGES: ${SIMULATOR_FRIDGES:-1}
+      SIMULATOR_RATE: ${SIMULATOR_RATE:-0.2}
+      SIMULATOR_SEED: ${SIMULATOR_SEED:-42}
+      SIMULATOR_SCENARIO: ${SIMULATOR_SCENARIO:-NORMAL}
+      SIMULATOR_SCENARIO_FRIDGES: ${SIMULATOR_SCENARIO_FRIDGES:-}
+      SIMULATOR_SCENARIO_START_S: ${SIMULATOR_SCENARIO_START_S:-30}
+      SIMULATOR_SCENARIO_DURATION_S: ${SIMULATOR_SCENARIO_DURATION_S:-120}
+      SIMULATOR_RUN_SECONDS: ${SIMULATOR_RUN_SECONDS:-0}
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  # ---- Cold-chain dashboard (YAW-244, ADR-049). Profile `coldchain-grafana`, on top of `coldchain`: nothing here starts by
+  # default. Its own Grafana (not the otel-lgtm one: that container is part of the default stack and is not recreated for
+  # this), provisioned from deploy/grafana/coldchain, reading coldchain_db through a READ-ONLY role.
+  # One-shot: creates or updates the role grafana_reader (deploy/local/timescaledb/grafana-reader.sh). It runs after
+  # ms-cold-chain is healthy, because the grants name the tables its migrations create; it is idempotent, so it also runs
+  # on a database that already existed (an init script would run only on an empty volume).
+  coldchain-grafana-reader:
+    profiles: ["coldchain-grafana"]
+    image: postgres:16-alpine
+    restart: "no"
+    mem_limit: 64m
+    entrypoint: ["sh", "/grafana-reader.sh"]
+    environment:
+      PGHOST: timescaledb
+      PGUSER: postgres
+      PGPASSWORD: ${TIMESCALE_ADMIN_PASSWORD:-}
+      PGDATABASE: ${COLDCHAIN_DB_NAME:-coldchain_db}
+      # No ":?" here (nor for the Grafana password below): Compose interpolates every service, even one of a profile that is
+      # not active, so a required variable would make "make up" fail for an .env that predates this profile. The script
+      # refuses an empty password itself, so the service still fails at start, with the message.
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+    volumes:
+      - ./timescaledb/grafana-reader.sh:/grafana-reader.sh:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      ms-cold-chain:
+        condition: service_healthy
+
+  # Grafana of the cold chain: the data sources and the dashboard come from files, nobody has to click. Metrics (ingestion
+  # panels) come from the Prometheus of otel-lgtm, which must be running (it is part of the default stack).
+  grafana-coldchain:
+    profiles: ["coldchain-grafana"]
+    image: grafana/grafana:13.3.1      # the version bundled by otel-lgtm 0.41.1
+    restart: unless-stopped
+    mem_limit: 384m
+    # Grafana falls back to the password "admin" when none is given: refuse to start instead (see the note on the reader).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        [ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "set GRAFANA_ADMIN_PASSWORD in deploy/local/.env (see .env.example)" >&2; exit 1; }
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/yawar-dashboards/coldchain.json
+      # Read by the data source file ($COLDCHAIN_GRAFANA_DB_PASSWORD): the password of the read-only role.
+      COLDCHAIN_GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${GRAFANA_COLDCHAIN_PORT:-3001}:3000"
+    volumes:
+      - ../grafana/coldchain/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/coldchain/dashboards:/var/lib/yawar-dashboards:ro
+    depends_on:
+      coldchain-grafana-reader:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  # Samba AD domain controller yawar.lab (YAW-30, ADR-042). Profile `ad`: `make up PROFILE=ad && make ad-seed && make ad-test`.
+  # Keycloak (YAW-32) reaches it as ldaps://samba-ad:636 on the compose network; the lab CA is exported by `make ad-cert`.
+  samba-ad:
+    profiles: ["ad"]
+    build:
+      context: ../ad
+    image: yawar/samba-ad:4.17-debian12.13
+    restart: unless-stopped
+    hostname: samba-ad
+    environment:
+      AD_ADMIN_PASSWORD: ${AD_ADMIN_PASSWORD:?set AD_ADMIN_PASSWORD in deploy/local/.env}
+      AD_REALM: ${AD_REALM:-YAWAR.LAB}
+      AD_DOMAIN: ${AD_DOMAIN:-YAWAR}
+    volumes:
+      - samba-ad-data:/var/lib/samba
+    ports:
+      - "127.0.0.1:${AD_LDAPS_PORT:-636}:636"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "samba-tool domain info 127.0.0.1 >/dev/null 2>&1 && exec 3<>/dev/tcp/127.0.0.1/636"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  redis-data:
+  mailpit-data:
+  otel-lgtm-data:
+  samba-ad-data:
+  n8n-data:
+  timescaledb-data:
+  kafka-data:
+  mosquitto-data:

@@ -3,10 +3,12 @@
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
-# Sets env, account, instance and bucket.
+# Sets env, account, instance and bucket. DB_MODE (in-cluster by default, or rds): where the database runs (ADR-050).
 db_target() {
   env=${ENV:-}
   case $env in qa | production) ;; *) echo "ENV must be qa or production, not '$env'." >&2; exit 2 ;; esac
+  DB_MODE=${DB_MODE:-in-cluster}
+  case $DB_MODE in in-cluster | rds) ;; *) echo "DB_MODE must be in-cluster or rds, not '$DB_MODE'." >&2; exit 2 ;; esac
   export AWS_PROFILE=${AWS_PROFILE:-default}
   export AWS_REGION=${AWS_REGION:-us-east-1}
   export AWS_DEFAULT_REGION=$AWS_REGION
@@ -22,6 +24,20 @@ db_target() {
     exit 1
   fi
   bucket=yawar-$env-downloads-$account
+}
+
+# Prints where the databases of $env are replaced or read: the RDS endpoint (DB_MODE=rds), or the in-cluster PostgreSQL.
+# Needs db_target (env, DB_MODE, credentials). The endpoint is asked to RDS; "unknown" if it cannot be read.
+db_target_host() {
+  local host
+  if [ "$DB_MODE" = rds ]; then
+    host=$(aws rds describe-db-instances --db-instance-identifier "yawar-$env-postgres" \
+      --query 'DBInstances[0].Endpoint.Address' --output text 2>/dev/null || true)
+    case $host in "" | None) host="unknown (instance yawar-$env-postgres not found)" ;; esac
+    printf '%s' "$host"
+  else
+    printf 'postgres-0 in namespace yawar-%s' "$env"
+  fi
 }
 
 # Sets passphrase from BACKUP_PASSPHRASE or the keyboard (typed twice with "confirm"). Never stored.

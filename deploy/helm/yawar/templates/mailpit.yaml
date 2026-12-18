@@ -1,0 +1,43 @@
+{{- if .Values.mailpit.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  labels: {{- include "yawar.labels" "mailpit" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: mailpit }
+  ports:
+    - { name: smtp, port: 1025 }
+    - { name: http, port: 8025 }      # mailbox through kubectl port-forward only
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels: {{- include "yawar.labels" "mailpit" | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mailpit }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "mailpit" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: mailpit
+          image: {{ .Values.mailpit.image }}
+          ports: [{ containerPort: 1025 }, { containerPort: 8025 }]
+          env:
+            - { name: MP_DATABASE, value: /data/mailpit.db }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8025 }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, emptyDir: {} }]
+{{- end }}

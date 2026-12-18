@@ -1,0 +1,14 @@
+# Metrics of ms-cold-chain for the standalone Grafana of the compose profile coldchain-grafana: the Prometheus of the
+# otel-lgtm container (which receives the OTLP metrics of the services). Not used in Kubernetes: there the dashboard
+# runs inside otel-lgtm, whose own data source has this same uid.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://otel-lgtm:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 60s

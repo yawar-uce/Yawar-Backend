@@ -9,10 +9,15 @@
 # Usage: changed-modules.sh --maven  <base> [head]   comma list for "mvnw -pl" ("" = none, "ALL" = full build)
 #        changed-modules.sh --images <base> [head]   one image module per line (the names of build-images.sh --list)
 #        changed-modules.sh --stack  <base> [head]   "true" when the e2e/load stack must be started again
+#        changed-modules.sh --coldchain <base> [head] "true" when the cold-chain job (e2e + k6) must run: ms-cold-chain, the
+#                                                     simulator, the gateway, what --stack treats as shared (root pom.xml,
+#                                                     mvnw, .mvn/, yawar-platform/), Makefile and build.mk, the local stack,
+#                                                     n8n, the Grafana files, Keycloak, the e2e and load tests, the CI scripts
+#                                                     and ci.yml
 # An empty, all-zero or unknown <base> (first push, force push, new branch) means "everything changed".
 set -euo pipefail
 
-mode=${1:?usage: $0 --maven|--images|--stack <base> [head]}
+mode=${1:?usage: $0 --maven|--images|--stack|--coldchain <base> [head]}
 base=${2:-}
 head=${3:-HEAD}
 cd "$(git rev-parse --show-toplevel)"
@@ -32,9 +37,13 @@ touched() { [ "$all" = true ] || grep -qE "$1" <<<"$files"; }
 case $mode in
   --maven)
     if [ "$all" = true ] || grep -qE '^(pom\.xml|mvnw|mvnw\.cmd|\.mvn/)' <<<"$files"; then echo ALL; exit 0; fi
+    # Only the modules of the root reactor can go to "mvnw -pl": a folder with a pom.xml of its own that the root pom
+    # lists only under a profile (e2e-tests) is built by its own job, and naming it here fails the whole build
+    # ("Could not find the selected project in the reactor").
+    mapfile -t reactor < <(sed '/<profiles>/,$d' pom.xml | sed -n 's:.*<module>\(.*\)</module>.*:\1:p')
     changed=()
     for m in "${java_modules[@]}"; do
-      if touched "^$m/"; then changed+=("$m"); fi
+      if printf '%s\n' "${reactor[@]}" | grep -qx "$m" && touched "^$m/"; then changed+=("$m"); fi
     done
     (IFS=,; echo "${changed[*]}")
     ;;
@@ -52,9 +61,19 @@ case $mode in
     done < <("$script_dir/build-images.sh" --list)
     ;;
   --stack)
-    if touched "$shared|^(deploy/local/|deploy/keycloak/|e2e-tests/|load-tests/|Makefile|build\.mk|\.github/workflows/ci\.yml|\.github/scripts/(e2e-|build-stack))" ||
+    if touched "$shared|^(deploy/local/|deploy/keycloak/|deploy/n8n/|e2e-tests/|load-tests/|Makefile|build\.mk|\.github/workflows/ci\.yml|\.github/scripts/(e2e-|build-stack))" ||
       touched "^($(IFS='|'; echo "${java_modules[*]}"))/"; then echo true; else echo false; fi
     ;;
-  *) echo "usage: $0 --maven|--images|--stack <base> [head]" >&2; exit 2 ;;
+  --coldchain)
+    # Narrower than --stack: the job starts the cold-chain profile with the platform and runs only the ColdChain*E2E classes
+    # and the cold-chain k6 scripts, so a change to ms-donors or ms-appointments alone does not need it.
+    # What --stack treats as shared (the root pom, the wrapper, yawar-platform) and its Makefile and build.mk apply here too.
+    if touched "$shared|^(ms-cold-chain/|coldchain-simulator/|api-gateway/|deploy/local/|deploy/n8n/|deploy/grafana/|deploy/keycloak/|e2e-tests/|load-tests/|Makefile|build\.mk|\.github/scripts/|\.github/workflows/ci\.yml)"; then
+      echo true
+    else
+      echo false
+    fi
+    ;;
+  *) echo "usage: $0 --maven|--images|--stack|--coldchain <base> [head]" >&2; exit 2 ;;
 esac
 exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"

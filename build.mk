@@ -69,11 +69,11 @@ aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and d
 
 .PHONY: db-backup
 db-backup: ## Download an encrypted backup of the ENV databases to backups/ (asks for a passphrase)
-	@ENV=$(ENV) .github/scripts/db-backup.sh
+	@ENV=$(ENV) DB_MODE=$(DB_MODE) .github/scripts/db-backup.sh
 
 .PHONY: db-restore
 db-restore: ## REPLACE the ENV databases with the backup FILE=backups/<file>
-	@ENV=$(ENV) FILE=$(FILE) .github/scripts/db-restore.sh
+	@ENV=$(ENV) FILE=$(FILE) DB_MODE=$(DB_MODE) .github/scripts/db-restore.sh
 
 .PHONY: blood-key-export
 blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub secret (once)
@@ -83,7 +83,7 @@ blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub 
 blood-key-new: ## Generate a blood type key for an ENV without data and store it in GitHub
 	@ENV=$(ENV) .github/scripts/blood-key.sh new
 
-##@ Promotion to production in parts of 40 to 50 files (YAW-29, docs/BRANCHING.md)
+##@ Promotion to production, one part per microservice (YAW-29, docs/BRANCHING.md)
 
 .PHONY: release-part
 release-part: ## Local branch release/production-<PART> (a number of make release-parts): origin/production plus that part's files from origin/qa
@@ -102,9 +102,11 @@ release-parts: ## The parts still to send with their number of files, what each 
 
 # Runs e2e-tests/ against the stack of `make up PROFILE=platform` + `make keycloak-import`. The Keycloak admin
 # credentials and ports come from deploy/local/.env (GATEWAY_URL / KEYCLOAK_URL / REALM override the defaults).
+# E2E_TESTS selects classes (failsafe's -Dit.test), e.g. make e2e E2E_TESTS='ColdChain*E2E' for the cold chain alone.
+E2E_TESTS ?=
 .PHONY: e2e
-e2e: $(ENV_FILE) ## API-level E2E tests through the API Gateway (stack up and realm imported; see e2e-tests/README.md)
+e2e: $(ENV_FILE) ## API-level E2E tests through the API Gateway (stack up and realm imported; E2E_TESTS='ColdChain*E2E' selects classes; see e2e-tests/README.md)
 	@set -a && . ./$(ENV_FILE) && set +a && \
 	  GATEWAY_URL=$${GATEWAY_URL:-http://localhost:$${GATEWAY_PORT:-8000}} \
 	  KEYCLOAK_URL=$${KEYCLOAK_URL:-http://localhost:$${KEYCLOAK_PORT:-8080}} \
-	  $(MVN) -f e2e-tests/pom.xml verify
+	  $(MVN) -f e2e-tests/pom.xml verify $(if $(E2E_TESTS),-Dit.test='$(E2E_TESTS)')

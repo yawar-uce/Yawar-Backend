@@ -3,9 +3,9 @@ name: branch-guard
 # Enforces the promotion order: feature/* → dev → qa → production
 # and, on PRs to dev, the commit/PR title format (gitmoji + Conventional Commits + Jira key).
 # Promotion PRs to qa/production skip the format check.
-# production also takes release/production-<n> (the first promotion in parts of 40 to 50 files, docs/BRANCHING.md), only
-# when at most 50 files differ from production, every one is identical to the one of origin/qa and origin/qa has a
-# successful qa deployment. The last part (qa) may not have more than 50 files either until the first release exists.
+# production also takes release/production-<n> (the first promotion, one part per microservice, docs/BRANCHING.md), only
+# when every file that differs from production is identical to the one of origin/qa and origin/qa has a successful qa
+# deployment. Before the first release the PR from qa may only carry the files of the last part: the parts go first.
 # There is no label, input or variable that skips that check.
 on:
   pull_request:
@@ -64,7 +64,7 @@ jobs:
           bash "$RUNNER_TEMP/release-parts.sh" verify HEAD
 
       # Before the first release, qa -> production is the last part: it must fit in a part too.
-      - name: Last part, at most 50 files
+      - name: Last part, only its own files
         if: github.base_ref == 'production' && github.head_ref == 'qa'
         run: |
           git fetch -q origin production qa

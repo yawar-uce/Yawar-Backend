@@ -1,0 +1,49 @@
+# production (AWS account B, namespace yawar-production): two entry-point and donor replicas, real email. One node per
+# microservice (YAW-219, infra/terraform/envs/production), as in qa; the simulator of sensors never runs here.
+global:
+  env: production
+api-gateway:
+  replicaCount: 2
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-donors:
+  replicaCount: 2
+  nodeSelector: { yawar.io/service: ms-donors }
+  tolerations: [{ key: yawar.io/service, value: ms-donors, effect: NoSchedule }]
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-appointments:
+  enabled: true
+  replicaCount: 2
+  nodeSelector: { yawar.io/service: ms-appointments }
+  tolerations: [{ key: yawar.io/service, value: ms-appointments, effect: NoSchedule }]
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-cold-chain:            # one replica (one MQTT session), with its database and brokers on its own node
+  enabled: true
+  env:
+    TRACING_SAMPLING: "0.2"
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+timescaledb:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+kafka:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+mosquitto:
+  enabled: true
+  nodeSelector: { yawar.io/service: ms-cold-chain }
+  tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+keycloak:
+  config:
+    smtpSecret: keycloak-smtp             # deploy/keycloak/README.md, "Production email"
+mailpit:
+  enabled: false
+n8n:
+  enabled: true
+  smtpSecret: n8n-smtp                    # Gmail account and recipient, from the GitHub environment
+ingress:
+  tls: { enabled: true, clusterIssuer: letsencrypt-prod }
