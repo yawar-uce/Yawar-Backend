@@ -388,4 +388,20 @@ class ReservationServiceTest {
         verifyNoInteractions(units, stock);
         verify(reservations, never()).save(any());
     }
+
+    @Test
+    void aDeliveryBeforeTheDispatchIsRejected() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 1);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        CommandRejected expected = new CommandRejected("inventory.deliver", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
+    }
 }

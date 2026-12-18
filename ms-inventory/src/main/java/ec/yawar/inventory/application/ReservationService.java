@@ -111,28 +111,19 @@ public class ReservationService {
      */
     @Transactional
     public Optional<CommandRejected> handle(SagaCommand command) {
-        switch (command.type()) {
-            case DISPATCH -> {
-                try {
-                    confirmDispatch(command.reservationId());
-                } catch (ReservationNotFoundException e) {
-                    return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
-                            ReservationNotFoundException.ERROR_CODE));
-                } catch (InvalidReservationStateException e) {
-                    return Optional.of(reject(command, CommandRejection.INVALID_RESERVATION_STATE,
-                            InvalidReservationStateException.ERROR_CODE));
-                }
+        try {
+            switch (command.type()) {
+                case DISPATCH -> confirmDispatch(command.reservationId());
+                case DELIVER -> confirmDelivery(command.reservationId());
             }
-            case DELIVER -> {
-                try {
-                    confirmDelivery(command.reservationId());
-                } catch (ReservationNotFoundException e) {
-                    return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
-                            ReservationNotFoundException.ERROR_CODE));
-                }
-            }
+            return Optional.empty();
+        } catch (ReservationNotFoundException e) {
+            return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
+                    ReservationNotFoundException.ERROR_CODE));
+        } catch (InvalidReservationStateException e) {
+            return Optional.of(reject(command, CommandRejection.INVALID_RESERVATION_STATE,
+                    InvalidReservationStateException.ERROR_CODE));
         }
-        return Optional.empty();
     }
 
     /** Announces the refusal of a command. Nothing else may have been written in this transaction. */
