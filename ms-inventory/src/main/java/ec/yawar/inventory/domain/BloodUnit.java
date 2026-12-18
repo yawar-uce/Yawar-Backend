@@ -89,7 +89,10 @@ public final class BloodUnit {
      * @throws UnitRuleException no blood type, or the unit is already expired
      */
     public void release(BloodType confirmedType, UUID storedInFridge, Instant now) {
-        requireTransition(UnitStatus.AVAILABLE);
+        // Not requireTransition: RESERVED → AVAILABLE is allowed too, but only by releaseReservation().
+        if (status != UnitStatus.QUARANTINE) {
+            throw new InvalidUnitTransitionException(status, UnitStatus.AVAILABLE);
+        }
         BloodType type = confirmedType != null ? confirmedType : bloodType;
         if (type == null) {
             throw new UnitRuleException(UnitRuleException.Rule.BLOOD_TYPE_REQUIRED);
