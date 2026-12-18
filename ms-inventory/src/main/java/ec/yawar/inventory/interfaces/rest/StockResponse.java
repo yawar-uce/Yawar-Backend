@@ -1,5 +1,6 @@
 package ec.yawar.inventory.interfaces.rest;
 
+import ec.yawar.inventory.application.InventoryQueryService.StockLevel;
 import ec.yawar.inventory.application.port.out.InventoryQueries.StockLine;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.Component;
@@ -25,12 +26,16 @@ record StockResponse(
             @Schema(description = "AVAILABLE units that have not expired", requiredMode = RequiredMode.REQUIRED)
             long available,
             @Schema(description = "Expiry of the available unit that expires first",
-                    requiredMode = RequiredMode.REQUIRED) Instant earliestExpiry) {
+                    requiredMode = RequiredMode.REQUIRED) Instant earliestExpiry,
+            @Schema(description = "True when `available` is below the minimum stock of this bank and blood type",
+                    requiredMode = RequiredMode.REQUIRED) boolean critical) {
     }
 
-    static StockResponse from(List<StockLine> lines, Instant now) {
-        return new StockResponse(now, lines.stream()
-                .map(l -> new Item(l.bankId(), l.bloodType(), l.component(), l.available(), l.earliestExpiry()))
-                .toList());
+    static StockResponse from(List<StockLevel> levels, Instant now) {
+        return new StockResponse(now, levels.stream().map(level -> {
+            StockLine l = level.line();
+            return new Item(l.bankId(), l.bloodType(), l.component(), l.available(), l.earliestExpiry(),
+                    level.critical());
+        }).toList());
     }
 }

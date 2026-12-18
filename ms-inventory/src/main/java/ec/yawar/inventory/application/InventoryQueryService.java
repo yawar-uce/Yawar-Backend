@@ -7,9 +7,11 @@ import ec.yawar.inventory.application.port.out.InventoryQueries.StockLine;
 import ec.yawar.inventory.application.port.out.InventoryQueries.Summary;
 import ec.yawar.inventory.application.port.out.InventoryQueries.UnitFilter;
 import ec.yawar.inventory.application.port.out.InventoryQueries.UnitPage;
+import ec.yawar.inventory.application.port.out.StockRepository;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
+import ec.yawar.inventory.domain.StockThresholds;
 import ec.yawar.inventory.domain.UnitStatus;
 import java.time.Clock;
 import java.time.Duration;
@@ -31,22 +33,37 @@ public class InventoryQueryService {
     public static final int MAX_PAGE_SIZE = 50;
     public static final int MAX_EXPIRING_DAYS = 365;
 
+    /**
+     * One line of the aggregated stock and whether it is below its minimum.
+     *
+     * @param critical {@code available} is below the minimum of the bank and blood type (RF-23): the same rule as the
+     *                 stock alert, read at the moment of the query
+     */
+    public record StockLevel(StockLine line, boolean critical) {
+    }
+
     private final InventoryQueries queries;
     private final BloodUnitRepository units;
+    private final StockRepository thresholds;
     private final InventorySettings settings;
     private final Clock clock;
 
-    public InventoryQueryService(InventoryQueries queries, BloodUnitRepository units, InventorySettings settings,
-            Clock clock) {
+    public InventoryQueryService(InventoryQueries queries, BloodUnitRepository units, StockRepository thresholds,
+            InventorySettings settings, Clock clock) {
         this.queries = queries;
         this.units = units;
+        this.thresholds = thresholds;
         this.settings = settings;
         this.clock = clock;
     }
 
     /** AVAILABLE, unexpired units by bank, blood type and component. Every filter is optional. */
-    public List<StockLine> stock(UUID bankId, BloodType bloodType, Component component) {
-        return queries.stock(bankId, bloodType, component, clock.instant());
+    public List<StockLevel> stock(UUID bankId, BloodType bloodType, Component component) {
+        StockThresholds minimums = thresholds.loadThresholds();
+        return queries.stock(bankId, bloodType, component, clock.instant()).stream()
+                .map(line -> new StockLevel(line,
+                        minimums.isCritical(line.bankId(), line.bloodType(), line.available())))
+                .toList();
     }
 
     /** The dashboard summary; "about to expire" uses the configured window ({@code stock.expiring-days}). */
