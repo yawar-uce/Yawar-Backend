@@ -533,6 +533,37 @@ class ReservationServiceTest {
         verify(events, never()).commandRejected(any(), anyLong());
     }
 
+    private static BloodUnit expiredAvailable() {
+        return BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, NOW.minus(Duration.ofDays(1)), NOW.minus(Duration.ofHours(1)), UnitStatus.AVAILABLE,
+                BANK, null, null, null, null, 1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, unit-expired", "false, invalid-unit-transition"})
+    void aReserveWithAUnitThatCannotBeReservedIsRejectedAndWritesNothing(boolean expired, String code) {
+        ReserveRequest request = request(2);
+        BloodUnit canBeReserved = available(3);
+        BloodUnit cannotBeReserved = expired ? expiredAvailable() : heldBy(UUID.randomUUID(), UnitStatus.RESERVED);
+        when(reservations.findByIdForUpdate(request.reservationId())).thenReturn(Optional.empty());
+        when(units.lockAvailableFefo(any(), any(), any(), anyInt(), any()))
+                .thenReturn(List.of(canBeReserved, cannotBeReserved));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.reserve(request));
+
+        CommandRejected expected = new CommandRejected("inventory.reserve", request.reservationId(),
+                request.requestId(), CommandRejection.UNIT_NOT_ELIGIBLE, code);
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        // All or nothing: the rejection commits with the transaction of the message, so nothing else may have been
+        // written by then. No reservation row, no unit saved, no reserved event.
+        verify(reservations, never()).insert(any());
+        verify(units, never()).save(any());
+        verify(events, never()).unitsReserved(any(), any());
+        verify(events, never()).reservationRejected(any());
+        verifyNoInteractions(stock);
+    }
+
     @Test
     void onlyAReserveCommandCarriesAReserveRequest() {
         assertThatThrownBy(() -> new SagaCommand(SagaCommand.Type.RESERVE, UUID.randomUUID(), null))
