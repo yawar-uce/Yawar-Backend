@@ -16,8 +16,7 @@ record UnitPageResponse(
         @Schema(requiredMode = RequiredMode.REQUIRED) int totalPages) {
 
     static UnitPageResponse from(UnitPage page, Instant now) {
-        int pages = (int) ((page.total() + page.size() - 1) / page.size());
         return new UnitPageResponse(page.items().stream().map(u -> UnitResponse.from(u, now)).toList(), page.page(),
-                page.size(), page.total(), pages);
+                page.size(), page.total(), Pages.count(page.total(), page.size()));
     }
 }

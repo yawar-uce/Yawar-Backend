@@ -34,9 +34,8 @@ record UnitHistoryResponse(
     }
 
     static UnitHistoryResponse from(UUID unitId, HistoryPage page) {
-        int pages = (int) ((page.total() + page.size() - 1) / page.size());
         return new UnitHistoryResponse(unitId, page.items().stream()
                 .map(c -> new Change(c.from(), c.to(), c.reason(), c.note(), c.actor(), c.at())).toList(),
-                page.page(), page.size(), page.total(), pages);
+                page.page(), page.size(), page.total(), Pages.count(page.total(), page.size()));
     }
 }
