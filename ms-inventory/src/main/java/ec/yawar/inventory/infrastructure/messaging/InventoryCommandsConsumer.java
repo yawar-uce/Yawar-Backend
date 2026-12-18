@@ -4,8 +4,6 @@ import ec.yawar.inventory.application.ReservationService;
 import ec.yawar.inventory.application.ReservationService.ReserveRequest;
 import ec.yawar.inventory.application.ReservationService.SagaCommand;
 import ec.yawar.inventory.domain.BloodType;
-import ec.yawar.inventory.domain.InvalidUnitTransitionException;
-import ec.yawar.inventory.domain.UnitRuleException;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
 import ec.yawar.platform.inbox.ConsumerSupport;
@@ -26,11 +24,11 @@ import org.springframework.stereotype.Component;
  * {@code eventId}, and every command is idempotent by {@code reservationId} (a repeat with another id finds the stored
  * reservation).
  *
- * <p>A release, dispatch or delivery that breaks a business rule (an unknown reservation, a dispatch of a released
- * one, a delivery that was never dispatched, a unit that cannot leave) is <b>answered</b>, not dead-lettered: nothing
- * changes, {@code inventory.command.rejected} goes to the outbox in this transaction and the command is consumed, so
- * the saga compensates at once. "Not enough stock" is not such an error: it is the normal
- * {@code inventory.reservation.rejected} answer of a reserve.
+ * <p>A command that breaks a business rule (a reserve after its release, an unknown reservation, a dispatch of a
+ * released one, a delivery that was never dispatched, a unit that cannot be reserved or cannot leave) is
+ * <b>answered</b>, not dead-lettered: nothing changes, {@code inventory.command.rejected} goes to the outbox in this
+ * transaction and the command is consumed, so the saga compensates at once. "Not enough stock" is not such an error:
+ * it is the normal {@code inventory.reservation.rejected} answer of a reserve.
  *
  * <p>The dead-letter queue is left for what no answer can fix: a payload that breaks the contract (at once) and a
  * technical failure that survives the retries.
@@ -62,27 +60,16 @@ class InventoryCommandsConsumer extends BaseConsumer {
     protected void handle(Envelope envelope) {
         Payloads payload = Payloads.of(envelope);
         UUID reservationId = payload.uuid("reservationId");
-        switch (envelope.eventType()) {
-            case RESERVE -> reserve(envelope, SagaCommand.reserve(reserveRequest(reservationId, payload)));
-            case RELEASE -> answer(envelope, SagaCommand.of(SagaCommand.Type.RELEASE, reservationId));
-            case DISPATCH -> answer(envelope, SagaCommand.of(SagaCommand.Type.DISPATCH, reservationId));
-            case DELIVER -> answer(envelope, SagaCommand.of(SagaCommand.Type.DELIVER, reservationId));
+        SagaCommand command = switch (envelope.eventType()) {
+            case RESERVE -> SagaCommand.reserve(reserveRequest(reservationId, payload));
+            case RELEASE -> SagaCommand.of(SagaCommand.Type.RELEASE, reservationId);
+            case DISPATCH -> SagaCommand.of(SagaCommand.Type.DISPATCH, reservationId);
+            case DELIVER -> SagaCommand.of(SagaCommand.Type.DELIVER, reservationId);
             default -> throw new NonRetryableMessageException("unexpected command on " + QUEUE);
-        }
-    }
-
-    private void answer(Envelope envelope, SagaCommand command) {
+        };
         reservations.handle(command).ifPresent(rejection -> log.info("Command {} ({}) answered with {}: {}",
                 envelope.eventId(), rejection.commandType(), OutboxInventoryEvents.COMMAND_REJECTED,
                 rejection.code()));
-    }
-
-    private void reserve(Envelope envelope, SagaCommand command) {
-        try {
-            answer(envelope, command);
-        } catch (InvalidUnitTransitionException | UnitRuleException e) {
-            throw new NonRetryableMessageException(envelope.eventType() + " refused: " + e.getClass().getSimpleName());
-        }
     }
 
     private static ReserveRequest reserveRequest(UUID reservationId, Payloads payload) {
