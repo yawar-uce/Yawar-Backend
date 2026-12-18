@@ -1,0 +1,325 @@
+package ec.yawar.inventory.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/** The blood unit aggregate: its state machine and the rules each transition applies (RN-06, HU-20). */
+class BloodUnitTest {
+
+    private static final Instant COLLECTED = Instant.parse("2090-03-01T15:00:00Z");
+    private static final Instant NOW = COLLECTED.plus(Duration.ofDays(2));
+    private static final UUID BANK = UUID.randomUUID();
+    private static final UUID FRIDGE = UUID.randomUUID();
+    private static final UUID RESERVATION = UUID.randomUUID();
+
+    private static BloodUnit collected() {
+        return BloodUnit.collect(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), Component.WHOLE_BLOOD,
+                COLLECTED, BANK);
+    }
+
+    private static BloodUnit available() {
+        BloodUnit unit = collected();
+        unit.release(BloodType.O_POS, FRIDGE, NOW);
+        return unit;
+    }
+
+    private static BloodUnit reserved() {
+        BloodUnit unit = available();
+        unit.reserve(RESERVATION, NOW);
+        return unit;
+    }
+
+    private static BloodUnit inTransit() {
+        BloodUnit unit = reserved();
+        unit.dispatch(NOW);
+        return unit;
+    }
+
+    /** A unit in the given status, reached through the aggregate's own methods. */
+    private static BloodUnit in(UnitStatus status) {
+        return switch (status) {
+            case QUARANTINE -> collected();
+            case AVAILABLE -> available();
+            case RESERVED -> reserved();
+            case IN_TRANSIT -> inTransit();
+            case DELIVERED -> {
+                BloodUnit unit = inTransit();
+                unit.deliver();
+                yield unit;
+            }
+            case DISCARDED -> {
+                BloodUnit unit = collected();
+                unit.discard(DiscardReason.DAMAGED, null);
+                yield unit;
+            }
+        };
+    }
+
+    // --- creation -----------------------------------------------------------------------------------------------
+
+    @Test
+    void aCollectedUnitStartsInQuarantineWithoutBloodTypeAndWithTheExpiryOfItsComponent() {
+        BloodUnit unit = collected();
+
+        assertThat(unit.status()).isEqualTo(UnitStatus.QUARANTINE);
+        assertThat(unit.bloodType()).isNull();
+        assertThat(unit.expiresAt()).isEqualTo(COLLECTED.plus(Component.WHOLE_BLOOD.shelfLife()));
+        assertThat(unit.version()).isZero();
+        assertThat(unit.reservationId()).isNull();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Component.class)
+    void theExpiryDependsOnTheComponent(Component component) {
+        BloodUnit unit = BloodUnit.collect(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), component,
+                COLLECTED, BANK);
+
+        assertThat(unit.expiresAt()).isEqualTo(component.expiresAt(COLLECTED));
+        assertThat(unit.expiresAt()).isAfter(COLLECTED);
+    }
+
+    // --- the happy path -----------------------------------------------------------------------------------------
+
+    @Test
+    void aUnitGoesFromQuarantineToDeliveredThroughEveryState() {
+        BloodUnit unit = collected();
+
+        unit.release(BloodType.A_NEG, FRIDGE, NOW);
+        assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+        assertThat(unit.bloodType()).isEqualTo(BloodType.A_NEG);
+        assertThat(unit.fridgeId()).isEqualTo(FRIDGE);
+
+        unit.reserve(RESERVATION, NOW);
+        assertThat(unit.status()).isEqualTo(UnitStatus.RESERVED);
+        assertThat(unit.reservationId()).isEqualTo(RESERVATION);
+
+        unit.dispatch(NOW);
+        assertThat(unit.status()).isEqualTo(UnitStatus.IN_TRANSIT);
+
+        unit.deliver();
+        assertThat(unit.status()).isEqualTo(UnitStatus.DELIVERED);
+        assertThat(unit.reservationId()).isEqualTo(RESERVATION);
+        assertThat(unit.status().isFinal()).isTrue();
+    }
+
+    @Test
+    void releasingAReservationMakesTheUnitAvailableAgain() {
+        BloodUnit unit = reserved();
+
+        unit.releaseReservation();
+
+        assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+        assertThat(unit.reservationId()).isNull();
+    }
+
+    // --- the state machine --------------------------------------------------------------------------------------
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void releaseIsOnlyPossibleFromQuarantine(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (from == UnitStatus.QUARANTINE) {
+            unit.release(BloodType.B_POS, null, NOW);
+            assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+        } else {
+            assertInvalid(() -> unit.release(BloodType.B_POS, null, NOW), from, UnitStatus.AVAILABLE);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void reserveIsOnlyPossibleFromAvailable(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (from == UnitStatus.AVAILABLE) {
+            unit.reserve(RESERVATION, NOW);
+            assertThat(unit.status()).isEqualTo(UnitStatus.RESERVED);
+        } else {
+            assertInvalid(() -> unit.reserve(UUID.randomUUID(), NOW), from, UnitStatus.RESERVED);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void dispatchIsOnlyPossibleFromReserved(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (from == UnitStatus.RESERVED) {
+            unit.dispatch(NOW);
+            assertThat(unit.status()).isEqualTo(UnitStatus.IN_TRANSIT);
+        } else {
+            assertInvalid(() -> unit.dispatch(NOW), from, UnitStatus.IN_TRANSIT);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void deliverIsOnlyPossibleFromInTransit(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (from == UnitStatus.IN_TRANSIT) {
+            unit.deliver();
+            assertThat(unit.status()).isEqualTo(UnitStatus.DELIVERED);
+        } else {
+            assertInvalid(unit::deliver, from, UnitStatus.DELIVERED);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void quarantineIsOnlyPossibleFromAvailableOrReserved(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (EnumSet.of(UnitStatus.AVAILABLE, UnitStatus.RESERVED).contains(from)) {
+            unit.quarantine();
+            assertThat(unit.status()).isEqualTo(UnitStatus.QUARANTINE);
+            assertThat(unit.reservationId()).isNull();
+        } else {
+            assertInvalid(unit::quarantine, from, UnitStatus.QUARANTINE);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(UnitStatus.class)
+    void discardIsPossibleFromEveryStateThatIsNotFinal(UnitStatus from) {
+        BloodUnit unit = in(from);
+        if (from.isFinal()) {
+            assertInvalid(() -> unit.discard(DiscardReason.DAMAGED, null), from, UnitStatus.DISCARDED);
+        } else {
+            unit.discard(DiscardReason.CONTAMINATED, "  bag leaking  ");
+            assertThat(unit.status()).isEqualTo(UnitStatus.DISCARDED);
+            assertThat(unit.discardReason()).isEqualTo(DiscardReason.CONTAMINATED);
+            assertThat(unit.discardNote()).isEqualTo("bag leaking");
+            assertThat(unit.reservationId()).isNull();
+        }
+    }
+
+    @Test
+    void releasingAReservationOfAUnitThatIsNotReservedIsADomainError() {
+        assertInvalid(() -> available().releaseReservation(), UnitStatus.AVAILABLE, UnitStatus.AVAILABLE);
+    }
+
+    @Test
+    void theTransitionTableIsExactlyTheDocumentedOne() {
+        assertThat(UnitStatus.QUARANTINE.next()).isEqualTo(Set.of(UnitStatus.AVAILABLE, UnitStatus.DISCARDED));
+        assertThat(UnitStatus.AVAILABLE.next())
+                .isEqualTo(Set.of(UnitStatus.RESERVED, UnitStatus.QUARANTINE, UnitStatus.DISCARDED));
+        assertThat(UnitStatus.RESERVED.next()).isEqualTo(Set.of(UnitStatus.AVAILABLE, UnitStatus.IN_TRANSIT,
+                UnitStatus.QUARANTINE, UnitStatus.DISCARDED));
+        assertThat(UnitStatus.IN_TRANSIT.next()).isEqualTo(Set.of(UnitStatus.DELIVERED, UnitStatus.DISCARDED));
+        assertThat(UnitStatus.DELIVERED.next()).isEmpty();
+        assertThat(UnitStatus.DISCARDED.next()).isEmpty();
+    }
+
+    // --- rules --------------------------------------------------------------------------------------------------
+
+    @Test
+    void aUnitCannotBeReleasedWithoutABloodType() {
+        BloodUnit unit = collected();
+
+        assertRule(() -> unit.release(null, FRIDGE, NOW), UnitRuleException.Rule.BLOOD_TYPE_REQUIRED);
+        assertThat(unit.status()).isEqualTo(UnitStatus.QUARANTINE);
+    }
+
+    @Test
+    void aUnitQuarantinedAgainKeepsItsBloodTypeAndFridgeWhenReleasedWithoutThem() {
+        BloodUnit unit = available();
+        unit.quarantine();
+
+        unit.release(null, null, NOW);
+
+        assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+        assertThat(unit.bloodType()).isEqualTo(BloodType.O_POS);
+        assertThat(unit.fridgeId()).isEqualTo(FRIDGE);
+    }
+
+    @Test
+    void anExpiredUnitIsNeitherReleasedNorReservedNorDispatched() {
+        Instant afterExpiry = COLLECTED.plus(Component.WHOLE_BLOOD.shelfLife());
+
+        assertRule(() -> collected().release(BloodType.O_POS, null, afterExpiry),
+                UnitRuleException.Rule.UNIT_EXPIRED);
+        assertRule(() -> available().reserve(RESERVATION, afterExpiry), UnitRuleException.Rule.UNIT_EXPIRED);
+        assertRule(() -> reserved().dispatch(afterExpiry), UnitRuleException.Rule.UNIT_EXPIRED);
+    }
+
+    @Test
+    void aUnitExpiresExactlyAtItsExpiryInstant() {
+        BloodUnit unit = collected();
+
+        assertThat(unit.isExpired(unit.expiresAt().minusMillis(1))).isFalse();
+        assertThat(unit.isExpired(unit.expiresAt())).isTrue();
+    }
+
+    @Test
+    void aDiscardNeedsAReason() {
+        BloodUnit unit = available();
+
+        assertRule(() -> unit.discard(null, "no reason"), UnitRuleException.Rule.DISCARD_REASON_REQUIRED);
+        assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+    }
+
+    @Test
+    void aBlankNoteIsStoredAsNoNoteAndALongOneIsRefused() {
+        BloodUnit unit = available();
+        unit.discard(DiscardReason.OTHER, "   ");
+        assertThat(unit.discardNote()).isNull();
+
+        assertThatThrownBy(() -> available().discard(DiscardReason.OTHER, "x".repeat(BloodUnit.MAX_NOTE + 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theExpiryJobDiscardsAnExpiredUnitWithReasonExpired() {
+        BloodUnit unit = available();
+
+        unit.expire(unit.expiresAt());
+
+        assertThat(unit.status()).isEqualTo(UnitStatus.DISCARDED);
+        assertThat(unit.discardReason()).isEqualTo(DiscardReason.EXPIRED);
+    }
+
+    @Test
+    void aUnitThatHasNotExpiredCannotBeExpired() {
+        assertThatThrownBy(() -> available().expire(NOW)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void onlyExpiredIsNotAManualReason() {
+        assertThat(DiscardReason.EXPIRED.manual()).isFalse();
+        assertThat(EnumSet.complementOf(EnumSet.of(DiscardReason.EXPIRED))).allMatch(DiscardReason::manual);
+    }
+
+    @Test
+    void withVersionKeepsTheStateAndChangesOnlyTheVersion() {
+        BloodUnit unit = reserved().withVersion(7);
+
+        assertThat(unit.version()).isEqualTo(7);
+        assertThat(unit.status()).isEqualTo(UnitStatus.RESERVED);
+        assertThat(unit.reservationId()).isEqualTo(RESERVATION);
+    }
+
+    @Test
+    void theExpiryMustBeAfterTheCollection() {
+        assertThatThrownBy(() -> BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
+                Component.RBC, COLLECTED, COLLECTED, UnitStatus.QUARANTINE, BANK, null, null, null, null, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static void assertInvalid(Runnable action, UnitStatus from, UnitStatus to) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(InvalidUnitTransitionException.class, e -> {
+            assertThat(e.from()).isEqualTo(from);
+            assertThat(e.to()).isEqualTo(to);
+        });
+    }
+
+    private static void assertRule(Runnable action, UnitRuleException.Rule rule) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(UnitRuleException.class,
+                e -> assertThat(e.rule()).isEqualTo(rule));
+    }
+}
