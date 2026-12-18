@@ -1,5 +1,6 @@
 package ec.yawar.distribution;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
@@ -10,6 +11,7 @@ import ec.yawar.distribution.domain.HospitalCode;
 import ec.yawar.distribution.domain.Priority;
 import ec.yawar.distribution.domain.SagaCommand;
 import ec.yawar.distribution.domain.UnitsOrder;
+import ec.yawar.distribution.infrastructure.scheduling.PriorityDispatchJob;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import java.time.Clock;
@@ -50,6 +52,7 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -67,7 +70,7 @@ import tools.jackson.databind.node.ObjectNode;
 public abstract class AbstractDistributionIT {
 
     protected static final Instant NOW = Instant.parse("2090-03-04T15:00:00Z");
-    protected static final Duration PATIENCE = Duration.ofSeconds(60);
+    protected static final Duration PATIENCE = Duration.ofSeconds(Long.getLong("it.patience", 60));
     protected static final String EVENTS = "yawar.events";
     protected static final String COMMANDS = "yawar.commands";
 
@@ -136,6 +139,7 @@ public abstract class AbstractDistributionIT {
     @Autowired protected RabbitTemplate rabbit;
     @Autowired protected EnvelopeCodec codec;
     @Autowired protected RequestService requests;
+    @Autowired protected PriorityDispatchJob dispatchJob;
     @Autowired TestClock clock;
 
     @BeforeEach
@@ -168,6 +172,14 @@ public abstract class AbstractDistributionIT {
                 new HospitalCode(hospital), UUID.randomUUID().toString()).id();
     }
 
+    /** The dispatcher runs and the request, which must get its turn, asks for its units. */
+    protected UUID askReservation(UUID request) {
+        dispatchJob.run();
+        UUID reservation = (UUID) row(request).get("reservation_id");
+        assertThat(row(request)).containsEntry("pending_step", "RESERVE");
+        return reservation;
+    }
+
     protected Map<String, Object> row(UUID request) {
         return jdbc.sql("SELECT status, status_reason, pending_step, attempts, reservation_id, version "
                 + "FROM distribution_request WHERE id = ?").param(request).query().singleRow();
@@ -197,6 +209,42 @@ public abstract class AbstractDistributionIT {
     protected static Envelope envelope(String type, String aggregateId, ObjectNode payload) {
         return new Envelope(UUID.randomUUID(), type, aggregateId, 0, Instant.now(), 1,
                 "corr-" + UUID.randomUUID(), null, null, "ms-inventory", payload);
+    }
+
+    protected static Envelope unitsReserved(UUID request, UUID reservation, int quantity) {
+        ObjectNode payload = reservationPayload(request, reservation).put("bloodType", "O_NEG")
+                .put("component", "RBC").put("quantity", quantity)
+                .put("expiresAt", NOW.plus(Duration.ofMinutes(30)).toString());
+        ArrayNode units = payload.putArray("units");
+        for (int i = 0; i < quantity; i++) {
+            units.addObject().put("unitId", UUID.randomUUID().toString()).put("bankId", UUID.randomUUID().toString())
+                    .put("expiresAt", NOW.plus(Duration.ofDays(5L + i)).toString()).putNull("fridgeId");
+        }
+        return envelope("inventory.units.reserved", reservation.toString(), payload);
+    }
+
+    protected static Envelope reservationRejected(UUID request, UUID reservation) {
+        return envelope("inventory.reservation.rejected", reservation.toString(),
+                reservationPayload(request, reservation).put("bloodType", "O_NEG").put("component", "RBC")
+                        .put("quantity", 2).put("reason", "INSUFFICIENT_STOCK"));
+    }
+
+    /** {@code inventory.dispatch.confirmed} or {@code inventory.units.delivered}. */
+    protected static Envelope unitsEvent(String type, UUID request, UUID reservation) {
+        ObjectNode payload = reservationPayload(request, reservation);
+        payload.putArray("unitIds").add(UUID.randomUUID().toString());
+        return envelope(type, reservation.toString(), payload);
+    }
+
+    private static ObjectNode reservationPayload(UUID request, UUID reservation) {
+        return JSON.createObjectNode().put("reservationId", reservation.toString())
+                .put("requestId", request.toString());
+    }
+
+    /** Publishes an event of ms-inventory and waits until it was consumed. */
+    protected void deliver(Envelope event) {
+        publish(event);
+        awaitInbox(event);
     }
 
     protected void publish(Envelope envelope) {
