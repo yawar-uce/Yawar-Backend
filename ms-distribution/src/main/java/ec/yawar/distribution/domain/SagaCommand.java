@@ -1,7 +1,9 @@
 package ec.yawar.distribution.domain;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /** A command of the saga for ms-inventory, about one reservation. */
 public record SagaCommand(Type type, UUID reservationId) {
@@ -21,6 +23,10 @@ public record SagaCommand(Type type, UUID reservationId) {
 
         public String routingKey() {
             return routingKey;
+        }
+
+        public static Optional<Type> ofRoutingKey(String routingKey) {
+            return Stream.of(values()).filter(type -> type.routingKey.equals(routingKey)).findFirst();
         }
     }
 

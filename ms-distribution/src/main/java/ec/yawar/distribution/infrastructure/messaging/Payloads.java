@@ -87,13 +87,18 @@ final class Payloads {
         return objects;
     }
 
-    <E extends Enum<E>> E enumValue(String field, Class<E> type) {
+    String text(String field) {
         JsonNode node = payload.get(field);
         if (node == null || !node.isString()) {
             throw invalid(field + " is missing or not a string");
         }
+        return node.asString();
+    }
+
+    <E extends Enum<E>> E enumValue(String field, Class<E> type) {
+        String value = text(field);
         try {
-            return Enum.valueOf(type, node.asString());
+            return Enum.valueOf(type, value);
         } catch (IllegalArgumentException e) {
             throw invalid(field + " is not a known value");
         }

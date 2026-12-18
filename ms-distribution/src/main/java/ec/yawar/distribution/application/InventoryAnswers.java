@@ -2,7 +2,10 @@ package ec.yawar.distribution.application;
 
 import ec.yawar.distribution.application.port.out.RequestRepository;
 import ec.yawar.distribution.domain.DistributionRequest;
+import ec.yawar.distribution.domain.RejectionCode;
 import ec.yawar.distribution.domain.ReservedUnit;
+import ec.yawar.distribution.domain.SagaCommand;
+import ec.yawar.distribution.domain.StatusReason;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -25,11 +28,14 @@ public class InventoryAnswers {
 
     private final RequestRepository requests;
     private final RequestWriter writer;
+    private final DistributionSettings settings;
     private final Clock clock;
 
-    public InventoryAnswers(RequestRepository requests, RequestWriter writer, Clock clock) {
+    public InventoryAnswers(RequestRepository requests, RequestWriter writer, DistributionSettings settings,
+            Clock clock) {
         this.requests = requests;
         this.writer = writer;
+        this.settings = settings;
         this.clock = clock;
     }
 
@@ -51,6 +57,27 @@ public class InventoryAnswers {
     @Transactional
     public void unitsDelivered(UUID reservationId) {
         apply(reservationId, (request, now) -> request.unitsDelivered(reservationId, now));
+    }
+
+    /** A unit of the reservation was blocked or discarded. */
+    @Transactional
+    public void unitLost(UUID reservationId, StatusReason reason) {
+        apply(reservationId, (request, now) -> request.unitsLost(reservationId, reason, true,
+                settings.maxAttempts(), now));
+    }
+
+    /** ms-inventory released the reservation by itself: there is nothing left to release. */
+    @Transactional
+    public void reservationReleased(UUID reservationId, StatusReason reason) {
+        apply(reservationId, (request, now) -> request.unitsLost(reservationId, reason, false,
+                settings.maxAttempts(), now));
+    }
+
+    @Transactional
+    public void commandRefused(SagaCommand.Type command, UUID reservationId, RejectionCode code) {
+        log.warn("ms-inventory refused {} of the reservation {}: {}", command.routingKey(), reservationId, code);
+        apply(reservationId, (request, now) -> request.commandRefused(command, reservationId, code,
+                settings.maxAttempts(), now));
     }
 
     private void apply(UUID reservationId, BiPredicate<DistributionRequest, Instant> answer) {
