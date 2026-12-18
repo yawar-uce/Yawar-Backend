@@ -189,6 +189,10 @@ public abstract class AbstractDistributionIT {
         return (String) row(request).get("status");
     }
 
+    protected long version(UUID request) {
+        return (Long) row(request).get("version");
+    }
+
     /** The history as {@code from>to:reason}, oldest first. */
     protected List<String> history(UUID request) {
         return jdbc.sql("SELECT coalesce(from_status, 'null') || '>' || to_status || ':' || coalesce(reason, 'null') "

@@ -17,3 +17,5 @@ yawar:
     dispatcher:
       enabled: false    # tests call PriorityDispatchJob.run() themselves, so no tick can change their requests
       max-in-flight: 3
+    saga:
+      max-attempts: 2
