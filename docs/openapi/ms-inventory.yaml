@@ -65,8 +65,10 @@ paths:
       description: >-
         Roles: hospital, logistics, administrator, auditor, agent. Counts of AVAILABLE units that have not expired,
         grouped by bank, blood type and component. Every filter is optional. It never returns units: this is the only
-        inventory operation a hospital may call. A combination without stock is absent from `items`. `critical`
-        tells whether a line is below the minimum stock of its bank and blood type.
+        inventory operation a hospital may call. `critical` tells whether a line is below the minimum stock of its
+        bank and blood type. A combination that ran out is listed too, with `available` 0, `critical` true and no
+        `earliestExpiry`, while its minimum is above 0; one without a minimum is absent from `items` when it has no
+        stock.
       parameters:
         - $ref: "#/components/parameters/bankId"
         - $ref: "#/components/parameters/bloodType"
@@ -797,8 +799,9 @@ components:
         items:
           type: array
           description: >-
-            One line per bank, blood type and component that has available units; a combination without stock is
-            absent
+            One line per bank, blood type and component that has available units, plus one line with `available` 0
+            for every combination that ran out and has a minimum above 0. A combination this service never held a
+            typed unit of is not listed. Sorted by bank, blood type and component
           items:
             $ref: "#/components/schemas/StockItem"
     StockItem:
@@ -817,16 +820,16 @@ components:
           format: int64
           description: AVAILABLE units that have not expired
         earliestExpiry:
-          type: string
+          type: [string, "null"]
           format: date-time
-          description: Expiry of the available unit that expires first
+          description: Expiry of the available unit that expires first; null when `available` is 0
         critical:
           type: boolean
           description: >-
             True when `available` is below the minimum stock of this bank and blood type (the thresholds of
             `GET /api/v1/thresholds`: the rule of the bank and type, else the rule of the type, else the default).
-            At the minimum is not critical. A combination with no available unit has no line, so it is never listed
-            as critical here
+            At the minimum is not critical. A line with `available` 0 is always critical: it is listed only because
+            its minimum is above 0
     StockSummary:
       type: object
       description: "The dashboard of the inventory: stock by blood type, units in quarantine and units about to expire"

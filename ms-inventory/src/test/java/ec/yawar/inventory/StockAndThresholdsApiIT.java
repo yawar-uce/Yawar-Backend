@@ -3,6 +3,7 @@ package ec.yawar.inventory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -129,6 +130,57 @@ class StockAndThresholdsApiIT extends AbstractInventoryIT {
                         contains(NOW.plus(Duration.ofDays(9)).toString())));
         // Reading the stock is a query: it raises no alert and publishes nothing.
         assertThat(jdbc.sql("SELECT count(*) FROM stock_alert").query(Long.class).single()).isZero();
+        assertThat(outboxCount("inventory.stock.critical")).isZero();
+    }
+
+    @Test
+    void aStockThatRanOutIsListedWithZeroAsCriticalWhileItHasAMinimum() throws Exception {
+        defaultMinimum(2);
+        // Quito O_NEG RBC: its only unit is reserved, so none is available and 0 < 2.
+        unit(UnitStatus.RESERVED, BloodType.O_NEG, Component.RBC, QUITO, NOW.plus(Duration.ofDays(9)), null);
+        // Cuenca A_POS PLASMA: every unit left and the shortage was noticed (its alert is still raised).
+        jdbc.sql("INSERT INTO stock_alert (bank_id, blood_type, component, critical) VALUES (?, 'A_POS', 'PLASMA', "
+                + "true)").param(CUENCA).update();
+        // Quito A_POS PLASMA: its only unit expired while AVAILABLE; it does not count.
+        unit(UnitStatus.AVAILABLE, BloodType.A_POS, Component.PLASMA, QUITO, NOW.minusSeconds(1), null);
+        // Quito AB_NEG RBC ran out too, but its minimum is 0: it is short of nothing and has no line.
+        jdbc.sql("INSERT INTO stock_threshold (bank_id, blood_type, minimum) VALUES (NULL, 'AB_NEG', 0)").update();
+        unit(UnitStatus.RESERVED, BloodType.AB_NEG, Component.RBC, QUITO, NOW.plus(Duration.ofDays(9)), null);
+        // A line with stock is as before.
+        available(BloodType.B_POS, Component.RBC, QUITO, 9);
+        available(BloodType.B_POS, Component.RBC, QUITO, 9);
+
+        mvc.perform(get(STOCK).with(hospital()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(4)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG')].bankId", contains(QUITO.toString())))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG')].component", contains("RBC")))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG')].available", contains(0)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG')].critical", contains(true)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG')].earliestExpiry", contains(nullValue())))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='A_POS' && @.bankId=='" + CUENCA + "')].available",
+                        contains(0)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='A_POS' && @.bankId=='" + CUENCA + "')].critical",
+                        contains(true)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='A_POS' && @.bankId=='" + QUITO + "')].available",
+                        contains(0)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='A_POS' && @.bankId=='" + QUITO + "')].critical",
+                        contains(true)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='AB_NEG')]", hasSize(0)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='B_POS')].available", contains(2)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='B_POS')].critical", contains(false)));
+        // The filters reach the lines without stock too.
+        mvc.perform(get(STOCK).param("bankId", CUENCA.toString()).with(hospital()))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].bloodType").value("A_POS"))
+                .andExpect(jsonPath("$.items[0].available").value(0));
+        mvc.perform(get(STOCK).param("bloodType", "O_NEG").param("component", "RBC").with(hospital()))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].critical").value(true));
+        mvc.perform(get(STOCK).param("component", "PLATELETS").with(hospital()))
+                .andExpect(jsonPath("$.items", hasSize(0)));
+        // Still a query: no alert raised or cleared, nothing published.
+        assertThat(jdbc.sql("SELECT count(*) FROM stock_alert").query(Long.class).single()).isEqualTo(1);
         assertThat(outboxCount("inventory.stock.critical")).isZero();
     }
 

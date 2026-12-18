@@ -91,6 +91,16 @@ class InventoryOpenApiContractIT extends AbstractInventoryIT {
     }
 
     @Test
+    void contract_stockItem_earliestExpiryIsStillRequiredButNullForALineWithoutStock() throws Exception {
+        for (JsonNode spec : new JsonNode[] {committed, served()}) {
+            JsonNode item = spec.path("components").path("schemas").path("StockItem");
+            assertThat(texts(item.path("properties").path("earliestExpiry").path("type")))
+                    .containsExactlyInAnyOrder("string", "null");
+            assertThat(texts(item.path("required"))).contains("earliestExpiry", "available", "critical");
+        }
+    }
+
+    @Test
     void contract_securityScheme_isTheKeycloakBearerToken() throws Exception {
         JsonNode actual = served().path("components").path("securitySchemes").path("keycloak");
         JsonNode documented = committed.path("components").path("securitySchemes").path("keycloak");
