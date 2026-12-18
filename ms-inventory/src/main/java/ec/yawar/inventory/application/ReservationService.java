@@ -256,9 +256,12 @@ public class ReservationService {
             // Cannot happen while a blocked unit releases its reservation; refuse rather than ship a short order.
             throw new InvalidReservationStateException(reservation.status(), Status.DISPATCHED);
         }
-        List<UUID> ids = new ArrayList<>(held.size());
+        // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
         for (BloodUnit unit : held) {
             unit.dispatch(now);
+        }
+        List<UUID> ids = new ArrayList<>(held.size());
+        for (BloodUnit unit : held) {
             ids.add(units.save(unit).id());
         }
         events.dispatchConfirmed(reservations.save(dispatched), ids);

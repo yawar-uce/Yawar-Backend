@@ -446,4 +446,23 @@ class ReservationServiceTest {
         verify(events).commandRejected(expected, 0L);
         verify(events, never()).dispatchConfirmed(any(), any());
     }
+
+    @Test
+    void aRejectedDispatchLeavesNoUnitHalfMoved() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 2);
+        BloodUnit canLeave = heldBy(id, UnitStatus.RESERVED);
+        BloodUnit cannotLeave = expiredHeldBy(id);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(canLeave, cannotLeave));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        assertThat(result).map(CommandRejected::reason).contains(CommandRejection.UNIT_NOT_ELIGIBLE);
+        // The rejection is committed with the transaction of the message: a unit saved before the refusal would
+        // be committed with it, and the reservation would ship short.
+        verify(units, never()).save(any());
+        verify(reservations, never()).save(any());
+        verify(events, never()).dispatchConfirmed(any(), any());
+    }
 }
