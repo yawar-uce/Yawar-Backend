@@ -114,6 +114,7 @@ public abstract class AbstractDistributionIT {
     @BeforeEach
     void resetStateAndClock() {
         clock.set(NOW);
+        jdbc.sql("DELETE FROM distribution_request").update();   // its units and history go with it
         jdbc.sql("DELETE FROM outbox").update();
     }
 
