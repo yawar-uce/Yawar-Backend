@@ -717,11 +717,30 @@ components:
           $ref: "#/components/schemas/UnitStatus"
         reason:
           type: [string, "null"]
-          description: "Only when `to` is DISCARDED: why the unit was discarded. EXPIRED is set only by the expiry job"
-          enum: [EXPIRED, COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING, OTHER, null]
+          description: >-
+            Why, for a discard and for a quarantine. When `to` is DISCARDED: EXPIRED (set only by the expiry job),
+            COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING or OTHER. When a unit goes back to QUARANTINE:
+            COLD_CHAIN_EXCURSION (an excursion of its fridge; see `excursionId`) or MANUAL (a staff member blocked
+            it). Null for every other change, the creation of the unit in QUARANTINE included. New values may be added
+          enum:
+            - EXPIRED
+            - COLD_CHAIN_BREACH
+            - DAMAGED
+            - CONTAMINATED
+            - FAILED_SCREENING
+            - OTHER
+            - COLD_CHAIN_EXCURSION
+            - MANUAL
+            - null
         note:
           type: [string, "null"]
-          description: "Only when `to` is DISCARDED: optional note of the staff member"
+          description: Optional note of the staff member who discarded or quarantined the unit; null otherwise
+        excursionId:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            The cold-chain excursion (an id of ms-cold-chain) that quarantined or discarded the unit; null when the
+            change did not come from an excursion
         actor:
           type: string
           description: >-
@@ -750,7 +769,7 @@ components:
         note:
           type: [string, "null"]
           maxLength: 200
-          description: Optional free text for a discard; no personal data
+          description: Optional free text for a discard or a quarantine; no personal data. It is kept in the history of the unit
     ReleaseUnitRequest:
       type: object
       properties:

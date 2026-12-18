@@ -112,6 +112,40 @@ class UnitHistoryApiIT extends AbstractInventoryIT {
     }
 
     @Test
+    void aQuarantineTellsWhyAStaffMemberWithTheirNoteOrAColdChainExcursionWithItsId() throws Exception {
+        UUID fridge = UUID.randomUUID();
+        UUID excursion = UUID.randomUUID();
+        UUID blockedByStaff = collected();
+        UUID blockedByExcursion = collected();
+        release(blockedByStaff, ANA, "\"0\"", "O_POS").andExpect(status().isOk());
+        lifecycle.release(blockedByExcursion, 0, BloodType.O_POS, fridge);
+
+        changeState(blockedByStaff, LUIS, "\"1\"", "{\"status\":\"QUARANTINE\",\"note\":\" label unreadable \"}")
+                .andExpect(status().isOk());
+        assertThat(lifecycle.blockFridge(fridge, excursion)).isEqualTo(1);
+
+        history(blockedByStaff)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(3)))
+                // The creation in QUARANTINE is not a block: it has no reason.
+                .andExpect(jsonPath("$.items[0].reason").doesNotExist())
+                .andExpect(jsonPath("$.items[2].from").value("AVAILABLE"))
+                .andExpect(jsonPath("$.items[2].to").value("QUARANTINE"))
+                .andExpect(jsonPath("$.items[2].reason").value("MANUAL"))
+                .andExpect(jsonPath("$.items[2].note").value("label unreadable"))
+                .andExpect(jsonPath("$.items[2].excursionId").doesNotExist())
+                .andExpect(jsonPath("$.items[2].actor").value(LUIS));
+        history(blockedByExcursion)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(3)))
+                .andExpect(jsonPath("$.items[2].to").value("QUARANTINE"))
+                .andExpect(jsonPath("$.items[2].reason").value("COLD_CHAIN_EXCURSION"))
+                .andExpect(jsonPath("$.items[2].excursionId").value(excursion.toString()))
+                .andExpect(jsonPath("$.items[2].note").doesNotExist())
+                .andExpect(jsonPath("$.items[2].actor").value("system"));
+    }
+
+    @Test
     void theSagaAndTheExpiryJobAreInTheHistoryAsSystemAndTheHistoryIsPaged() throws Exception {
         UUID unit = collected();
         release(unit, ANA, "\"0\"", "AB_NEG").andExpect(status().isOk());
