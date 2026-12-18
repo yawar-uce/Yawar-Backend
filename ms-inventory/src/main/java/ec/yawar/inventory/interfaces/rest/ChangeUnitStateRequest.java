@@ -19,7 +19,7 @@ record ChangeUnitStateRequest(
                 allowableValues = {"COLD_CHAIN_BREACH", "DAMAGED", "CONTAMINATED", "FAILED_SCREENING", "OTHER"},
                 nullable = true)
         DiscardReason reason,
-        @Schema(description = "Optional free text for a discard; no personal data", maxLength = BloodUnit.MAX_NOTE,
+        @Schema(description = "Optional free text for a discard or a quarantine; no personal data", maxLength = BloodUnit.MAX_NOTE,
                 nullable = true)
         @Size(max = BloodUnit.MAX_NOTE) String note) {
 }

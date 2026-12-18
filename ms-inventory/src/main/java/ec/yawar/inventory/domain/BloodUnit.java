@@ -23,7 +23,7 @@ import java.util.UUID;
  */
 public final class BloodUnit {
 
-    /** Longest note of a discard; it is free text typed by staff and must hold no personal data. */
+    /** Longest note of a discard or a quarantine; free text typed by staff that must hold no personal data. */
     public static final int MAX_NOTE = 200;
 
     private final UUID id;
@@ -111,7 +111,7 @@ public final class BloodUnit {
         if (storedInFridge != null) {
             this.fridgeId = storedInFridge;
         }
-        become(UnitStatus.AVAILABLE);
+        become(UnitStatus.AVAILABLE, null, null, null);
     }
 
     /** AVAILABLE → RESERVED for one reservation. An expired unit is never reserved (RN-06). */
@@ -120,7 +120,7 @@ public final class BloodUnit {
         requireTransition(UnitStatus.RESERVED);
         requireNotExpired(now);
         this.reservationId = reservation;
-        become(UnitStatus.RESERVED);
+        become(UnitStatus.RESERVED, null, null, null);
     }
 
     /** RESERVED → AVAILABLE: the reservation was released (compensation or time to live). */
@@ -129,30 +129,40 @@ public final class BloodUnit {
             throw new InvalidUnitTransitionException(status, UnitStatus.AVAILABLE);
         }
         this.reservationId = null;
-        become(UnitStatus.AVAILABLE);
+        become(UnitStatus.AVAILABLE, null, null, null);
     }
 
     /** RESERVED → IN_TRANSIT: the unit left for the hospital. */
     public void dispatch(Instant now) {
         requireTransition(UnitStatus.IN_TRANSIT);
         requireNotExpired(now);
-        become(UnitStatus.IN_TRANSIT);
+        become(UnitStatus.IN_TRANSIT, null, null, null);
     }
 
     /** IN_TRANSIT → DELIVERED: the hospital received it. Final. */
     public void deliver() {
         requireTransition(UnitStatus.DELIVERED);
-        become(UnitStatus.DELIVERED);
+        become(UnitStatus.DELIVERED, null, null, null);
     }
 
     /**
-     * AVAILABLE or RESERVED → QUARANTINE (a cold-chain excursion or a decision of staff). A reservation the unit
-     * belonged to loses it: read {@link #reservationId()} before calling when that matters.
+     * AVAILABLE or RESERVED → QUARANTINE by a decision of staff; the note is optional free text. A reservation the
+     * unit belonged to loses it: read {@link #reservationId()} before calling when that matters.
      */
-    public void quarantine() {
+    public void quarantineByStaff(String note) {
+        quarantine(QuarantineReason.MANUAL, note, null);
+    }
+
+    /** AVAILABLE or RESERVED → QUARANTINE because of a cold-chain excursion of its fridge (HU-15). */
+    public void quarantineForExcursion(UUID excursionId) {
+        quarantine(QuarantineReason.COLD_CHAIN_EXCURSION, null, Objects.requireNonNull(excursionId, "excursionId"));
+    }
+
+    private void quarantine(QuarantineReason reason, String note, UUID excursionId) {
         requireTransition(UnitStatus.QUARANTINE);
+        String stored = normalizedNote(note);
         this.reservationId = null;
-        become(UnitStatus.QUARANTINE);
+        become(UnitStatus.QUARANTINE, reason, stored, excursionId);
     }
 
     /**
@@ -161,17 +171,32 @@ public final class BloodUnit {
      * @throws UnitRuleException no reason given
      */
     public void discard(DiscardReason reason, String note) {
+        discard(reason, note, null);
+    }
+
+    /** A discard caused by a cold-chain excursion: the history of the unit keeps which one. */
+    public void discardForExcursion(UUID excursionId) {
+        discard(DiscardReason.COLD_CHAIN_BREACH, null, Objects.requireNonNull(excursionId, "excursionId"));
+    }
+
+    private void discard(DiscardReason reason, String note, UUID excursionId) {
         if (reason == null) {
             throw new UnitRuleException(UnitRuleException.Rule.DISCARD_REASON_REQUIRED);
         }
         requireTransition(UnitStatus.DISCARDED);
+        String stored = normalizedNote(note);
+        this.reservationId = null;
+        this.discardReason = reason;
+        this.discardNote = stored;
+        become(UnitStatus.DISCARDED, reason, stored, excursionId);
+    }
+
+    /** The note as it is stored: stripped, null when blank. */
+    private static String normalizedNote(String note) {
         if (note != null && note.length() > MAX_NOTE) {
             throw new IllegalArgumentException("note is longer than " + MAX_NOTE + " characters");
         }
-        this.reservationId = null;
-        this.discardReason = reason;
-        this.discardNote = note == null || note.isBlank() ? null : note.strip();
-        become(UnitStatus.DISCARDED);
+        return note == null || note.isBlank() ? null : note.strip();
     }
 
     /** The expiry job: a unit past its expiry is discarded with reason EXPIRED (RF-21). */
@@ -187,10 +212,8 @@ public final class BloodUnit {
     }
 
     /** The one place where the status changes: the change is remembered for the history of the unit. */
-    private void become(UnitStatus target) {
-        boolean discarded = target == UnitStatus.DISCARDED;
-        pendingChanges.add(new UnitStatusChange(status, target, discarded ? discardReason : null,
-                discarded ? discardNote : null));
+    private void become(UnitStatus target, StatusChangeReason reason, String note, UUID excursionId) {
+        pendingChanges.add(new UnitStatusChange(status, target, reason, note, excursionId));
         this.status = target;
     }
 

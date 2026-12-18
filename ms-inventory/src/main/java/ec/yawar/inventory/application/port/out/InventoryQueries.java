@@ -3,7 +3,6 @@ package ec.yawar.inventory.application.port.out;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
-import ec.yawar.inventory.domain.DiscardReason;
 import ec.yawar.inventory.domain.UnitStatus;
 import java.time.Instant;
 import java.util.List;
@@ -46,12 +45,13 @@ public interface InventoryQueries {
     /**
      * One stored change of state of a unit.
      *
-     * @param from   null for the first entry of a unit
-     * @param reason only for a discard
-     * @param actor  the user id of the staff member, or {@code system}
+     * @param from        null for the first entry of a unit
+     * @param reason      the name of the discard or quarantine reason; null for every other change
+     * @param excursionId the cold-chain excursion that caused the change, when one did
+     * @param actor       the user id of the staff member, or {@code system}
      */
-    record StatusChangeEntry(UnitStatus from, UnitStatus to, DiscardReason reason, String note, String actor,
-            Instant at) {
+    record StatusChangeEntry(UnitStatus from, UnitStatus to, String reason, String note, UUID excursionId,
+            String actor, Instant at) {
     }
 
     record HistoryPage(List<StatusChangeEntry> items, int page, int size, long total) {
