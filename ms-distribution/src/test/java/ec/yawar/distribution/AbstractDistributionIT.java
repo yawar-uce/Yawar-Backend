@@ -173,7 +173,7 @@ public abstract class AbstractDistributionIT {
                 + "FROM distribution_request WHERE id = ?").param(request).query().singleRow();
     }
 
-    protected String status(UUID request) {
+    protected String statusOf(UUID request) {
         return (String) row(request).get("status");
     }
 

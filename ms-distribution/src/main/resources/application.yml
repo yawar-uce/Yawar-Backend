@@ -128,3 +128,12 @@ yawar:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
       timeout: 1500ms
+  distribution:
+    dispatcher:
+      # Asks ms-inventory for the units of the waiting requests by priority: EMERGENCY, URGENT, ROUTINE, then age.
+      enabled: ${DISTRIBUTION_DISPATCHER_ENABLED:true}
+      interval: ${DISTRIBUTION_DISPATCHER_INTERVAL:500ms}      # the longest a request waits for a free dispatcher
+      # Reservations without an answer, at most. The queue of ms-inventory is FIFO: a larger number means more
+      # requests ahead of the next EMERGENCY.
+      max-in-flight: ${DISTRIBUTION_MAX_IN_FLIGHT:5}
+      aging-step: ${DISTRIBUTION_AGING_STEP:15m}               # one priority level more for every step of waiting
