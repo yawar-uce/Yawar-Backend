@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1   # every cached Spring context keeps a pool: do not hold idle connections for nothing
+  cloud:
+    config:
+      enabled: false
+    bus:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+yawar:
+  appointments:
+    slots:
+      initial-delay: PT24H   # tests call the job explicitly
+    no-show:
+      hourly-cron: "-"     # tests call NoShowJob.run() themselves, so no tick can change their appointments
+      midnight-cron: "-"
