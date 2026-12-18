@@ -3,6 +3,7 @@ package ec.yawar.inventory.application;
 import ec.yawar.inventory.application.UnitLifecycleService.UnitNotFoundException;
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
 import ec.yawar.inventory.application.port.out.InventoryQueries;
+import ec.yawar.inventory.application.port.out.InventoryQueries.HistoryPage;
 import ec.yawar.inventory.application.port.out.InventoryQueries.StockLine;
 import ec.yawar.inventory.application.port.out.InventoryQueries.Summary;
 import ec.yawar.inventory.application.port.out.InventoryQueries.UnitFilter;
@@ -83,6 +84,18 @@ public class InventoryQueryService {
     /** @throws UnitNotFoundException no such unit */
     public BloodUnit unit(UUID id) {
         return units.findById(id).orElseThrow(UnitNotFoundException::new);
+    }
+
+    /**
+     * The changes of state of a unit, oldest first.
+     *
+     * @throws UnitNotFoundException no such unit
+     */
+    public HistoryPage unitHistory(UUID unitId, int page, int size) {
+        if (units.findById(unitId).isEmpty()) {
+            throw new UnitNotFoundException();
+        }
+        return queries.unitHistory(unitId, page, size);
     }
 
     public int expiringDays() {

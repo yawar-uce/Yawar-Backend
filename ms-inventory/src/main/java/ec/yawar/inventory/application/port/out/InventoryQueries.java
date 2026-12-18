@@ -3,6 +3,7 @@ package ec.yawar.inventory.application.port.out;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
+import ec.yawar.inventory.domain.DiscardReason;
 import ec.yawar.inventory.domain.UnitStatus;
 import java.time.Instant;
 import java.util.List;
@@ -42,6 +43,20 @@ public interface InventoryQueries {
     record UnitPage(List<BloodUnit> items, int page, int size, long total) {
     }
 
+    /**
+     * One stored change of state of a unit.
+     *
+     * @param from   null for the first entry of a unit
+     * @param reason only for a discard
+     * @param actor  the user id of the staff member, or {@code system}
+     */
+    record StatusChangeEntry(UnitStatus from, UnitStatus to, DiscardReason reason, String note, String actor,
+            Instant at) {
+    }
+
+    record HistoryPage(List<StatusChangeEntry> items, int page, int size, long total) {
+    }
+
     /** AVAILABLE, unexpired stock grouped by bank, blood type and component; every filter is optional. */
     List<StockLine> stock(UUID bankId, BloodType bloodType, Component component, Instant now);
 
@@ -49,4 +64,7 @@ public interface InventoryQueries {
 
     /** One page of units, the one that expires first first (then id). */
     UnitPage units(UnitFilter filter, int page, int size);
+
+    /** One page of the changes of state of a unit, oldest first. */
+    HistoryPage unitHistory(UUID unitId, int page, int size);
 }

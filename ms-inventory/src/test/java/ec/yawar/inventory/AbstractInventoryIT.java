@@ -124,6 +124,7 @@ public abstract class AbstractInventoryIT {
     @BeforeEach
     void resetStateAndClock() {
         clock.set(NOW);
+        jdbc.sql("DELETE FROM unit_status_history").update();
         jdbc.sql("DELETE FROM blood_unit").update();
         jdbc.sql("DELETE FROM reservation").update();
         jdbc.sql("DELETE FROM stock_alert").update();

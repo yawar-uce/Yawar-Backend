@@ -16,8 +16,10 @@ import ec.yawar.inventory.application.UnitLifecycleService;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.Component;
 import ec.yawar.inventory.domain.UnitStatus;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -175,6 +177,29 @@ class UnitHistoryApiIT extends AbstractInventoryIT {
                 .andExpect(jsonPath("$.items", hasSize(0)))
                 .andExpect(jsonPath("$.totalItems").value(0))
                 .andExpect(jsonPath("$.totalPages").value(0));
+    }
+
+    @Test
+    void theMigrationGivesAUnitThatAlreadyExistedItsCurrentStateWithTheDateAndReasonOfItsDiscard() throws Exception {
+        UUID discardedBefore = unit(UnitStatus.DISCARDED, BloodType.O_POS, Component.RBC, BANK,
+                NOW.plus(Duration.ofDays(5)), null);
+        Instant lastChange = NOW.minus(Duration.ofDays(3));
+        jdbc.sql("UPDATE blood_unit SET discard_note = 'fell', updated_at = ? WHERE id = ?")
+                .params(lastChange.atOffset(ZoneOffset.UTC), discardedBefore).update();
+        // The back-fill of V2, exactly as the migration file has it (Flyway ran it on an empty table).
+        String migration = new String(getClass().getResourceAsStream("/db/migration/V2__unit_status_history.sql")
+                .readAllBytes(), StandardCharsets.UTF_8);
+        jdbc.sql(migration.substring(migration.indexOf("INSERT INTO unit_status_history"))).update();
+
+        history(discardedBefore)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].from").doesNotExist())
+                .andExpect(jsonPath("$.items[0].to").value("DISCARDED"))
+                .andExpect(jsonPath("$.items[0].reason").value("DAMAGED"))
+                .andExpect(jsonPath("$.items[0].note").value("fell"))
+                .andExpect(jsonPath("$.items[0].actor").value("migration"))
+                .andExpect(jsonPath("$.items[0].at").value(lastChange.toString()));
     }
 
     @Test

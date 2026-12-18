@@ -1,19 +1,24 @@
 package ec.yawar.inventory.infrastructure.persistence;
 
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
+import ec.yawar.inventory.application.port.out.CurrentActor;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
 import ec.yawar.inventory.domain.UnitStatus;
+import ec.yawar.inventory.domain.UnitStatusChange;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  * of them, so they are written out instead of being left to a query generator. Writes go through the managed entity
  * and are flushed at once, which gives the caller the new {@code @Version} for its event and lets the JDBC queries of
  * the same transaction (stock counts, outbox) see the change.
+ *
+ * <p>Every insert and save also writes the changes of state the unit went through ({@code unit_status_history}),
+ * with the current actor and instant, in the same transaction: a unit and its history commit or roll back together.
  *
  * <p>The locking methods need the caller's transaction ({@code MANDATORY}): a lock taken in a transaction of its own
  * would be released before the caller used the rows.
@@ -43,17 +51,23 @@ class JpaBloodUnitRepository implements BloodUnitRepository {
     private EntityManager em;
 
     private final Clock clock;
+    private final JdbcClient jdbc;
+    private final CurrentActor actor;
 
-    JpaBloodUnitRepository(Clock clock) {
+    JpaBloodUnitRepository(Clock clock, JdbcClient jdbc, CurrentActor actor) {
         this.clock = clock;
+        this.jdbc = jdbc;
+        this.actor = actor;
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public BloodUnit insert(BloodUnit unit) {
-        BloodUnitEntity entity = BloodUnitEntity.from(unit, clock.instant());
+        Instant now = clock.instant();
+        BloodUnitEntity entity = BloodUnitEntity.from(unit, now);
         em.persist(entity);
         em.flush();
+        recordChanges(unit, now);
         return unit.withVersion(entity.getVersion());
     }
 
@@ -64,9 +78,28 @@ class JpaBloodUnitRepository implements BloodUnitRepository {
         if (entity == null || entity.getVersion() != unit.version()) {
             throw new StaleUnitVersionException();
         }
-        entity.apply(unit, clock.instant());
+        Instant now = clock.instant();
+        entity.apply(unit, now);
         em.flush();
+        recordChanges(unit, now);
         return unit.withVersion(entity.getVersion());
+    }
+
+    /** After the flush: the row of the unit exists and its new state passed the checks of the table. */
+    private void recordChanges(BloodUnit unit, Instant now) {
+        String who = actor.id();
+        for (UnitStatusChange change : unit.pendingChanges()) {
+            jdbc.sql("INSERT INTO unit_status_history (unit_id, from_status, to_status, reason, note, actor, "
+                            + "changed_at) VALUES (:unit, :from, :to, :reason, :note, :actor, :at)")
+                    .param("unit", unit.id())
+                    .param("from", change.from() == null ? null : change.from().name(), Types.VARCHAR)
+                    .param("to", change.to().name())
+                    .param("reason", change.reason() == null ? null : change.reason().name(), Types.VARCHAR)
+                    .param("note", change.note(), Types.VARCHAR)
+                    .param("actor", who)
+                    .param("at", now.atOffset(ZoneOffset.UTC))
+                    .update();
+        }
     }
 
     @Override

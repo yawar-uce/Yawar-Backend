@@ -2,6 +2,7 @@ package ec.yawar.inventory.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -243,6 +244,99 @@ class BloodUnitTest {
         assertThat(UnitStatus.IN_TRANSIT.next()).isEqualTo(Set.of(UnitStatus.DELIVERED, UnitStatus.DISCARDED));
         assertThat(UnitStatus.DELIVERED.next()).isEmpty();
         assertThat(UnitStatus.DISCARDED.next()).isEmpty();
+    }
+
+    // --- the changes a unit remembers for its history ---------------------------------------------------------------
+
+    @Test
+    void aNewUnitRemembersItsCreationAsAChangeWithoutOrigin() {
+        assertThat(collected().pendingChanges())
+                .containsExactly(new UnitStatusChange(null, UnitStatus.QUARANTINE, null, null));
+    }
+
+    @Test
+    void everyChangeOfStateIsRememberedInOrderWithWhereItCameFrom() {
+        BloodUnit unit = collected();
+        unit.release(BloodType.O_POS, FRIDGE, NOW);
+        unit.reserve(RESERVATION, NOW);
+        unit.releaseReservation();
+        unit.reserve(RESERVATION, NOW);
+        unit.dispatch(NOW);
+        unit.deliver();
+
+        assertThat(unit.pendingChanges()).extracting(UnitStatusChange::from, UnitStatusChange::to).containsExactly(
+                tuple(null, UnitStatus.QUARANTINE),
+                tuple(UnitStatus.QUARANTINE, UnitStatus.AVAILABLE),
+                tuple(UnitStatus.AVAILABLE, UnitStatus.RESERVED),
+                tuple(UnitStatus.RESERVED, UnitStatus.AVAILABLE),
+                tuple(UnitStatus.AVAILABLE, UnitStatus.RESERVED),
+                tuple(UnitStatus.RESERVED, UnitStatus.IN_TRANSIT),
+                tuple(UnitStatus.IN_TRANSIT, UnitStatus.DELIVERED));
+        assertThat(unit.pendingChanges()).allSatisfy(change -> {
+            assertThat(change.reason()).isNull();
+            assertThat(change.note()).isNull();
+        });
+    }
+
+    @Test
+    void aDiscardIsRememberedWithItsReasonAndItsNoteAsStored() {
+        BloodUnit unit = BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, COLLECTED, COLLECTED.plus(Duration.ofDays(42)), UnitStatus.RESERVED, BANK, FRIDGE,
+                RESERVATION, null, null, 4);
+
+        unit.discard(DiscardReason.CONTAMINATED, "  bag leaking  ");
+
+        assertThat(unit.pendingChanges()).containsExactly(new UnitStatusChange(UnitStatus.RESERVED,
+                UnitStatus.DISCARDED, DiscardReason.CONTAMINATED, "bag leaking"));
+    }
+
+    @Test
+    void theExpiryIsRememberedAsADiscardWithReasonExpired() {
+        BloodUnit unit = available();
+        int before = unit.pendingChanges().size();
+
+        unit.expire(COLLECTED.plus(Component.WHOLE_BLOOD.shelfLife()));
+
+        assertThat(unit.pendingChanges()).hasSize(before + 1).last().isEqualTo(
+                new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.DISCARDED, DiscardReason.EXPIRED, null));
+    }
+
+    @Test
+    void aQuarantineIsRememberedWithoutAReason() {
+        BloodUnit unit = available();
+
+        unit.quarantine();
+
+        assertThat(unit.pendingChanges()).last()
+                .isEqualTo(new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE, null, null));
+    }
+
+    @Test
+    void aRefusedChangeIsNotRemembered() {
+        BloodUnit unit = collected();
+
+        assertInvalid(() -> unit.dispatch(NOW), UnitStatus.QUARANTINE, UnitStatus.IN_TRANSIT);
+        assertRule(() -> unit.release(null, FRIDGE, NOW), UnitRuleException.Rule.BLOOD_TYPE_REQUIRED);
+        assertRule(() -> unit.discard(null, "no reason"), UnitRuleException.Rule.DISCARD_REASON_REQUIRED);
+
+        assertThat(unit.pendingChanges()).hasSize(1);
+    }
+
+    @Test
+    void aStoredUnitHasNoPendingChangesAndTheListCannotBeChangedFromOutside() {
+        BloodUnit unit = available();
+
+        assertThat(unit.withVersion(1).pendingChanges()).isEmpty();
+        assertThat(BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, COLLECTED, COLLECTED.plus(Duration.ofDays(42)), UnitStatus.AVAILABLE, BANK, null,
+                null, null, null, 3).pendingChanges()).isEmpty();
+        assertThatThrownBy(() -> unit.pendingChanges().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void onlyADiscardHasAReason() {
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE,
+                DiscardReason.DAMAGED, null)).isInstanceOf(IllegalArgumentException.class);
     }
 
     // --- rules --------------------------------------------------------------------------------------------------
