@@ -19,11 +19,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
@@ -160,24 +155,5 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
                 quito, "one-key-of-a-client")).isInstanceOf(IdempotencyKeyReusedException.class);
         assertThat(requests.create(order, new HospitalCode("guayaquil-htmc"), "one-key-of-a-client").id())
                 .as("keys are separate for each hospital").isNotIn(ids);
-    }
-
-    @SafeVarargs
-    private static <T> List<T> atOnce(Callable<T>... instances) throws Exception {
-        CyclicBarrier start = new CyclicBarrier(instances.length);
-        try (ExecutorService pool = Executors.newFixedThreadPool(instances.length)) {
-            List<Future<T>> futures = new ArrayList<>();
-            for (Callable<T> instance : instances) {
-                futures.add(pool.submit(() -> {
-                    start.await();
-                    return instance.call();
-                }));
-            }
-            List<T> results = new ArrayList<>();
-            for (Future<T> future : futures) {
-                results.add(future.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
-            }
-            return results;
-        }
     }
 }
