@@ -81,6 +81,16 @@ class InventoryOpenApiContractIT extends AbstractInventoryIT {
     }
 
     @Test
+    void contract_stockItem_hasTheRequiredCriticalFlag_andKeepsWhatTheClientAlreadyReads() throws Exception {
+        for (JsonNode spec : new JsonNode[] {committed, served()}) {
+            JsonNode item = spec.path("components").path("schemas").path("StockItem");
+            assertThat(item.path("properties").path("critical").path("type").asString()).isEqualTo("boolean");
+            assertThat(texts(item.path("required"))).containsExactlyInAnyOrder("bankId", "bloodType", "component",
+                    "available", "earliestExpiry", "critical");
+        }
+    }
+
+    @Test
     void contract_securityScheme_isTheKeycloakBearerToken() throws Exception {
         JsonNode actual = served().path("components").path("securitySchemes").path("keycloak");
         JsonNode documented = committed.path("components").path("securitySchemes").path("keycloak");

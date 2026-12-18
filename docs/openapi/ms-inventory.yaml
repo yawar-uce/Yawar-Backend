@@ -64,7 +64,8 @@ paths:
       description: >-
         Roles: hospital, logistics, administrator, auditor, agent. Counts of AVAILABLE units that have not expired,
         grouped by bank, blood type and component. Every filter is optional. It never returns units: this is the only
-        inventory operation a hospital may call. A combination without stock is absent from `items`.
+        inventory operation a hospital may call. A combination without stock is absent from `items`. `critical`
+        tells whether a line is below the minimum stock of its bank and blood type.
       parameters:
         - $ref: "#/components/parameters/bankId"
         - $ref: "#/components/parameters/bloodType"
@@ -84,6 +85,7 @@ paths:
                     component: WHOLE_BLOOD
                     available: 4
                     earliestExpiry: "2026-12-29T14:10:00Z"
+                    critical: true
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -655,7 +657,7 @@ components:
             $ref: "#/components/schemas/StockItem"
     StockItem:
       type: object
-      required: [bankId, bloodType, component, available, earliestExpiry]
+      required: [bankId, bloodType, component, available, earliestExpiry, critical]
       properties:
         bankId:
           type: string
@@ -672,6 +674,13 @@ components:
           type: string
           format: date-time
           description: Expiry of the available unit that expires first
+        critical:
+          type: boolean
+          description: >-
+            True when `available` is below the minimum stock of this bank and blood type (the thresholds of
+            `GET /api/v1/thresholds`: the rule of the bank and type, else the rule of the type, else the default).
+            At the minimum is not critical. A combination with no available unit has no line, so it is never listed
+            as critical here
     StockSummary:
       type: object
       description: "The dashboard of the inventory: stock by blood type, units in quarantine and units about to expire"
