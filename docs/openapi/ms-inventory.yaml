@@ -13,6 +13,7 @@ info:
     | `GET /api/v1/stock` | hospital, logistics, administrator, auditor (and the `agent` service account) |
     | `GET /api/v1/stock/summary` | logistics, administrator, auditor |
     | `GET /api/v1/units`, `GET /api/v1/units/{id}` | logistics, administrator, auditor |
+    | `GET /api/v1/units/{id}/history` | logistics, administrator, auditor |
     | `PATCH /api/v1/units/{id}/state` | logistics |
     | `POST /api/v1/units/{id}/release` | logistics |
     | `GET /api/v1/thresholds` | logistics, administrator, auditor |
@@ -195,6 +196,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Unit"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnitNotFound"
+  /api/v1/units/{id}/history:
+    get:
+      tags: [Units]
+      operationId: getUnitHistory
+      summary: Every change of state of one unit
+      description: >-
+        Roles: logistics, administrator, auditor. One entry per change of state, oldest first: from which status to
+        which, who did it and when. The entry of a discard carries its reason and the note of the staff member, so
+        its `at` is the date of the discard. Read-only: the service writes the entries itself, in the transaction of
+        each change. A unit that already existed when the history was introduced starts with one entry that has no
+        `from`: its status at that moment.
+      parameters:
+        - $ref: "#/components/parameters/unitId"
+        - name: page
+          in: query
+          required: false
+          description: Page number, from 0
+          schema:
+            type: integer
+            format: int32
+            default: 0
+            minimum: 0
+            maximum: 10000
+        - name: size
+          in: query
+          required: false
+          description: Entries per page, 1 to 50
+          schema:
+            type: integer
+            format: int32
+            default: 50
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: One page of the history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnitHistoryPage"
+              example:
+                unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                items:
+                  - to: QUARANTINE
+                    actor: system
+                    at: "2026-12-17T15:00:00Z"
+                  - from: QUARANTINE
+                    to: AVAILABLE
+                    actor: 0b7f6a3e-58c1-4a0e-9c36-1f2d3e4a5b6c
+                    at: "2026-12-17T16:00:00Z"
+                  - from: AVAILABLE
+                    to: DISCARDED
+                    reason: DAMAGED
+                    note: bag torn
+                    actor: 5d1c9e77-2f40-4b8a-8a51-7c6b5a493827
+                    at: "2026-12-17T17:00:00Z"
+                page: 0
+                size: 50
+                totalItems: 3
+                totalPages: 1
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -606,6 +675,64 @@ components:
         totalPages:
           type: integer
           format: int32
+    UnitHistoryPage:
+      type: object
+      description: One page of the history of a unit, oldest change first
+      required: [unitId, items, page, size, totalItems, totalPages]
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnitStatusChange"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Changes of state recorded for the unit
+        totalPages:
+          type: integer
+          format: int32
+    UnitStatusChange:
+      type: object
+      description: One change of state of a unit
+      required: [to, actor, at]
+      properties:
+        from:
+          type: [string, "null"]
+          description: >-
+            Status the unit left. Null in the first entry of a unit: its creation in QUARANTINE, or its status when
+            the history was introduced
+          enum: [QUARANTINE, AVAILABLE, RESERVED, IN_TRANSIT, DELIVERED, DISCARDED, null]
+        to:
+          $ref: "#/components/schemas/UnitStatus"
+        reason:
+          type: [string, "null"]
+          description: "Only when `to` is DISCARDED: why the unit was discarded. EXPIRED is set only by the expiry job"
+          enum: [EXPIRED, COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING, OTHER, null]
+        note:
+          type: [string, "null"]
+          description: "Only when `to` is DISCARDED: optional note of the staff member"
+        actor:
+          type: string
+          description: >-
+            Who made the change: the user id (`sub` of the token) of the staff member who asked for it over this
+            API, or `system` when the service did it itself (a recorded donation, a command of the dispatch saga, a
+            cold-chain excursion, the expiry job or the reservation time to live). An entry written when the history
+            was introduced has `migration`
+        at:
+          type: string
+          format: date-time
+          description: Instant of the change. For a discard, the date the unit was discarded
     ChangeUnitStateRequest:
       type: object
       required: [status]
