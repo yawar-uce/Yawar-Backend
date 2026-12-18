@@ -3,6 +3,9 @@ package ec.yawar.distribution;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ec.yawar.distribution.application.RequestService;
 import ec.yawar.distribution.domain.BloodType;
@@ -47,6 +50,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -54,6 +58,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import tools.jackson.databind.JsonNode;
@@ -162,9 +167,31 @@ public abstract class AbstractDistributionIT {
 
     // --- tokens -------------------------------------------------------------------------------------------------
 
+    /** A token with that realm role and no {@code site}, like the one of an account that does not come from the AD. */
     protected static JwtRequestPostProcessor role(String role) {
-        return jwt().jwt(j -> j.subject(UUID.randomUUID().toString()))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return role(role, null);
+    }
+
+    protected static JwtRequestPostProcessor role(String role, String site) {
+        return token(role, site, UUID.randomUUID().toString());
+    }
+
+    /** A hospital user; {@code site} is the hospital. */
+    protected static JwtRequestPostProcessor hospital(String site) {
+        return role("hospital", site);
+    }
+
+    protected static JwtRequestPostProcessor hospital(String site, String subject) {
+        return token("hospital", site, subject);
+    }
+
+    private static JwtRequestPostProcessor token(String role, String site, String subject) {
+        return jwt().jwt(j -> {
+            j.subject(subject);
+            if (site != null) {
+                j.claim("site", site);
+            }
+        }).authorities(new SimpleGrantedAuthority("ROLE_" + role));
     }
 
     protected static JwtRequestPostProcessor logistics() {
@@ -272,6 +299,16 @@ public abstract class AbstractDistributionIT {
 
     protected long inboxRows(UUID eventId) {
         return jdbc.sql("SELECT count(*) FROM inbox WHERE event_id = ?").param(eventId).query(Long.class).single();
+    }
+
+    // --- assertions ---------------------------------------------------------------------------------------------
+
+    /** An RFC 7807 answer of this service: status, media type {@code application/problem+json} and problem type. */
+    protected static ResultActions expectProblem(ResultActions result, int status, String type) throws Exception {
+        return result.andExpect(status().is(status))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/" + type))
+                .andExpect(jsonPath("$.status").value(status));
     }
 
     // --- concurrency ------------------------------------------------------------------------------------------
