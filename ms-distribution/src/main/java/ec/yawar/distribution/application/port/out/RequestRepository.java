@@ -4,6 +4,7 @@ import ec.yawar.distribution.domain.DistributionRequest;
 import ec.yawar.distribution.domain.HospitalCode;
 import ec.yawar.distribution.domain.Priority;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Stores requests with their units and history. Every method runs in the transaction of the caller. */
 public interface RequestRepository {
@@ -15,6 +16,9 @@ public interface RequestRepository {
 
     /** Stores the new state and its history entries, and gives the request its new version. */
     void save(DistributionRequest request);
+
+    /** Locks the request whose last reservation is that one. */
+    Optional<DistributionRequest> findByReservationForUpdate(UUID reservationId);
 
     /** Locks the oldest request of that priority that waits its turn; one locked by somebody else is skipped. */
     Optional<DistributionRequest> lockOldestWaiting(Priority priority);

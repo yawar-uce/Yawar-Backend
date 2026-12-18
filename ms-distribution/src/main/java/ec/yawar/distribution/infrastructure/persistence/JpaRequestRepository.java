@@ -11,6 +11,7 @@ import jakarta.persistence.Query;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -82,6 +83,12 @@ class JpaRequestRepository implements RequestRepository {
         em.flush();
         request.storedAs(entity.getVersion());
         appendHistory(request);
+    }
+
+    @Override
+    public Optional<DistributionRequest> findByReservationForUpdate(UUID reservationId) {
+        return first(em.createNativeQuery("SELECT * FROM distribution_request WHERE reservation_id = :reservation "
+                + "FOR UPDATE", RequestEntity.class).setParameter("reservation", reservationId));
     }
 
     @Override
