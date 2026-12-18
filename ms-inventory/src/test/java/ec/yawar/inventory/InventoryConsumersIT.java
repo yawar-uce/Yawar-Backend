@@ -313,6 +313,44 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(inboxRows(reserve.eventId())).isEqualTo(1);
     }
 
+    // --- commands that break a business rule: answered with inventory.command.rejected, never dead-lettered -----
+
+    private List<JsonNode> rejectionsOf(UUID reservationId) {
+        return outbox("inventory.command.rejected").stream()
+                .filter(e -> e.get("reservationId").asString().equals(reservationId.toString())).toList();
+    }
+
+    private long deadLettered(String dlq) {
+        var info = admin.getQueueInfo(dlq);
+        return info == null ? 0 : info.getMessageCount();
+    }
+
+    /** The command left the queue one way or the other: consumed (inbox row) or dead-lettered. */
+    private void awaitSettled(Envelope command) {
+        await().atMost(PATIENCE)
+                .until(() -> inboxRows(command.eventId()) > 0 || deadLettered(COMMANDS_DLQ) > 0);
+    }
+
+    @Test
+    void aCommandThatBreaksABusinessRuleIsAnsweredThroughTheOutboxAndNotDeadLettered() {
+        UUID unknownReservation = UUID.randomUUID();
+        Envelope dispatch = simple("inventory.dispatch", unknownReservation);
+
+        publish(COMMANDS, dispatch);
+        awaitSettled(dispatch);
+
+        List<JsonNode> rejections = rejectionsOf(unknownReservation);
+        assertThat(rejections).hasSize(1);
+        JsonNode rejection = rejections.getFirst();
+        assertThat(rejection.get("commandType").asString()).isEqualTo("inventory.dispatch");
+        assertThat(rejection.get("reason").asString()).isEqualTo("RESERVATION_NOT_FOUND");
+        assertThat(rejection.get("code").asString()).isEqualTo("reservation-not-found");
+        assertThat(rejection.hasNonNull("requestId")).isFalse();
+        // Consumed like any handled message: its inbox row exists and nothing went to the dead-letter queue.
+        assertThat(inboxRows(dispatch.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
@@ -337,12 +375,7 @@ class InventoryConsumersIT extends AbstractInventoryIT {
     }
 
     @Test
-    void aDispatchOfAnUnknownReservationAndABodyThatIsNotAnEnvelopeAreDeadLettered() {
-        Envelope unknown = simple("inventory.dispatch", UUID.randomUUID());
-        publish(COMMANDS, unknown);
-        awaitDeadLetter(COMMANDS_DLQ);
-        assertThat(inboxRows(unknown.eventId())).isZero();
-
+    void aBodyThatIsNotAnEnvelopeIsDeadLettered() {
         MessageProperties props = new MessageProperties();
         props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         rabbit.send(EVENTS, "appointments.donation.recorded",

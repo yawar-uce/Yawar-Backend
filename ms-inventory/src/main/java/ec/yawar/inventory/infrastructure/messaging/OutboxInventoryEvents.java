@@ -42,6 +42,7 @@ class OutboxInventoryEvents implements InventoryEvents {
     static final String RESERVATION_RELEASED = "inventory.reservation.released";
     static final String DISPATCH_CONFIRMED = "inventory.dispatch.confirmed";
     static final String UNITS_DELIVERED = "inventory.units.delivered";
+    static final String COMMAND_REJECTED = "inventory.command.rejected";
     static final String STOCK_CRITICAL = "inventory.stock.critical";
 
     private static final String UNIT = "unit";
@@ -178,7 +179,9 @@ class OutboxInventoryEvents implements InventoryEvents {
 
     @Override
     public void commandRejected(CommandRejected rejection, long reservationVersion) {
-        throw new UnsupportedOperationException("inventory.command.rejected is not published yet");
+        // The record of the port is the payload: commandType, reservationId, requestId, reason, code.
+        outbox.append(OutboxMessage.event(COMMAND_REJECTED, RESERVATION, rejection.reservationId().toString(),
+                reservationVersion, rejection));
     }
 
     private void unitEvent(String type, BloodUnit unit, Object payload) {
