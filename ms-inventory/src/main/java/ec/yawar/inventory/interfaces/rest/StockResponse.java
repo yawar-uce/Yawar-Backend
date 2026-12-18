@@ -1,0 +1,36 @@
+package ec.yawar.inventory.interfaces.rest;
+
+import ec.yawar.inventory.application.port.out.InventoryQueries.StockLine;
+import ec.yawar.inventory.domain.BloodType;
+import ec.yawar.inventory.domain.Component;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** Aggregated stock: counts only, never a unit. This is all a hospital can see of the inventory. */
+@Schema(name = "Stock")
+record StockResponse(
+        @Schema(description = "Instant the counts were taken", requiredMode = RequiredMode.REQUIRED)
+        Instant generatedAt,
+        @Schema(description = "One line per bank, blood type and component that has available units; a combination "
+                + "without stock is absent", requiredMode = RequiredMode.REQUIRED) List<Item> items) {
+
+    @Schema(name = "StockItem")
+    record Item(
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID bankId,
+            @Schema(requiredMode = RequiredMode.REQUIRED) BloodType bloodType,
+            @Schema(requiredMode = RequiredMode.REQUIRED) Component component,
+            @Schema(description = "AVAILABLE units that have not expired", requiredMode = RequiredMode.REQUIRED)
+            long available,
+            @Schema(description = "Expiry of the available unit that expires first",
+                    requiredMode = RequiredMode.REQUIRED) Instant earliestExpiry) {
+    }
+
+    static StockResponse from(List<StockLine> lines, Instant now) {
+        return new StockResponse(now, lines.stream()
+                .map(l -> new Item(l.bankId(), l.bloodType(), l.component(), l.available(), l.earliestExpiry()))
+                .toList());
+    }
+}
