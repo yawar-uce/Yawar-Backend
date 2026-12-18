@@ -382,6 +382,22 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(deadLettered(COMMANDS_DLQ)).isZero();
     }
 
+    @Test
+    void aCommandWithAMalformedPayloadIsStillDeadLetteredAndNotAnswered() {
+        ObjectNode payload = JSON.createObjectNode();
+        payload.put("reservationId", "not-a-uuid");
+        Envelope malformed = envelope("inventory.dispatch", UUID.randomUUID().toString(), 0, "ms-distribution",
+                payload);
+
+        publish(COMMANDS, malformed);
+        awaitSettled(malformed);
+
+        // There is no reservation to answer about: the message is poison, not a business refusal.
+        assertThat(deadLettered(COMMANDS_DLQ)).isEqualTo(1);
+        assertThat(inboxRows(malformed.eventId())).isZero();
+        assertThat(outboxCount("inventory.command.rejected")).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
