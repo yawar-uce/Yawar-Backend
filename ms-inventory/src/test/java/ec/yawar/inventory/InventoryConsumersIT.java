@@ -444,6 +444,34 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(deadLettered(COMMANDS_DLQ)).isZero();
     }
 
+    @Test
+    void aReserveThatArrivesAfterItsReleaseIsRejectedAndHoldsNoUnit() {
+        UUID unit = available(BloodType.B_NEG, Component.RBC, BANK, 6);
+        UUID reservation = UUID.randomUUID();
+        Envelope release = simple("inventory.release", reservation);
+        Envelope reserve = reserve(reservation, BloodType.B_NEG, Component.RBC, 1);
+
+        publish(COMMANDS, release);
+        publish(COMMANDS, reserve);
+        awaitSettled(release);
+        awaitSettled(reserve);
+
+        assertThat(unitStatus(unit)).isEqualTo("AVAILABLE");
+        List<JsonNode> rejections = rejectionsOf(reservation);
+        assertThat(rejections).hasSize(1);
+        JsonNode rejection = rejections.getFirst();
+        assertThat(rejection.get("commandType").asString()).isEqualTo("inventory.reserve");
+        assertThat(rejection.get("reason").asString()).isEqualTo("RELEASED_BEFORE_RESERVED");
+        assertThat(rejection.get("code").asString()).isEqualTo("released-before-reserved");
+        // The saga gets its own request back: the tombstone does not know it, the command does.
+        assertThat(rejection.get("requestId").asString())
+                .isEqualTo(reserve.payload().get("requestId").asString());
+        assertThat(outboxCount("inventory.units.reserved")).isZero();
+        assertThat(outboxCount("inventory.reservation.rejected")).isZero();
+        assertThat(inboxRows(reserve.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
