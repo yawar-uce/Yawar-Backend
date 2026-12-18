@@ -398,6 +398,52 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(outboxCount("inventory.command.rejected")).isZero();
     }
 
+    @Test
+    void commandsOutOfOrderAreRejectedWithTheRequestOfTheReservationAndChangeNothing() {
+        UUID unit = available(BloodType.A_NEG, Component.RBC, BANK, 6);
+        UUID reservation = UUID.randomUUID();
+        Envelope reserve = reserve(reservation, BloodType.A_NEG, Component.RBC, 1);
+        publish(COMMANDS, reserve);
+        awaitInbox(reserve);
+        String requestId = jdbc.sql("SELECT request_id FROM reservation WHERE id = ?").param(reservation)
+                .query(UUID.class).single().toString();
+        long unitVersion = (Long) unitRow(unit).get("version");
+
+        // Delivered before it was dispatched.
+        Envelope earlyDeliver = simple("inventory.deliver", reservation);
+        publish(COMMANDS, earlyDeliver);
+        awaitSettled(earlyDeliver);
+        assertThat(rejectionsOf(reservation)).extracting(e -> e.get("commandType").asString())
+                .containsExactly("inventory.deliver");
+        assertThat(unitRow(unit)).containsEntry("status", "RESERVED").containsEntry("version", unitVersion);
+        assertThat(reservationStatus(reservation)).isEqualTo("CONFIRMED");
+
+        // Released after it was dispatched.
+        Envelope dispatch = simple("inventory.dispatch", reservation);
+        publish(COMMANDS, dispatch);
+        awaitInbox(dispatch);
+        long dispatchedVersion = (Long) unitRow(unit).get("version");
+        Envelope lateRelease = simple("inventory.release", reservation);
+        publish(COMMANDS, lateRelease);
+        awaitSettled(lateRelease);
+        assertThat(unitRow(unit)).containsEntry("status", "IN_TRANSIT").containsEntry("version", dispatchedVersion);
+        assertThat(reservationStatus(reservation)).isEqualTo("DISPATCHED");
+
+        List<JsonNode> rejections = rejectionsOf(reservation);
+        assertThat(rejections).extracting(e -> e.get("commandType").asString())
+                .containsExactlyInAnyOrder("inventory.deliver", "inventory.release");
+        assertThat(rejections).allSatisfy(e -> {
+            assertThat(e.get("reason").asString()).isEqualTo("INVALID_RESERVATION_STATE");
+            assertThat(e.get("code").asString()).isEqualTo("invalid-reservation-state");
+            assertThat(e.get("requestId").asString()).isEqualTo(requestId);
+        });
+        assertThat(outboxCount("inventory.reservation.released")).isZero();
+        assertThat(outboxCount("inventory.units.delivered")).isZero();
+        assertThat(inboxRows(earlyDeliver.eventId())).isEqualTo(1);
+        assertThat(inboxRows(lateRelease.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
