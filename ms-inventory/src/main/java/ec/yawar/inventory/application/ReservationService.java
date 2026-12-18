@@ -2,6 +2,8 @@ package ec.yawar.inventory.application;
 
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
 import ec.yawar.inventory.application.port.out.InventoryEvents;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejected;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejection;
 import ec.yawar.inventory.application.port.out.ReservationRepository;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
@@ -62,6 +64,29 @@ public class ReservationService {
         }
     }
 
+    /** One command of the dispatch saga, as the consumer read it. */
+    public record SagaCommand(Type type, UUID reservationId) {
+
+        /** The commands and their routing keys on {@code yawar.commands} (the {@code commandType} of a refusal). */
+        public enum Type {
+            DISPATCH("inventory.dispatch");
+
+            private final String routingKey;
+
+            Type(String routingKey) {
+                this.routingKey = routingKey;
+            }
+
+            public String routingKey() {
+                return routingKey;
+            }
+        }
+
+        public static SagaCommand of(Type type, UUID reservationId) {
+            return new SagaCommand(type, reservationId);
+        }
+    }
+
     private final BloodUnitRepository units;
     private final ReservationRepository reservations;
     private final InventoryEvents events;
@@ -77,6 +102,36 @@ public class ReservationService {
         this.stock = stock;
         this.settings = settings;
         this.clock = clock;
+    }
+
+    /**
+     * Runs one saga command.
+     *
+     * @return the refusal that was announced, or empty when the command was carried out
+     */
+    @Transactional
+    public Optional<CommandRejected> handle(SagaCommand command) {
+        switch (command.type()) {
+            case DISPATCH -> {
+                try {
+                    confirmDispatch(command.reservationId());
+                } catch (ReservationNotFoundException e) {
+                    return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
+                            ReservationNotFoundException.ERROR_CODE));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Announces the refusal of a command. Nothing else may have been written in this transaction. */
+    private CommandRejected reject(SagaCommand command, CommandRejection reason, String code) {
+        CommandRejected rejection = new CommandRejected(command.type().routingKey(), command.reservationId(), null,
+                reason, code);
+        events.commandRejected(rejection, 0);
+        log.info("Command {} for the reservation {} rejected: {}", rejection.commandType(), rejection.reservationId(),
+                code);
+        return rejection;
     }
 
     /** @return the reservation as decided now, or as it was stored by an earlier delivery of the same command */

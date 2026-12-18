@@ -52,6 +52,33 @@ public interface InventoryEvents {
     /** The units of a reservation were received by the hospital (DELIVERED). */
     void unitsDelivered(Reservation reservation, List<UUID> unitIds);
 
+    /**
+     * A saga command broke a business rule and changed nothing: the saga is told at once, so it can compensate
+     * without waiting for its own timeout.
+     *
+     * @param reservationVersion version of the stored reservation the command named, 0 when there is none
+     */
+    void commandRejected(CommandRejected rejection, long reservationVersion);
+
+    /** Why a saga command was refused. Part of the event contract. */
+    enum CommandRejection {
+        /** The command names a reservation this service never stored. */
+        RESERVATION_NOT_FOUND
+    }
+
+    /**
+     * The refusal of one command.
+     *
+     * @param commandType   routing key of the command, e.g. {@code inventory.dispatch}
+     * @param reservationId the reservation the command named
+     * @param requestId     the hospital request, when the stored reservation tells it; else null
+     * @param reason        the stable reason
+     * @param code          the error code of the rule that failed, e.g. {@code reservation-not-found}
+     */
+    record CommandRejected(String commandType, UUID reservationId, UUID requestId, CommandRejection reason,
+            String code) {
+    }
+
     /** The stock of a key fell below its minimum. Published once per shortage. */
     void stockCritical(StockKey key, long available, int minimum, long alertVersion);
 }

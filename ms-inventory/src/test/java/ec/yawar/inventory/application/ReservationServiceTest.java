@@ -14,6 +14,9 @@ import static org.mockito.Mockito.when;
 import ec.yawar.inventory.application.InventorySettings.ColdChainAction;
 import ec.yawar.inventory.application.ReservationService.ReservationNotFoundException;
 import ec.yawar.inventory.application.ReservationService.ReserveRequest;
+import ec.yawar.inventory.application.ReservationService.SagaCommand;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejected;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejection;
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
 import ec.yawar.inventory.application.port.out.InventoryEvents;
 import ec.yawar.inventory.application.port.out.ReservationRepository;
@@ -324,5 +327,23 @@ class ReservationServiceTest {
         service.confirmDelivery(delivered);
 
         verifyNoInteractions(units, events);
+    }
+
+    // --- saga commands that break a business rule are answered with a rejection -------------------------------
+
+    @Test
+    void aDispatchOfAnUnknownReservationIsRejectedAndWritesNothing() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.empty());
+
+        Optional<CommandRejected> result = service.handle(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, null,
+                CommandRejection.RESERVATION_NOT_FOUND, "reservation-not-found");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).insert(any());
+        verify(reservations, never()).save(any());
     }
 }

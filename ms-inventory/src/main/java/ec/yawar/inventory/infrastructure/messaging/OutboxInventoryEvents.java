@@ -176,6 +176,11 @@ class OutboxInventoryEvents implements InventoryEvents {
                 new StockCritical(key.bankId(), key.bloodType(), key.component(), available, minimum)));
     }
 
+    @Override
+    public void commandRejected(CommandRejected rejection, long reservationVersion) {
+        throw new UnsupportedOperationException("inventory.command.rejected is not published yet");
+    }
+
     private void unitEvent(String type, BloodUnit unit, Object payload) {
         outbox.append(OutboxMessage.event(type, UNIT, unit.id().toString(), unit.version(), payload));
     }
