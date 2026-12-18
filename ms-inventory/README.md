@@ -191,10 +191,12 @@ PLATELETS`; instants in ISO-8601 UTC; a member marked *nullable* may be `null` o
 // inventory.dispatch.confirmed and inventory.units.delivered
 { "reservationId": "…", "requestId": "…", "unitIds": ["…", "…"] }
 
-// inventory.command.rejected        commandType: inventory.release | inventory.dispatch | inventory.deliver
-//                                   reason: RESERVATION_NOT_FOUND | INVALID_RESERVATION_STATE | UNIT_NOT_ELIGIBLE
+// inventory.command.rejected        commandType: inventory.reserve | inventory.release | inventory.dispatch |
+//                                   inventory.deliver
+//                                   reason: RESERVATION_NOT_FOUND | INVALID_RESERVATION_STATE |
+//                                   RELEASED_BEFORE_RESERVED | UNIT_NOT_ELIGIBLE
 //                                   code: reservation-not-found | invalid-reservation-state |
-//                                   invalid-unit-transition | unit-expired
+//                                   released-before-reserved | invalid-unit-transition | unit-expired
 //                                   requestId nullable (unknown reservation)
 { "commandType": "inventory.dispatch", "reservationId": "…", "requestId": "…",
   "reason": "INVALID_RESERVATION_STATE", "code": "invalid-reservation-state" }
@@ -215,7 +217,7 @@ the outbox of the caller (`OutboxMessage.command(routingKey, …)` of `yawar-pla
 
 | Routing key = `eventType` | Payload | Answer (event) | Refused with `inventory.command.rejected` when |
 |---|---|---|---|
-| `inventory.reserve` | `{ "reservationId", "requestId", "bankId"?, "bloodType", "component", "quantity" }` | `inventory.units.reserved` **or** `inventory.reservation.rejected` | never (see the rules below) |
+| `inventory.reserve` | `{ "reservationId", "requestId", "bankId"?, "bloodType", "component", "quantity" }` | `inventory.units.reserved` **or** `inventory.reservation.rejected` | its release had already arrived (`RELEASED_BEFORE_RESERVED`); a picked unit cannot be reserved (`UNIT_NOT_ELIGIBLE`: nothing is written, all or nothing) |
 | `inventory.release` | `{ "reservationId" }` | `inventory.reservation.released` (reason `REQUESTED`) | the units already left (`INVALID_RESERVATION_STATE`) |
 | `inventory.dispatch` | `{ "reservationId" }` | `inventory.dispatch.confirmed` | unknown reservation (`RESERVATION_NOT_FOUND`); rejected or released (`INVALID_RESERVATION_STATE`); a unit cannot leave (`UNIT_NOT_ELIGIBLE`) |
 | `inventory.deliver` | `{ "reservationId" }` | `inventory.units.delivered` | unknown reservation (`RESERVATION_NOT_FOUND`); not dispatched (`INVALID_RESERVATION_STATE`) |
@@ -241,11 +243,11 @@ Rules:
 - **A unit of a confirmed reservation is quarantined or discarded** (excursion or staff): the whole reservation is
   released (`UNIT_BLOCKED`), its other units go back to AVAILABLE, and the saga must reserve again.
 - **Release** of a CONFIRMED reservation frees its units; of a REJECTED or RELEASED one it does nothing. A release for
-  a `reservationId` never seen is remembered: a reserve that arrives later with that id is refused silently (no units
-  held, no event), so a saga that gave up never holds stock.
+  a `reservationId` never seen is remembered: a reserve that arrives later with that id holds no units and is refused
+  with `inventory.command.rejected` (`RELEASED_BEFORE_RESERVED`), so a saga that gave up never holds stock.
 - **Order**: `inventory.dispatch` needs a CONFIRMED reservation and `inventory.deliver` a DISPATCHED one; both are
   idempotent once done.
-- **A release, dispatch or delivery that breaks a business rule is answered, never dropped**: nothing changes and
+- **A command that breaks a business rule is answered, never dropped**: nothing changes and
   `inventory.command.rejected { commandType, reservationId, requestId, reason, code }` is written to the outbox in the
   transaction that consumes the command, so the saga compensates at once (the table above lists the cases). Switch on
   `reason`; `code` is the error code of the rule that failed. The same command sent again with a new `eventId` is

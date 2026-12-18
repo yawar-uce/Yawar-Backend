@@ -32,10 +32,9 @@ info:
     it orders the events of one aggregate.
 
 
-    **Failures.** A release, dispatch or delivery that breaks a business rule is answered with `inventory.command.rejected`
-    and consumed; a reserve is answered with `inventory.units.reserved` or `inventory.reservation.rejected` only. The dead-letter
-    queues (`inventory.commands.dlq`, `inventory.events.dlq`) only receive a message that breaks its contract (at once)
-    or a technical failure that survives 5 attempts, 30 s apart (`.retry` queues).
+    **Failures.** A command that breaks a business rule is answered with `inventory.command.rejected` and consumed. The
+    dead-letter queues (`inventory.commands.dlq`, `inventory.events.dlq`) only receive a message that breaks its contract
+    (at once) or a technical failure that survives 5 attempts, 30 s apart (`.retry` queues).
 
 
     Changes to a published message are additive only; an incompatible change creates `schemaVersion: 2` next to the old
@@ -218,10 +217,10 @@ channels:
         $ref: '#/components/messages/UnitsDelivered'
   commandRejected:
     address: inventory.command.rejected
-    description: The explicit negative answer to `inventory.release`, `inventory.dispatch` and `inventory.deliver`, written
-      to the outbox in the transaction that consumed the command, so the saga compensates at once instead of waiting for
-      its timeout. The command is consumed (not dead-lettered). The same command sent again with a new `eventId` is rejected
-      again. `aggregateVersion` is the version of the stored reservation, 0 when there is none. Aggregate `reservation`;
+    description: The explicit negative answer to `inventory.reserve`, `inventory.release`, `inventory.dispatch` and `inventory.deliver`,
+      written to the outbox in the transaction that consumed the command, so the saga compensates at once instead of waiting
+      for its timeout. The command is consumed (not dead-lettered). The same command sent again with a new `eventId` is
+      rejected again. `aggregateVersion` is the version of the stored reservation, 0 when there is none. Aggregate `reservation`;
       the envelope `aggregateId` is `reservationId`.
     servers:
     - $ref: '#/servers/rabbitmq'
@@ -256,9 +255,10 @@ channels:
     address: inventory.reserve
     description: 'Reserve `quantity` units of a blood type and component, FEFO, all or nothing. Answer: `inventory.units.reserved`
       or `inventory.reservation.rejected`. A reserve whose `reservationId` was already decided keeps that decision and publishes
-      nothing. A reserve that arrives after the release of the same `reservationId` holds no units and publishes nothing.
-      A reserve is never answered with `inventory.command.rejected`. Queue `inventory.commands` (quorum, single active consumer:
-      the commands are handled one at a time in arrival order).'
+      nothing. A reserve that arrives after the release of the same `reservationId` is answered with `inventory.command.rejected`
+      (`RELEASED_BEFORE_RESERVED`); so is a reserve whose FEFO pick holds a unit that cannot be reserved (`UNIT_NOT_ELIGIBLE`):
+      every unit is checked before anything is written, so no unit is held and no reservation is stored. Queue `inventory.commands`
+      (quorum, single active consumer: the commands are handled one at a time in arrival order).'
     servers:
     - $ref: '#/servers/rabbitmq'
     bindings:
@@ -1369,6 +1369,7 @@ components:
           type: string
           description: Routing key of the refused command.
           enum:
+          - inventory.reserve
           - inventory.release
           - inventory.dispatch
           - inventory.deliver
@@ -1381,20 +1382,23 @@ components:
           - string
           - 'null'
           format: uuid
-          description: The hospital request, from the stored reservation; null when the reservation is unknown.
+          description: 'The hospital request: from the command (reserve) or from the stored reservation; null when the reservation
+            is unknown.'
         reason:
           type: string
           description: 'RESERVATION_NOT_FOUND: dispatch or deliver of an unknown reservation. INVALID_RESERVATION_STATE:
-            the reservation is not in the state the command needs. UNIT_NOT_ELIGIBLE: a unit of the reservation cannot make
-            the move.'
+            the reservation is not in the state the command needs. RELEASED_BEFORE_RESERVED: a reserve whose release had
+            already arrived. UNIT_NOT_ELIGIBLE: a unit of the reservation (or, for a reserve, a unit that was picked) cannot
+            make the move.'
           enum:
           - RESERVATION_NOT_FOUND
           - INVALID_RESERVATION_STATE
+          - RELEASED_BEFORE_RESERVED
           - UNIT_NOT_ELIGIBLE
         code:
           type: string
-          description: 'Error code of the rule that failed: `reservation-not-found`, `invalid-reservation-state`, `invalid-unit-transition`
-            or `unit-expired`. New codes may be added; switch on `reason`.'
+          description: 'Error code of the rule that failed: `reservation-not-found`, `invalid-reservation-state`, `released-before-reserved`,
+            `invalid-unit-transition` or `unit-expired`. New codes may be added; switch on `reason`.'
     StockCritical:
       type: object
       description: Payload of inventory.stock.critical.
