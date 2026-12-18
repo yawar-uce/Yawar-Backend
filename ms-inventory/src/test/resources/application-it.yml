@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1   # every cached Spring context keeps a pool: do not hold idle connections for nothing
+      maximum-pool-size: 10
+      connection-timeout: 10000   # the concurrency tests queue 20 threads on the pool
+  cloud:
+    config:
+      enabled: false
+    bus:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+yawar:
+  inventory:
+    expiry:
+      cron: "-"        # tests call UnitExpiryJob.run() themselves, so no tick can change their units
+    reservation:
+      sweep-cron: "-"  # same for ReservationTtlJob.run()
