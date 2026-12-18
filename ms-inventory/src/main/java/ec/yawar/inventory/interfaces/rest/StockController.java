@@ -35,7 +35,8 @@ class StockController {
             description = "Roles: hospital, logistics, administrator, auditor, agent. Counts of AVAILABLE units "
                     + "that have not expired, grouped by bank, blood type and component. Every filter is optional. "
                     + "It never returns units: this is the only inventory operation a hospital may call. "
-                    + "`critical` tells whether a line is below the minimum stock of its bank and blood type.")
+                    + "`critical` tells whether a line is below the minimum stock of its bank and blood type; a "
+                    + "combination that ran out is listed with `available` 0 while its minimum is above 0.")
     @ApiResponse(responseCode = "200", description = "The stock",
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                     schema = @Schema(implementation = StockResponse.class)))

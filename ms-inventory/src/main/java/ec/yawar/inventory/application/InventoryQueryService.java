@@ -17,7 +17,11 @@ import ec.yawar.inventory.domain.UnitStatus;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,14 +62,40 @@ public class InventoryQueryService {
         this.clock = clock;
     }
 
-    /** AVAILABLE, unexpired units by bank, blood type and component. Every filter is optional. */
+    /**
+     * AVAILABLE, unexpired units by bank, blood type and component, sorted by them. Every filter is optional.
+     *
+     * <p>A stock that ran out has no row to count, so it is added here with 0 units when it is critical, that is,
+     * while its minimum is above 0: otherwise the worst shortage would be the one a hospital cannot see. The stocks
+     * looked at are the ones the stock monitor knows ({@link StockRepository#knownKeys()}); nothing is written.
+     */
     public List<StockLevel> stock(UUID bankId, BloodType bloodType, Component component) {
         StockThresholds minimums = thresholds.loadThresholds();
-        return queries.stock(bankId, bloodType, component, clock.instant()).stream()
+        List<StockLine> lines = new ArrayList<>(queries.stock(bankId, bloodType, component, clock.instant()));
+        Set<StockKey> counted = new HashSet<>();
+        for (StockLine line : lines) {
+            counted.add(new StockKey(line.bankId(), line.bloodType(), line.component()));
+        }
+        for (StockKey key : thresholds.knownKeys()) {
+            boolean asked = (bankId == null || bankId.equals(key.bankId()))
+                    && (bloodType == null || bloodType == key.bloodType())
+                    && (component == null || component == key.component());
+            if (asked && !counted.contains(key) && minimums.isCritical(key.bankId(), key.bloodType(), 0)) {
+                lines.add(new StockLine(key.bankId(), key.bloodType(), key.component(), 0, null));
+            }
+        }
+        lines.sort(STOCK_ORDER);
+        return lines.stream()
                 .map(line -> new StockLevel(line,
                         minimums.isCritical(line.bankId(), line.bloodType(), line.available())))
                 .toList();
     }
+
+    /** The order of the stock query (bank, blood type and component as text), kept for the lines added to it. */
+    private static final Comparator<StockLine> STOCK_ORDER = Comparator
+            .comparing((StockLine line) -> line.bankId().toString())
+            .thenComparing(line -> line.bloodType().name())
+            .thenComparing(line -> line.component().name());
 
     /** The dashboard summary; "about to expire" uses the configured window ({@code stock.expiring-days}). */
     public Summary summary(UUID bankId) {
