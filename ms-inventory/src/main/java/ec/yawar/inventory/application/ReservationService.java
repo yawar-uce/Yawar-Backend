@@ -284,9 +284,13 @@ public class ReservationService {
             return;
         }
         Reservation delivered = reservation.deliver();
-        List<UUID> ids = new ArrayList<>();
-        for (BloodUnit unit : units.lockByReservation(reservationId)) {
+        List<BloodUnit> held = units.lockByReservation(reservationId);
+        // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
+        for (BloodUnit unit : held) {
             unit.deliver();
+        }
+        List<UUID> ids = new ArrayList<>(held.size());
+        for (BloodUnit unit : held) {
             ids.add(units.save(unit).id());
         }
         events.unitsDelivered(reservations.save(delivered), ids);

@@ -484,4 +484,22 @@ class ReservationServiceTest {
         verify(events, never()).reservationReleased(any(), any(), any());
         verifyNoInteractions(stock);
     }
+
+    @Test
+    void aRejectedDeliveryLeavesNoUnitHalfDelivered() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.DISPATCHED, 2);
+        BloodUnit inTransit = heldBy(id, UnitStatus.IN_TRANSIT);
+        BloodUnit neverLeft = heldBy(id, UnitStatus.RESERVED);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(inTransit, neverLeft));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        assertThat(result).map(CommandRejected::reason).contains(CommandRejection.UNIT_NOT_ELIGIBLE);
+        // Every unit is validated before the first write: the refusal is committed with nothing else.
+        verify(units, never()).save(any());
+        verify(reservations, never()).save(any());
+        verify(events, never()).unitsDelivered(any(), any());
+    }
 }
