@@ -257,6 +257,13 @@ components:
           - PLATELETS
           - PLASMA
           type: string
+        demo:
+          description: "True for a fridge of a demonstration, whose sensor is the\
+            \ simulator: its excursion events carry `demo: true`, so an alert or a\
+            \ quarantine it causes can be told from a real one. It is set when the\
+            \ fridge is registered and never changes. Default: false"
+          example: false
+          type: boolean
         label:
           description: "What people call it; it travels in alerts, so no personal\
             \ data"
@@ -298,6 +305,12 @@ components:
           description: When it was registered (UTC)
           format: date-time
           type: string
+        demo:
+          description: "True for a fridge of a demonstration, whose sensor is the\
+            \ simulator: its excursion events carry `demo: true`, so an alert or a\
+            \ quarantine it causes can be told from a real one. It is set when the\
+            \ fridge is registered and never changes."
+          type: boolean
         id:
           format: uuid
           type: string
@@ -317,6 +330,7 @@ components:
       required:
       - component
       - createdAt
+      - demo
       - id
       - label
       - locationId

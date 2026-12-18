@@ -15,9 +15,18 @@ public interface ExcursionStore {
     record Window(UUID fridgeId, Instant since, Instant until) {
     }
 
-    /** A registered fridge, its range, its open excursion if any and its readings of the window, oldest first. */
+    /**
+     * A registered fridge, its range, its open excursion if any, its readings of the window, oldest first, and whether
+     * it is a fridge of a demonstration.
+     */
     record FridgeState(UUID fridgeId, String label, UUID locationId, double rangeMin, double rangeMax,
-            Optional<OpenExcursion> open, List<Sample> samples) {
+            Optional<OpenExcursion> open, List<Sample> samples, boolean demo) {
+
+        /** A real fridge. */
+        public FridgeState(UUID fridgeId, String label, UUID locationId, double rangeMin, double rangeMax,
+                Optional<OpenExcursion> open, List<Sample> samples) {
+            this(fridgeId, label, locationId, rangeMin, rangeMax, open, samples, false);
+        }
     }
 
     /** An excursion that was just closed: its start and the extremes measured while it lasted. */

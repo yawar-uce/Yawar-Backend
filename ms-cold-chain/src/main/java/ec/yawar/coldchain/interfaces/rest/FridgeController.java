@@ -59,6 +59,11 @@ class FridgeController {
     static final String LABEL_DESCRIPTION = "What people call it (a place or a fridge name, never a person); it travels "
             + "in alerts and events, so it holds no personal data";
 
+    /** YAW-296: the sensor simulator against qa or production, for a demonstration. */
+    static final String DEMO_DESCRIPTION = "True for a fridge of a demonstration, whose sensor is the simulator: its "
+            + "excursion events carry `demo: true`, so an alert or a quarantine it causes can be told from a real one. "
+            + "It is set when the fridge is registered and never changes.";
+
     private final RegisterFridgeUseCase register;
     private final FridgeReadingsUseCase readings;
 
@@ -75,17 +80,19 @@ class FridgeController {
             @Schema(description = "Donation point or hospital that holds it (an id of another service)") @NotNull UUID locationId,
             @Schema(description = "What it keeps") @NotNull Component component,
             @Schema(description = "Lowest acceptable temperature, degrees Celsius", example = "-40") Double tempMin,
-            @Schema(description = "Highest acceptable temperature, degrees Celsius", example = "-18") Double tempMax) {
+            @Schema(description = "Highest acceptable temperature, degrees Celsius", example = "-18") Double tempMax,
+            @Schema(description = DEMO_DESCRIPTION + " Default: false", example = "false") Boolean demo) {
     }
 
     @Schema(name = "FridgeResponse", description = "A registered fridge; its id is also the id of its sensor",
-            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "createdAt"})
+            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "demo", "createdAt"})
     record FridgeResponse(UUID id, @Schema(description = LABEL_DESCRIPTION) String label, UUID locationId, Component component, double tempMin, double tempMax,
+            @Schema(description = DEMO_DESCRIPTION) boolean demo,
             @Schema(description = "When it was registered (UTC)") Instant createdAt) {
 
         static FridgeResponse of(Fridge f, Instant createdAt) {
             return new FridgeResponse(f.id(), f.label(), f.locationId(), f.component(), f.range().min(),
-                    f.range().max(), createdAt);
+                    f.range().max(), f.demo(), createdAt);
         }
     }
 
@@ -120,7 +127,7 @@ class FridgeController {
             @Valid @RequestBody FridgeRequest request) {
         requireValidKey(idempotencyKey);
         Registration registration = register.register(request.label(), request.locationId(), request.component(),
-                request.tempMin(), request.tempMax(), idempotencyKey);
+                request.tempMin(), request.tempMax(), Boolean.TRUE.equals(request.demo()), idempotencyKey);
         return ResponseEntity.created(URI.create(BASE + registration.fridge().id()))
                 .body(FridgeResponse.of(registration.fridge(), registration.createdAt()));
     }

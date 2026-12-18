@@ -21,12 +21,12 @@ import org.springframework.stereotype.Repository;
 class JdbcFridgeRepository implements FridgeRepository {
 
     private static final String INSERT = """
-            INSERT INTO fridge (id, label, location_id, component, temp_min, temp_max, idempotency_key)
-            VALUES (:id, :label, :location, :component, :min, :max, :key)
+            INSERT INTO fridge (id, label, location_id, component, temp_min, temp_max, demo, idempotency_key)
+            VALUES (:id, :label, :location, :component, :min, :max, :demo, :key)
             ON CONFLICT DO NOTHING
             RETURNING created_at
             """;
-    private static final String COLUMNS = "id, label, location_id, component, temp_min, temp_max, created_at";
+    private static final String COLUMNS = "id, label, location_id, component, temp_min, temp_max, demo, created_at";
 
     private final JdbcClient jdbc;
 
@@ -39,7 +39,7 @@ class JdbcFridgeRepository implements FridgeRepository {
         Optional<java.sql.Timestamp> created = jdbc.sql(INSERT)
                 .param("id", fridge.id()).param("label", fridge.label()).param("location", fridge.locationId())
                 .param("component", fridge.component().name()).param("min", fridge.range().min())
-                .param("max", fridge.range().max()).param("key", idempotencyKey)
+                .param("max", fridge.range().max()).param("demo", fridge.demo()).param("key", idempotencyKey)
                 .query(java.sql.Timestamp.class).optional();
         if (created.isPresent()) {
             return new Registration(fridge, created.get().toInstant(), true);
@@ -68,7 +68,7 @@ class JdbcFridgeRepository implements FridgeRepository {
     private static Stored stored(ResultSet rs, int row) throws SQLException {
         Fridge fridge = new Fridge(rs.getObject("id", UUID.class), rs.getString("label"),
                 rs.getObject("location_id", UUID.class), Component.valueOf(rs.getString("component").toUpperCase()),
-                TemperatureRange.of(rs.getDouble("temp_min"), rs.getDouble("temp_max")));
+                TemperatureRange.of(rs.getDouble("temp_min"), rs.getDouble("temp_max")), rs.getBoolean("demo"));
         return new Stored(fridge, rs.getTimestamp("created_at").toInstant());
     }
 }
