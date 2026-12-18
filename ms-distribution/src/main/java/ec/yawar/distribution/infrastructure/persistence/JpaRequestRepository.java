@@ -8,6 +8,7 @@ import ec.yawar.distribution.domain.StatusChange;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -105,6 +106,19 @@ class JpaRequestRepository implements RequestRepository {
                 .setParameter("priority", priority.name()));
     }
 
+    /**
+     * The clock is the one of the database, the same that wrote {@code published_at}. A published row that the
+     * housekeeping of the platform already deleted (7 days) is overdue too.
+     */
+    @Override
+    public List<DistributionRequest> lockOverdue(Duration timeout, int limit) {
+        return all(em.createNativeQuery("SELECT r.* FROM distribution_request r "
+                        + "LEFT JOIN outbox o ON o.id = r.step_message_id WHERE r.pending_step IS NOT NULL "
+                        + "AND (o.id IS NULL OR o.published_at <= now() - make_interval(secs => :seconds)) "
+                        + "ORDER BY r.updated_at, r.id LIMIT :limit FOR UPDATE OF r SKIP LOCKED", RequestEntity.class)
+                .setParameter("seconds", (double) timeout.toSeconds()).setParameter("limit", limit));
+    }
+
     @Override
     public int countReservationsInFlight() {
         return jdbc.sql("SELECT count(*) FROM distribution_request WHERE pending_step = 'RESERVE'")
@@ -125,7 +139,11 @@ class JpaRequestRepository implements RequestRepository {
     }
 
     private static Optional<DistributionRequest> first(Query query) {
+        return all(query).stream().findFirst();
+    }
+
+    private static List<DistributionRequest> all(Query query) {
         List<?> rows = query.getResultList();
-        return rows.stream().findFirst().map(RequestEntity.class::cast).map(RequestEntity::toDomain);
+        return rows.stream().map(RequestEntity.class::cast).map(RequestEntity::toDomain).toList();
     }
 }
