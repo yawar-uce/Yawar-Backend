@@ -222,8 +222,11 @@ public class ReservationService {
                 List<BloodUnit> held = units.lockByReservation(reservation.id());
                 List<UUID> freed = new ArrayList<>(held.size());
                 List<StockKey> touched = new ArrayList<>(held.size());
+                // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
                 for (BloodUnit unit : held) {
                     unit.releaseReservation();
+                }
+                for (BloodUnit unit : held) {
                     BloodUnit saved = units.save(unit);
                     freed.add(saved.id());
                     StockKey.of(saved).ifPresent(touched::add);
