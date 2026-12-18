@@ -351,6 +351,37 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(deadLettered(COMMANDS_DLQ)).isZero();
     }
 
+    @Test
+    void aRejectedCommandIsAnsweredOncePerEventId() {
+        UUID unknownReservation = UUID.randomUUID();
+        // The saga sends the same command three times, each with its own message id: three answers.
+        Envelope first = simple("inventory.deliver", unknownReservation);
+        Envelope second = simple("inventory.deliver", unknownReservation);
+        Envelope third = simple("inventory.deliver", unknownReservation);
+        publish(COMMANDS, first);
+        publish(COMMANDS, second);
+        publish(COMMANDS, third);
+        awaitSettled(first);
+        awaitSettled(second);
+        awaitSettled(third);
+        assertThat(rejectionsOf(unknownReservation)).hasSize(3)
+                .allSatisfy(e -> assertThat(e.get("reason").asString()).isEqualTo("RESERVATION_NOT_FOUND"));
+
+        // The broker delivers one of them again (same message id) twice more: the inbox drops both copies.
+        publish(COMMANDS, first);
+        publish(COMMANDS, first);
+        // A later command on the same single-consumer queue proves the two copies were consumed before it.
+        UUID other = UUID.randomUUID();
+        Envelope marker = simple("inventory.dispatch", other);
+        publish(COMMANDS, marker);
+        awaitSettled(marker);
+
+        assertThat(rejectionsOf(other)).hasSize(1);
+        assertThat(rejectionsOf(unknownReservation)).hasSize(3);
+        assertThat(inboxRows(first.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
