@@ -87,6 +87,12 @@ class InventoryRoutesIT extends GatewayRedisITSupport {
     }
 
     @Test
+    void theHistoryOfAUnit_isReadByStaffOnly() {
+        only(STAFF, HttpMethod.GET, UNITS + "/" + ID + "/history");
+        only(STAFF, HttpMethod.GET, UNITS + "/" + ID + "/history?page=1&size=50");
+    }
+
+    @Test
     void units_areChangedByLogisticsOnly() {
         only(Set.of("logistics"), HttpMethod.PATCH, UNITS + "/" + ID + "/state");
         only(Set.of("logistics"), HttpMethod.POST, UNITS + "/" + ID + "/release");
@@ -123,7 +129,8 @@ class InventoryRoutesIT extends GatewayRedisITSupport {
         denied(HttpMethod.POST, UNITS, "logistics");
         denied(HttpMethod.DELETE, UNITS + "/" + ID, "logistics");
         denied(HttpMethod.PUT, UNITS + "/" + ID + "/state", "logistics");
-        denied(HttpMethod.GET, UNITS + "/" + ID + "/history", "logistics");
+        denied(HttpMethod.POST, UNITS + "/" + ID + "/history", "logistics");
+        denied(HttpMethod.GET, UNITS + "/" + ID + "/history/" + ID, "logistics");
         denied(HttpMethod.POST, STOCK, "administrator");
         denied(HttpMethod.DELETE, THRESHOLDS, "administrator");
         denied(HttpMethod.GET, "/api/v1/reservations", "logistics");
