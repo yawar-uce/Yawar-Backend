@@ -12,3 +12,8 @@ spring:
 eureka:
   client:
     enabled: false
+yawar:
+  distribution:
+    dispatcher:
+      enabled: false    # tests call PriorityDispatchJob.run() themselves, so no tick can change their requests
+      max-in-flight: 3
