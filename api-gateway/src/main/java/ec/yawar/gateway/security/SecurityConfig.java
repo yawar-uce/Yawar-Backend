@@ -58,6 +58,17 @@ class SecurityConfig {
                                 "/api/v1/fridges/*", "/api/v1/fridges/*/readings", "/api/v1/fridges/*/excursions")
                         .hasRole("logistics")
                         .pathMatchers(HttpMethod.POST, "/api/v1/fridges").hasRole("logistics")
+                        // ms-inventory: the same rules as its own SecurityConfig and docs/openapi/ms-inventory.yaml.
+                        // A hospital (and the agent) only reads the aggregated stock; logistics change units; an
+                        // administrator sets the thresholds; an auditor only reads.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/stock")
+                        .hasAnyRole("hospital", "logistics", "administrator", "auditor", "agent")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/stock/summary", "/api/v1/units", "/api/v1/units/*",
+                                "/api/v1/thresholds")
+                        .hasAnyRole("logistics", "administrator", "auditor")
+                        .pathMatchers(HttpMethod.PATCH, "/api/v1/units/*/state").hasRole("logistics")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/units/*/release").hasRole("logistics")
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/thresholds").hasRole("administrator")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()
