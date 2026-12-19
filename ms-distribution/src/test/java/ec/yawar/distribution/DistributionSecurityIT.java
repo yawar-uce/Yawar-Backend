@@ -2,6 +2,7 @@ package ec.yawar.distribution;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
@@ -48,6 +50,14 @@ class DistributionSecurityIT extends AbstractDistributionIT {
                 .header("Idempotency-Key", UUID.randomUUID().toString());
     }
 
+    private static MockHttpServletRequestBuilder creationFor(String hospital) {
+        return creation().content(BODY.replace("{", "{\"hospitalCode\":\"" + hospital + "\","));
+    }
+
+    private long stored() {
+        return jdbc.sql("SELECT count(*) FROM distribution_request").query(Long.class).single();
+    }
+
     private UUID reserved(String hospital) {
         UUID request = create(hospital, Priority.URGENT);
         deliver(unitsReserved(request, askReservation(request), 2));
@@ -64,8 +74,8 @@ class DistributionSecurityIT extends AbstractDistributionIT {
     }
 
     @Test
-    void onlyAHospitalCreatesAndCancels() throws Exception {
-        assertOnly(Set.of("hospital"), 202, DistributionSecurityIT::creation);
+    void theHospitalAndLogisticsCreateAndOnlyTheHospitalCancels() throws Exception {
+        assertOnly(Set.of("hospital", "logistics"), 202, () -> creationFor("quito-hcam"));
 
         UUID request = create("quito-hcam", Priority.URGENT);
         assertOnly(Set.of("hospital"), 200,
@@ -115,12 +125,41 @@ class DistributionSecurityIT extends AbstractDistributionIT {
     void aHospitalCannotChooseAnotherHospitalInTheBodyOrTheQuery() throws Exception {
         create("guayaquil-htmc", Priority.ROUTINE);
 
-        mvc.perform(post("/api/v1/requests").with(hospital("quito-hcam")).contentType(MediaType.APPLICATION_JSON)
-                        .content(BODY.replace("{", "{\"hospitalCode\":\"guayaquil-htmc\","))
-                        .header("Idempotency-Key", UUID.randomUUID().toString()))
-                .andExpect(status().isAccepted()).andExpect(jsonPath("$.hospitalCode").value("quito-hcam"));
+        expectProblem(mvc.perform(creationFor("guayaquil-htmc").with(hospital("quito-hcam"))), 403,
+                "hospital-not-allowed");
+        assertThat(stored()).as("nothing was registered").isEqualTo(1);
+        mvc.perform(creationFor("quito-hcam").with(hospital("quito-hcam"))).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.hospitalCode").value("quito-hcam"));
         mvc.perform(get("/api/v1/requests").with(hospital("quito-hcam")).param("hospitalCode", "guayaquil-htmc"))
                 .andExpect(jsonPath("$.items[*].hospitalCode", contains("quito-hcam")));
+    }
+
+    /** Seeing every request is not the same as asking in the name of every hospital. */
+    @ParameterizedTest
+    @ValueSource(strings = {"administrator", "auditor"})
+    void aHospitalWithAReadingRoleCannotChooseEither(String reader) throws Exception {
+        expectProblem(mvc.perform(creationFor("guayaquil-htmc").with(jwt().jwt(j -> j.claim("site", "quito-hcam"))
+                .authorities(new SimpleGrantedAuthority("ROLE_hospital"),
+                        new SimpleGrantedAuthority("ROLE_" + reader)))), 403, "hospital-not-allowed");
+        assertThat(stored()).isZero();
+    }
+
+    @Test
+    void whatLogisticsRegistersBelongsToThatHospitalAndTheHistorySaysWhoDidIt() throws Exception {
+        String operator = UUID.randomUUID().toString();
+        // The site of the operator is another one and does not matter.
+        String location = mvc.perform(creationFor("guayaquil-htmc").with(jwt()
+                        .jwt(j -> j.subject(operator).claim("site", "quito-hcam"))
+                        .authorities(new SimpleGrantedAuthority("ROLE_logistics"))))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.hospitalCode").value("guayaquil-htmc"))
+                .andReturn().getResponse().getHeader("Location");
+
+        mvc.perform(get(location + "/history").with(hospital("guayaquil-htmc"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].to").value("PENDING"))
+                .andExpect(jsonPath("$.items[0].actor").value(operator));
+        expectProblem(mvc.perform(get(location).with(hospital("quito-hcam"))), 404, "request-not-found");
+        mvc.perform(post(location + "/cancel").with(hospital("guayaquil-htmc")).header("If-Match", "\"0\""))
+                .andExpect(status().isOk());
     }
 
     @Test
