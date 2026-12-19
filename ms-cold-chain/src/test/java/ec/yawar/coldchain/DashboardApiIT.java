@@ -187,6 +187,24 @@ class DashboardApiIT extends AbstractDashboardIT {
         assertThat(body.get("fridges").asLong()).isGreaterThanOrEqualTo(after.fridges());
     }
 
+    /** A demonstration must be told from a real excursion wherever the dashboard shows it (YAW-333). */
+    @Test
+    void everyReadOfTheDashboardSaysWhetherTheFridgeIsOfADemonstration() throws Exception {
+        UUID real = dashFridge("flag-real");
+        UUID demo = dashFridge("flag-demo", "RED_CELLS", "\"demo\":true");
+        for (UUID fridge : List.of(real, demo)) {
+            report(fridge, ago(20), 9.0);
+            boolean expected = fridge.equals(demo);
+
+            fridgeAs(fridge, "logistics").andExpect(status().isOk()).andExpect(jsonPath("$.demo").value(expected));
+            getAs("/api/v1/fridges?size=50", "logistics").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[?(@.id=='%s')].demo".formatted(fridge)).value(expected));
+            getAs("/api/v1/fridges/" + fridge + "/excursions", "logistics").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].demo").value(expected));
+        }
+    }
+
     private JsonNode summary() throws Exception {
         return JSON.readTree(getAs("/api/v1/fridges/summary", "logistics").andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)).andReturn().getResponse()
