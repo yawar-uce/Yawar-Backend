@@ -132,10 +132,20 @@ export function deleteStale() {
   return { clients: clients.length, users: deleted };
 }
 
-export function createClient(secret) {
+/**
+ * The temporary client. `claims` (name: value) are written into every token of the client in place of the mapper of that
+ * claim: for what a user of the realm gets from the Active Directory, e.g. `site`.
+ */
+export function createClient(secret, claims = {}) {
   const web = http.get(adminUrl('/clients?clientId=yawar-web'), adminParams()).json();
   if (web.length === 0) throw new Error(`Client yawar-web not found in realm ${REALM}: run make keycloak-import first`);
-  const mappers = web[0].protocolMappers.map((m) => { const c = Object.assign({}, m); delete c.id; return c; });
+  const mappers = web[0].protocolMappers
+    .filter((m) => !((m.config || {})['claim.name'] in claims))
+    .map((m) => { const c = Object.assign({}, m); delete c.id; return c; })
+    .concat(Object.keys(claims).map((name) => ({
+      name: `load ${name}`, protocol: 'openid-connect', protocolMapper: 'oidc-hardcoded-claim-mapper',
+      config: { 'claim.name': name, 'claim.value': claims[name], 'jsonType.label': 'String', 'access.token.claim': 'true' },
+    })));
   const client = {
     clientId: CLIENT_ID, name: 'Yawar cold-chain load tests (temporary)', protocol: 'openid-connect', enabled: true,
     publicClient: false, secret, standardFlowEnabled: false, implicitFlowEnabled: false,
@@ -153,10 +163,14 @@ function userBody(email, password) {
   });
 }
 
-/** `count` logistics users `<USER_PREFIX>user-<random>`, created and given the role BATCH at a time; each is pushed to `created`. */
 export function createLogisticsUsers(count, created) {
-  const role = http.get(adminUrl('/roles/logistics'), adminParams());
-  if (role.status !== 200) throw new Error(`Realm role logistics not found in ${REALM} (${role.status}): run make keycloak-import`);
+  createUsers('logistics', count, created);
+}
+
+/** `count` users of one realm role, `<USER_PREFIX>user-<random>`, created and given the role BATCH at a time; each is pushed to `created`. */
+export function createUsers(roleName, count, created) {
+  const role = http.get(adminUrl(`/roles/${roleName}`), adminParams());
+  if (role.status !== 200) throw new Error(`Realm role ${roleName} not found in ${REALM} (${role.status}): run make keycloak-import`);
   const roleBody = JSON.stringify([role.json()]);
   for (let from = 0; from < count; from += BATCH) {
     const specs = [];
@@ -171,7 +185,7 @@ export function createLogisticsUsers(count, created) {
     });
     responses.forEach((r, i) => idOf(r, `user ${specs[i].email}`));
     http.batch(specs.map((s) => ['POST', adminUrl(`/users/${s.id}/role-mappings/realm`), roleBody, params]))
-      .forEach((r) => { if (r.status !== 204) throw new Error(`Assigning role logistics failed: ${r.status}`); });
+      .forEach((r) => { if (r.status !== 204) throw new Error(`Assigning role ${roleName} failed: ${r.status}`); });
   }
 }
 
