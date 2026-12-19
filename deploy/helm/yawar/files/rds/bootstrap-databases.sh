@@ -50,5 +50,6 @@ SQL
 
 create_db DONORS donors_db donors_app
 create_db APPOINTMENTS appointments_db appointments_app
+create_db INVENTORY inventory_db inventory_app
 create_db KEYCLOAK keycloak keycloak
 create_db N8N n8n n8n_app

@@ -68,7 +68,7 @@ variable "root_volume_gb" {
 
 variable "ecr_repositories" {
   type    = set(string)
-  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
+  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-inventory", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
 }
 
 variable "downloads_bucket" {

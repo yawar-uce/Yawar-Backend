@@ -3,7 +3,8 @@
 # start: Terraform cannot reach a private instance and must not hold the service passwords. Helm hook, so it runs on
 # every install and upgrade (idempotent) and before the Deployments; its ConfigMap is a hook too, created first.
 # Reads: Secret rds-master (username, password: refreshed on the node from Secrets Manager by node-lib.sh),
-# postgres-secrets (donors and keycloak) and postgres-services (appointments and n8n, optional).
+# postgres-secrets (donors and keycloak), postgres-services (appointments and n8n, optional) and ms-inventory-secrets
+# (inventory, optional).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -61,6 +62,13 @@ spec:
               valueFrom:
                 secretKeyRef: { name: postgres-services, key: {{ $prefix }}_DB_{{ $field }}, optional: true }
             {{- end }}
+            {{- end }}
+            # ms-inventory: database, role and password from its own Secret; skipped while the Secret does not exist.
+            - { name: INVENTORY_DB_NAME, value: {{ .Values.global.database.names.inventory | quote }} }
+            {{- range $field := list "USER" "PASSWORD" }}
+            - name: INVENTORY_DB_{{ $field }}
+              valueFrom:
+                secretKeyRef: { name: ms-inventory-secrets, key: INVENTORY_DB_{{ $field }}, optional: true }
             {{- end }}
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault }, readOnlyRootFilesystem: true }
           resources:
