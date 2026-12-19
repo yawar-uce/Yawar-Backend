@@ -180,6 +180,52 @@ class SagaCompensationTest {
         assertThat(request.attempts()).isEqualTo(1);
     }
 
+    /** The request, RESERVED again under a new reservation, which is returned. */
+    private static UUID reserveAgain(DistributionRequest request) {
+        UUID reservation = UUID.randomUUID();
+        request.askReservation(reservation, NOW);
+        assertThat(request.unitsReserved(reservation, UNITS, UNTIL, NOW)).isTrue();
+        request.pullCommands();
+        return reservation;
+    }
+
+    @Test
+    void aRequestThatNobodyAttendsIsGivenUpAndItsUnitsReleased() {
+        DistributionRequest request = in(RequestStatus.RESERVED);
+        RetryLimits limits = new RetryLimits(1, 2);
+        request.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
+        UUID second = reserveAgain(request);
+
+        assertThat(request.unitsLost(second, StatusReason.RESERVATION_EXPIRED, false, limits, LATER)).isTrue();
+
+        assertThat(request.status()).isEqualTo(RequestStatus.FAILED);
+        assertThat(request.statusReason()).hasToString("RESERVATION_ABANDONED");
+        assertThat(request.units()).isEmpty();
+        assertThat(request.pullCommands()).containsExactly(new SagaCommand(Type.RELEASE, second));
+        assertThat(request.attempts()).as("an expiry is still no failed attempt").isZero();
+    }
+
+    @Test
+    void onlyExpiriesInARowCount() {
+        RetryLimits limits = new RetryLimits(3, 2);
+
+        DistributionRequest blocked = in(RequestStatus.RESERVED);
+        blocked.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.UNIT_BLOCKED, true, limits, LATER);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(blocked.status()).as("a failure in between").isEqualTo(RequestStatus.PENDING);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(blocked.status()).isEqualTo(RequestStatus.FAILED);
+
+        DistributionRequest attended = in(RequestStatus.RESERVED);
+        attended.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        UUID second = reserveAgain(attended);
+        attended.askDispatch("driver", NOW);
+        attended.commandRefused(Type.DISPATCH, second, RejectionCode.INVALID_RESERVATION_STATE, limits, UNTIL);
+        assertThat(attended.status()).as("logistics attended it, too late").isEqualTo(RequestStatus.PENDING);
+    }
+
     @Test
     void aDispatchRefusedBecauseTheReservationHadExpiredUsesNoAttemptEither() {
         DistributionRequest request = dispatching();

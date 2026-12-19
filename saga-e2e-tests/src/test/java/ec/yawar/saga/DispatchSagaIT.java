@@ -110,6 +110,32 @@ class DispatchSagaIT {
     }
 
     @Test
+    void aRequestNobodyAttends_isGivenUpAndItsUnitsAreFreeAgain() throws Exception {
+        List<UUID> units = stock("B_POS", 2);
+        UUID request = create("B_POS", 2);
+        List<String> expired = new ArrayList<>();
+        for (int expiry = 1; expiry <= 4; expiry++) {   // DISTRIBUTION_MAX_EXPIRIES
+            String reservation = await().atMost(PATIENCE).pollInterval(Duration.ofMillis(200)).until(() -> get(request),
+                    seen -> "RESERVED".equals(seen.path("status").asString())
+                            && !expired.contains(seen.path("reservationId").asString()))
+                    .path("reservationId").asString();
+            expired.add(reservation);
+            endNow(reservation);
+        }
+
+        assertThat(awaitStatus(request, "FAILED").path("statusReason").asString()).isEqualTo("RESERVATION_ABANDONED");
+        assertThat(statuses(units)).containsOnly("AVAILABLE");
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(column("distribution_db",
+                "SELECT event_type FROM outbox WHERE published_at IS NOT NULL AND (aggregate_id = '" + request
+                        + "' AND event_type = 'distribution.request.failed' OR event_type = 'inventory.release' "
+                        + "AND aggregate_id = '" + UUID.fromString(expired.getLast()) + "')"))
+                .containsExactlyInAnyOrder("distribution.request.failed", "inventory.release"));
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5))
+                .until(() -> "FAILED".equals(get(request).path("status").asString())
+                        && List.of("AVAILABLE", "AVAILABLE").equals(statuses(units)));
+    }
+
+    @Test
     void whenInventoryDoesNotAnswer_theRequestTimesOutAndNoUnitStaysHeld() throws Exception {
         List<UUID> units = stock("AB_NEG", 1);
         DockerClient docker = DockerClientFactory.instance().client();
@@ -195,6 +221,16 @@ class DispatchSagaIT {
             }
         }
         return units;
+    }
+
+    /** The 30 minutes of a reservation are over: the sweep of ms-inventory does the rest. */
+    private static void endNow(String reservation) throws SQLException {
+        try (Connection connection = database("inventory_db");
+                PreparedStatement update = connection.prepareStatement(
+                        "UPDATE reservation SET expires_at = now() - interval '1 second' WHERE id = ?")) {
+            update.setObject(1, UUID.fromString(reservation));
+            assertThat(update.executeUpdate()).isEqualTo(1);
+        }
     }
 
     private static List<String> statuses(List<UUID> units) throws SQLException {

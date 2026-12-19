@@ -58,7 +58,8 @@ final class SagaStack {
             .withCopyToContainer(Transferable.of(new JWKSet(KEY.toPublicJWK()).toString()),
                     "/usr/share/nginx/html/certs.json");
 
-    static final GenericContainer<?> INVENTORY = service("saga.inventory.jar", "INVENTORY", 8084);
+    static final GenericContainer<?> INVENTORY = service("saga.inventory.jar", "INVENTORY", 8084)
+            .withEnv("YAWAR_INVENTORY_RESERVATION_SWEEPCRON", "* * * * * *");
     static final GenericContainer<?> DISTRIBUTION = service("saga.distribution.jar", "DISTRIBUTION", 8085)
             .withEnv("DISTRIBUTION_SAGA_TIMEOUT", SAGA_TIMEOUT.toSeconds() + "s")
             .withEnv("DISTRIBUTION_SAGA_SWEEP_CRON", "* * * * * *");
