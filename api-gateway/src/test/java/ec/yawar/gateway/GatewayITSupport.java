@@ -50,6 +50,7 @@ public abstract class GatewayITSupport {
     protected static final WireMockServer APPOINTMENTS = start();
     protected static final WireMockServer COLD_CHAIN = start();
     protected static final WireMockServer INVENTORY = start();
+    protected static final WireMockServer DISTRIBUTION = start();
 
     @Autowired
     protected WebTestClient client;
@@ -78,6 +79,7 @@ public abstract class GatewayITSupport {
         registry.add("spring.cloud.discovery.client.simple.instances.ms-appointments[0].uri", APPOINTMENTS::baseUrl);
         registry.add("spring.cloud.discovery.client.simple.instances.ms-cold-chain[0].uri", COLD_CHAIN::baseUrl);
         registry.add("spring.cloud.discovery.client.simple.instances.ms-inventory[0].uri", INVENTORY::baseUrl);
+        registry.add("spring.cloud.discovery.client.simple.instances.ms-distribution[0].uri", DISTRIBUTION::baseUrl);
     }
 
     @BeforeEach
@@ -92,6 +94,8 @@ public abstract class GatewayITSupport {
         COLD_CHAIN.stubFor(any(anyUrl()).willReturn(okJson("{\"fridges\":true}")));
         INVENTORY.resetAll();
         INVENTORY.stubFor(any(anyUrl()).willReturn(okJson("{\"inventory\":true}")));
+        DISTRIBUTION.resetAll();
+        DISTRIBUTION.stubFor(any(anyUrl()).willReturn(okJson("{\"distribution\":true}")));
     }
 
     protected static void publishJwks() {
