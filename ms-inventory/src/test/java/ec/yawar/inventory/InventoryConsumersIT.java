@@ -313,6 +313,165 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         assertThat(inboxRows(reserve.eventId())).isEqualTo(1);
     }
 
+    // --- commands that break a business rule: answered with inventory.command.rejected, never dead-lettered -----
+
+    private List<JsonNode> rejectionsOf(UUID reservationId) {
+        return outbox("inventory.command.rejected").stream()
+                .filter(e -> e.get("reservationId").asString().equals(reservationId.toString())).toList();
+    }
+
+    private long deadLettered(String dlq) {
+        var info = admin.getQueueInfo(dlq);
+        return info == null ? 0 : info.getMessageCount();
+    }
+
+    /** The command left the queue one way or the other: consumed (inbox row) or dead-lettered. */
+    private void awaitSettled(Envelope command) {
+        await().atMost(PATIENCE)
+                .until(() -> inboxRows(command.eventId()) > 0 || deadLettered(COMMANDS_DLQ) > 0);
+    }
+
+    @Test
+    void aCommandThatBreaksABusinessRuleIsAnsweredThroughTheOutboxAndNotDeadLettered() {
+        UUID unknownReservation = UUID.randomUUID();
+        Envelope dispatch = simple("inventory.dispatch", unknownReservation);
+
+        publish(COMMANDS, dispatch);
+        awaitSettled(dispatch);
+
+        List<JsonNode> rejections = rejectionsOf(unknownReservation);
+        assertThat(rejections).hasSize(1);
+        JsonNode rejection = rejections.getFirst();
+        assertThat(rejection.get("commandType").asString()).isEqualTo("inventory.dispatch");
+        assertThat(rejection.get("reason").asString()).isEqualTo("RESERVATION_NOT_FOUND");
+        assertThat(rejection.get("code").asString()).isEqualTo("reservation-not-found");
+        assertThat(rejection.hasNonNull("requestId")).isFalse();
+        // Consumed like any handled message: its inbox row exists and nothing went to the dead-letter queue.
+        assertThat(inboxRows(dispatch.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
+    @Test
+    void aRejectedCommandIsAnsweredOncePerEventId() {
+        UUID unknownReservation = UUID.randomUUID();
+        // The saga sends the same command three times, each with its own message id: three answers.
+        Envelope first = simple("inventory.deliver", unknownReservation);
+        Envelope second = simple("inventory.deliver", unknownReservation);
+        Envelope third = simple("inventory.deliver", unknownReservation);
+        publish(COMMANDS, first);
+        publish(COMMANDS, second);
+        publish(COMMANDS, third);
+        awaitSettled(first);
+        awaitSettled(second);
+        awaitSettled(third);
+        assertThat(rejectionsOf(unknownReservation)).hasSize(3)
+                .allSatisfy(e -> assertThat(e.get("reason").asString()).isEqualTo("RESERVATION_NOT_FOUND"));
+
+        // The broker delivers one of them again (same message id) twice more: the inbox drops both copies.
+        publish(COMMANDS, first);
+        publish(COMMANDS, first);
+        // A later command on the same single-consumer queue proves the two copies were consumed before it.
+        UUID other = UUID.randomUUID();
+        Envelope marker = simple("inventory.dispatch", other);
+        publish(COMMANDS, marker);
+        awaitSettled(marker);
+
+        assertThat(rejectionsOf(other)).hasSize(1);
+        assertThat(rejectionsOf(unknownReservation)).hasSize(3);
+        assertThat(inboxRows(first.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
+    @Test
+    void aCommandWithAMalformedPayloadIsStillDeadLetteredAndNotAnswered() {
+        ObjectNode payload = JSON.createObjectNode();
+        payload.put("reservationId", "not-a-uuid");
+        Envelope malformed = envelope("inventory.dispatch", UUID.randomUUID().toString(), 0, "ms-distribution",
+                payload);
+
+        publish(COMMANDS, malformed);
+        awaitSettled(malformed);
+
+        // There is no reservation to answer about: the message is poison, not a business refusal.
+        assertThat(deadLettered(COMMANDS_DLQ)).isEqualTo(1);
+        assertThat(inboxRows(malformed.eventId())).isZero();
+        assertThat(outboxCount("inventory.command.rejected")).isZero();
+    }
+
+    @Test
+    void commandsOutOfOrderAreRejectedWithTheRequestOfTheReservationAndChangeNothing() {
+        UUID unit = available(BloodType.A_NEG, Component.RBC, BANK, 6);
+        UUID reservation = UUID.randomUUID();
+        Envelope reserve = reserve(reservation, BloodType.A_NEG, Component.RBC, 1);
+        publish(COMMANDS, reserve);
+        awaitInbox(reserve);
+        String requestId = jdbc.sql("SELECT request_id FROM reservation WHERE id = ?").param(reservation)
+                .query(UUID.class).single().toString();
+        long unitVersion = (Long) unitRow(unit).get("version");
+
+        // Delivered before it was dispatched.
+        Envelope earlyDeliver = simple("inventory.deliver", reservation);
+        publish(COMMANDS, earlyDeliver);
+        awaitSettled(earlyDeliver);
+        assertThat(rejectionsOf(reservation)).extracting(e -> e.get("commandType").asString())
+                .containsExactly("inventory.deliver");
+        assertThat(unitRow(unit)).containsEntry("status", "RESERVED").containsEntry("version", unitVersion);
+        assertThat(reservationStatus(reservation)).isEqualTo("CONFIRMED");
+
+        // Released after it was dispatched.
+        Envelope dispatch = simple("inventory.dispatch", reservation);
+        publish(COMMANDS, dispatch);
+        awaitInbox(dispatch);
+        long dispatchedVersion = (Long) unitRow(unit).get("version");
+        Envelope lateRelease = simple("inventory.release", reservation);
+        publish(COMMANDS, lateRelease);
+        awaitSettled(lateRelease);
+        assertThat(unitRow(unit)).containsEntry("status", "IN_TRANSIT").containsEntry("version", dispatchedVersion);
+        assertThat(reservationStatus(reservation)).isEqualTo("DISPATCHED");
+
+        List<JsonNode> rejections = rejectionsOf(reservation);
+        assertThat(rejections).extracting(e -> e.get("commandType").asString())
+                .containsExactlyInAnyOrder("inventory.deliver", "inventory.release");
+        assertThat(rejections).allSatisfy(e -> {
+            assertThat(e.get("reason").asString()).isEqualTo("INVALID_RESERVATION_STATE");
+            assertThat(e.get("code").asString()).isEqualTo("invalid-reservation-state");
+            assertThat(e.get("requestId").asString()).isEqualTo(requestId);
+        });
+        assertThat(outboxCount("inventory.reservation.released")).isZero();
+        assertThat(outboxCount("inventory.units.delivered")).isZero();
+        assertThat(inboxRows(earlyDeliver.eventId())).isEqualTo(1);
+        assertThat(inboxRows(lateRelease.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
+    @Test
+    void aReserveThatArrivesAfterItsReleaseIsRejectedAndHoldsNoUnit() {
+        UUID unit = available(BloodType.B_NEG, Component.RBC, BANK, 6);
+        UUID reservation = UUID.randomUUID();
+        Envelope release = simple("inventory.release", reservation);
+        Envelope reserve = reserve(reservation, BloodType.B_NEG, Component.RBC, 1);
+
+        publish(COMMANDS, release);
+        publish(COMMANDS, reserve);
+        awaitSettled(release);
+        awaitSettled(reserve);
+
+        assertThat(unitStatus(unit)).isEqualTo("AVAILABLE");
+        List<JsonNode> rejections = rejectionsOf(reservation);
+        assertThat(rejections).hasSize(1);
+        JsonNode rejection = rejections.getFirst();
+        assertThat(rejection.get("commandType").asString()).isEqualTo("inventory.reserve");
+        assertThat(rejection.get("reason").asString()).isEqualTo("RELEASED_BEFORE_RESERVED");
+        assertThat(rejection.get("code").asString()).isEqualTo("released-before-reserved");
+        // The saga gets its own request back: the tombstone does not know it, the command does.
+        assertThat(rejection.get("requestId").asString())
+                .isEqualTo(reserve.payload().get("requestId").asString());
+        assertThat(outboxCount("inventory.units.reserved")).isZero();
+        assertThat(outboxCount("inventory.reservation.rejected")).isZero();
+        assertThat(inboxRows(reserve.eventId())).isEqualTo(1);
+        assertThat(deadLettered(COMMANDS_DLQ)).isZero();
+    }
+
     // --- poison messages ----------------------------------------------------------------------------------------
 
     @Test
@@ -337,12 +496,7 @@ class InventoryConsumersIT extends AbstractInventoryIT {
     }
 
     @Test
-    void aDispatchOfAnUnknownReservationAndABodyThatIsNotAnEnvelopeAreDeadLettered() {
-        Envelope unknown = simple("inventory.dispatch", UUID.randomUUID());
-        publish(COMMANDS, unknown);
-        awaitDeadLetter(COMMANDS_DLQ);
-        assertThat(inboxRows(unknown.eventId())).isZero();
-
+    void aBodyThatIsNotAnEnvelopeIsDeadLettered() {
         MessageProperties props = new MessageProperties();
         props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         rabbit.send(EVENTS, "appointments.donation.recorded",

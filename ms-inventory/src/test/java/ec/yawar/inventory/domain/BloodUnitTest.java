@@ -135,6 +135,35 @@ class BloodUnitTest {
         }
     }
 
+    /**
+     * Regression: RESERVED → AVAILABLE exists in the transition table, but it belongs to
+     * {@link BloodUnit#releaseReservation()}. A staff release that took it would leave an AVAILABLE unit still tied
+     * to its reservation.
+     */
+    @ParameterizedTest
+    @EnumSource(value = UnitStatus.class, names = {"RESERVED", "AVAILABLE"})
+    void aStaffReleaseOfAReservedOrAvailableUnitIsRefusedAndLeavesTheUnitAsItWas(UnitStatus from) {
+        BloodUnit unit = in(from);
+        UUID heldBy = unit.reservationId();
+
+        assertInvalid(() -> unit.release(BloodType.B_POS, null, NOW), from, UnitStatus.AVAILABLE);
+
+        assertThat(unit.status()).isEqualTo(from);
+        assertThat(unit.reservationId()).isEqualTo(heldBy);
+        assertThat(unit.bloodType()).isEqualTo(BloodType.O_POS);
+    }
+
+    @Test
+    void aStaffReleaseOfAUnitInQuarantineMakesItAvailable() {
+        BloodUnit unit = in(UnitStatus.QUARANTINE);
+
+        unit.release(BloodType.B_POS, FRIDGE, NOW);
+
+        assertThat(unit.status()).isEqualTo(UnitStatus.AVAILABLE);
+        assertThat(unit.bloodType()).isEqualTo(BloodType.B_POS);
+        assertThat(unit.reservationId()).isNull();
+    }
+
     @ParameterizedTest
     @EnumSource(UnitStatus.class)
     void reserveIsOnlyPossibleFromAvailable(UnitStatus from) {

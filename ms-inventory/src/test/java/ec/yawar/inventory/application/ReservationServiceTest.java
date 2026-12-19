@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -14,6 +15,9 @@ import static org.mockito.Mockito.when;
 import ec.yawar.inventory.application.InventorySettings.ColdChainAction;
 import ec.yawar.inventory.application.ReservationService.ReservationNotFoundException;
 import ec.yawar.inventory.application.ReservationService.ReserveRequest;
+import ec.yawar.inventory.application.ReservationService.SagaCommand;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejected;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejection;
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
 import ec.yawar.inventory.application.port.out.InventoryEvents;
 import ec.yawar.inventory.application.port.out.ReservationRepository;
@@ -35,6 +39,9 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -324,5 +331,254 @@ class ReservationServiceTest {
         service.confirmDelivery(delivered);
 
         verifyNoInteractions(units, events);
+    }
+
+    // --- saga commands that break a business rule are answered with a rejection -------------------------------
+
+    @Test
+    void aDispatchOfAnUnknownReservationIsRejectedAndWritesNothing() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.empty());
+
+        Optional<CommandRejected> result = service.handle(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, null,
+                CommandRejection.RESERVATION_NOT_FOUND, "reservation-not-found");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).insert(any());
+        verify(reservations, never()).save(any());
+    }
+
+    @Test
+    void aDeliveryOfAnUnknownReservationIsRejected() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.empty());
+
+        Optional<CommandRejected> result = service.handle(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        CommandRejected expected = new CommandRejected("inventory.deliver", id, null,
+                CommandRejection.RESERVATION_NOT_FOUND, "reservation-not-found");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+    }
+
+    /** A command is answered, never thrown back: an exception here would send the message to the retry queue. */
+    private Optional<CommandRejected> answerTo(SagaCommand command) {
+        try {
+            return service.handle(command);
+        } catch (RuntimeException e) {
+            throw new AssertionError("the command was not answered, it threw " + e, e);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = {"REJECTED", "RELEASED"})
+    void aDispatchOfARejectedOrReleasedReservationIsRejectedWithItsRequest(Status status) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, status, 2).withVersion(3);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 3L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
+    }
+
+    @Test
+    void aDeliveryBeforeTheDispatchIsRejected() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 1);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        CommandRejected expected = new CommandRejected("inventory.deliver", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = {"DISPATCHED", "DELIVERED"})
+    void aReleaseAfterTheUnitsLeftIsRejectedAndFreesNothing(Status status) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, status, 1).withVersion(2);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.RELEASE, id));
+
+        CommandRejected expected = new CommandRejected("inventory.release", id, reservation.requestId(),
+                CommandRejection.INVALID_RESERVATION_STATE, "invalid-reservation-state");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 2L);
+        verifyNoInteractions(units, stock);
+        verify(reservations, never()).save(any());
+    }
+
+    private static BloodUnit expiredHeldBy(UUID reservation) {
+        return BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, NOW.minus(Duration.ofDays(1)), NOW.minus(Duration.ofHours(1)), UnitStatus.RESERVED,
+                BANK, null, reservation, null, null, 2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, unit-expired", "false, invalid-unit-transition"})
+    void aDispatchWithAUnitThatCannotLeaveIsRejected(boolean expired, String code) {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 1);
+        BloodUnit unit = expired ? expiredHeldBy(id) : heldBy(id, UnitStatus.IN_TRANSIT);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(unit));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        CommandRejected expected = new CommandRejected("inventory.dispatch", id, reservation.requestId(),
+                CommandRejection.UNIT_NOT_ELIGIBLE, code);
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verify(events, never()).dispatchConfirmed(any(), any());
+    }
+
+    @Test
+    void aRejectedDispatchLeavesNoUnitHalfMoved() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 2);
+        BloodUnit canLeave = heldBy(id, UnitStatus.RESERVED);
+        BloodUnit cannotLeave = expiredHeldBy(id);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(canLeave, cannotLeave));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DISPATCH, id));
+
+        assertThat(result).map(CommandRejected::reason).contains(CommandRejection.UNIT_NOT_ELIGIBLE);
+        // The rejection is committed with the transaction of the message: a unit saved before the refusal would
+        // be committed with it, and the reservation would ship short.
+        verify(units, never()).save(any());
+        verify(reservations, never()).save(any());
+        verify(events, never()).dispatchConfirmed(any(), any());
+    }
+
+    @Test
+    void aRejectedReleaseLeavesNoUnitHalfFreed() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.CONFIRMED, 2);
+        BloodUnit canBeFreed = heldBy(id, UnitStatus.RESERVED);
+        BloodUnit alreadyLeft = heldBy(id, UnitStatus.IN_TRANSIT);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(canBeFreed, alreadyLeft));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.RELEASE, id));
+
+        assertThat(result).map(CommandRejected::reason).contains(CommandRejection.UNIT_NOT_ELIGIBLE);
+        // Every unit is validated before the first write: the refusal is committed with nothing else.
+        verify(units, never()).save(any());
+        verify(reservations, never()).save(any());
+        verify(events, never()).reservationReleased(any(), any(), any());
+        verifyNoInteractions(stock);
+    }
+
+    @Test
+    void aRejectedDeliveryLeavesNoUnitHalfDelivered() {
+        UUID id = UUID.randomUUID();
+        Reservation reservation = stored(id, Status.DISPATCHED, 2);
+        BloodUnit inTransit = heldBy(id, UnitStatus.IN_TRANSIT);
+        BloodUnit neverLeft = heldBy(id, UnitStatus.RESERVED);
+        when(reservations.findByIdForUpdate(id)).thenReturn(Optional.of(reservation));
+        when(units.lockByReservation(id)).thenReturn(List.of(inTransit, neverLeft));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.of(SagaCommand.Type.DELIVER, id));
+
+        assertThat(result).map(CommandRejected::reason).contains(CommandRejection.UNIT_NOT_ELIGIBLE);
+        // Every unit is validated before the first write: the refusal is committed with nothing else.
+        verify(units, never()).save(any());
+        verify(reservations, never()).save(any());
+        verify(events, never()).unitsDelivered(any(), any());
+    }
+
+    @Test
+    void aReserveThatArrivesAfterItsReleaseIsRejectedWithTheRequestOfTheCommand() {
+        ReserveRequest request = request(1);
+        when(reservations.findByIdForUpdate(request.reservationId()))
+                .thenReturn(Optional.of(Reservation.tombstone(request.reservationId())));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.reserve(request));
+
+        CommandRejected expected = new CommandRejected("inventory.reserve", request.reservationId(),
+                request.requestId(), CommandRejection.RELEASED_BEFORE_RESERVED, "released-before-reserved");
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        verifyNoInteractions(units, stock);
+        verify(events, never()).reservationRejected(any());
+        verify(reservations, never()).insert(any());
+    }
+
+    @Test
+    void notEnoughStockIsTheNormalRejectionOfAReserveNotACommandRejection() {
+        ReserveRequest request = request(2);
+        when(reservations.findByIdForUpdate(request.reservationId())).thenReturn(Optional.empty());
+        when(units.lockAvailableFefo(any(), any(), any(), anyInt(), any())).thenReturn(List.of());
+
+        assertThat(answerTo(SagaCommand.reserve(request))).isEmpty();
+
+        verify(events).reservationRejected(any());
+        verify(events, never()).commandRejected(any(), anyLong());
+    }
+
+    private static BloodUnit expiredAvailable() {
+        return BloodUnit.restore(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), BloodType.O_POS,
+                Component.RBC, NOW.minus(Duration.ofDays(1)), NOW.minus(Duration.ofHours(1)), UnitStatus.AVAILABLE,
+                BANK, null, null, null, null, 1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, unit-expired", "false, invalid-unit-transition"})
+    void aReserveWithAUnitThatCannotBeReservedIsRejectedAndWritesNothing(boolean expired, String code) {
+        ReserveRequest request = request(2);
+        BloodUnit canBeReserved = available(3);
+        BloodUnit cannotBeReserved = expired ? expiredAvailable() : heldBy(UUID.randomUUID(), UnitStatus.RESERVED);
+        when(reservations.findByIdForUpdate(request.reservationId())).thenReturn(Optional.empty());
+        when(units.lockAvailableFefo(any(), any(), any(), anyInt(), any()))
+                .thenReturn(List.of(canBeReserved, cannotBeReserved));
+
+        Optional<CommandRejected> result = answerTo(SagaCommand.reserve(request));
+
+        CommandRejected expected = new CommandRejected("inventory.reserve", request.reservationId(),
+                request.requestId(), CommandRejection.UNIT_NOT_ELIGIBLE, code);
+        assertThat(result).contains(expected);
+        verify(events).commandRejected(expected, 0L);
+        // All or nothing: the rejection commits with the transaction of the message, so nothing else may have been
+        // written by then. No reservation row, no unit saved, no reserved event.
+        verify(reservations, never()).insert(any());
+        verify(units, never()).save(any());
+        verify(events, never()).unitsReserved(any(), any());
+        verify(events, never()).reservationRejected(any());
+        verifyNoInteractions(stock);
+    }
+
+    @Test
+    void onlyAReserveCommandCarriesAReserveRequest() {
+        assertThatThrownBy(() -> new SagaCommand(SagaCommand.Type.RESERVE, UUID.randomUUID(), null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new SagaCommand(SagaCommand.Type.RELEASE, UUID.randomUUID(), request(1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aTechnicalFailureIsNotAnsweredSoThatTheMessageIsRetried() {
+        UUID id = UUID.randomUUID();
+        when(reservations.findByIdForUpdate(id)).thenThrow(new IllegalStateException("database is away"));
+
+        assertThatThrownBy(() -> service.handle(SagaCommand.of(SagaCommand.Type.DELIVER, id)))
+                .isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(events);
     }
 }

@@ -42,6 +42,7 @@ class OutboxInventoryEvents implements InventoryEvents {
     static final String RESERVATION_RELEASED = "inventory.reservation.released";
     static final String DISPATCH_CONFIRMED = "inventory.dispatch.confirmed";
     static final String UNITS_DELIVERED = "inventory.units.delivered";
+    static final String COMMAND_REJECTED = "inventory.command.rejected";
     static final String STOCK_CRITICAL = "inventory.stock.critical";
 
     private static final String UNIT = "unit";
@@ -174,6 +175,13 @@ class OutboxInventoryEvents implements InventoryEvents {
     public void stockCritical(StockKey key, long available, int minimum, long alertVersion) {
         outbox.append(OutboxMessage.event(STOCK_CRITICAL, STOCK, key.aggregateId(), alertVersion,
                 new StockCritical(key.bankId(), key.bloodType(), key.component(), available, minimum)));
+    }
+
+    @Override
+    public void commandRejected(CommandRejected rejection, long reservationVersion) {
+        // The record of the port is the payload: commandType, reservationId, requestId, reason, code.
+        outbox.append(OutboxMessage.event(COMMAND_REJECTED, RESERVATION, rejection.reservationId().toString(),
+                reservationVersion, rejection));
     }
 
     private void unitEvent(String type, BloodUnit unit, Object payload) {

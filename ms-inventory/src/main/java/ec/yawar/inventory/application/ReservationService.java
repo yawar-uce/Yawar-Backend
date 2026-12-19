@@ -2,15 +2,19 @@ package ec.yawar.inventory.application;
 
 import ec.yawar.inventory.application.port.out.BloodUnitRepository;
 import ec.yawar.inventory.application.port.out.InventoryEvents;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejected;
+import ec.yawar.inventory.application.port.out.InventoryEvents.CommandRejection;
 import ec.yawar.inventory.application.port.out.ReservationRepository;
 import ec.yawar.inventory.domain.BloodType;
 import ec.yawar.inventory.domain.BloodUnit;
 import ec.yawar.inventory.domain.Component;
+import ec.yawar.inventory.domain.InvalidUnitTransitionException;
 import ec.yawar.inventory.domain.Reservation;
 import ec.yawar.inventory.domain.Reservation.InvalidReservationStateException;
 import ec.yawar.inventory.domain.Reservation.RejectionReason;
 import ec.yawar.inventory.domain.Reservation.ReleaseReason;
 import ec.yawar.inventory.domain.Reservation.Status;
+import ec.yawar.inventory.domain.UnitRuleException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -39,6 +43,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>Every command is idempotent by reservation id</b>: a repeat finds the stored reservation and changes nothing.
  * A release for an id never seen is remembered (tombstone), so that a reserve that arrives later is refused instead
  * of holding units for a saga that already gave up.
+ *
+ * <p><b>A command that breaks a business rule is answered, not dropped</b>: {@link #handle(SagaCommand)} catches the
+ * rule's exception inside the transaction and writes {@code inventory.command.rejected} to the outbox, so the saga
+ * compensates at once. That is only safe because nothing is written before the rule is checked: every method below
+ * runs all its domain checks on the units and the reservation first and saves afterwards.
  */
 @Service
 public class ReservationService {
@@ -62,6 +71,44 @@ public class ReservationService {
         }
     }
 
+    /** One command of the dispatch saga, as the consumer read it. */
+    public record SagaCommand(Type type, UUID reservationId, ReserveRequest reserve) {
+
+        /** The commands and their routing keys on {@code yawar.commands} (the {@code commandType} of a refusal). */
+        public enum Type {
+            RESERVE("inventory.reserve"),
+            RELEASE("inventory.release"),
+            DISPATCH("inventory.dispatch"),
+            DELIVER("inventory.deliver");
+
+            private final String routingKey;
+
+            Type(String routingKey) {
+                this.routingKey = routingKey;
+            }
+
+            public String routingKey() {
+                return routingKey;
+            }
+        }
+
+        public SagaCommand {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(reservationId, "reservationId");
+            if ((type == Type.RESERVE) != (reserve != null)) {
+                throw new IllegalArgumentException("only a reserve command carries a reserve request");
+            }
+        }
+
+        public static SagaCommand reserve(ReserveRequest request) {
+            return new SagaCommand(Type.RESERVE, request.reservationId(), request);
+        }
+
+        public static SagaCommand of(Type type, UUID reservationId) {
+            return new SagaCommand(type, reservationId, null);
+        }
+    }
+
     private final BloodUnitRepository units;
     private final ReservationRepository reservations;
     private final InventoryEvents events;
@@ -77,6 +124,61 @@ public class ReservationService {
         this.stock = stock;
         this.settings = settings;
         this.clock = clock;
+    }
+
+    /**
+     * Runs one saga command. A command that breaks a business rule changes nothing and is answered with
+     * {@code inventory.command.rejected} in this same transaction; technical failures are not caught, so the message
+     * is retried.
+     *
+     * @return the refusal that was announced, or empty when the command was carried out (or was a harmless repeat)
+     */
+    @Transactional
+    public Optional<CommandRejected> handle(SagaCommand command) {
+        try {
+            switch (command.type()) {
+                case RESERVE -> {
+                    // The tombstone of an earlier release: the saga had given up, and is told so.
+                    if (reserve(command.reserve()).isTombstone()) {
+                        return Optional.of(reject(command, CommandRejection.RELEASED_BEFORE_RESERVED,
+                                RELEASED_BEFORE_RESERVED_CODE));
+                    }
+                }
+                case DISPATCH -> confirmDispatch(command.reservationId());
+                case DELIVER -> confirmDelivery(command.reservationId());
+                case RELEASE -> release(command.reservationId());
+            }
+            return Optional.empty();
+        } catch (ReservationNotFoundException e) {
+            return Optional.of(reject(command, CommandRejection.RESERVATION_NOT_FOUND,
+                    ReservationNotFoundException.ERROR_CODE));
+        } catch (InvalidReservationStateException e) {
+            return Optional.of(reject(command, CommandRejection.INVALID_RESERVATION_STATE,
+                    InvalidReservationStateException.ERROR_CODE));
+        } catch (InvalidUnitTransitionException e) {
+            return Optional.of(reject(command, CommandRejection.UNIT_NOT_ELIGIBLE,
+                    InvalidUnitTransitionException.ERROR_CODE));
+        } catch (UnitRuleException e) {
+            return Optional.of(reject(command, CommandRejection.UNIT_NOT_ELIGIBLE, e.code()));
+        }
+    }
+
+    /** Code of a reserve refused by a tombstone; the other codes are the ERROR_CODE of the rule that failed. */
+    public static final String RELEASED_BEFORE_RESERVED_CODE = "released-before-reserved";
+
+    /** Announces the refusal of a command. Nothing else may have been written in this transaction. */
+    private CommandRejected reject(SagaCommand command, CommandRejection reason, String code) {
+        Optional<Reservation> known = reservations.findByIdForUpdate(command.reservationId());
+        // A reserve brings its request; for the other commands only the stored reservation knows it.
+        UUID requestId = command.reserve() != null
+                ? command.reserve().requestId()
+                : known.map(Reservation::requestId).orElse(null);
+        CommandRejected rejection = new CommandRejected(command.type().routingKey(), command.reservationId(),
+                requestId, reason, code);
+        events.commandRejected(rejection, known.map(Reservation::version).orElse(0L));
+        log.info("Command {} for the reservation {} rejected: {}", rejection.commandType(), rejection.reservationId(),
+                code);
+        return rejection;
     }
 
     /** @return the reservation as decided now, or as it was stored by an earlier delivery of the same command */
@@ -98,13 +200,17 @@ public class ReservationService {
             events.reservationRejected(rejected);
             return rejected;
         }
+        // Every unit is checked before the first write, the reservation row included: a refusal half way must leave
+        // nothing behind.
+        for (BloodUnit unit : picked) {
+            unit.reserve(request.reservationId(), now);
+        }
         Reservation confirmed = reservations.insert(Reservation.confirmed(request.reservationId(),
                 request.requestId(), request.bankId(), request.bloodType(), request.component(), request.quantity(),
                 now.plus(settings.reservationTtl())));
         List<BloodUnit> reserved = new ArrayList<>(picked.size());
         List<StockKey> touched = new ArrayList<>(picked.size());
         for (BloodUnit unit : picked) {
-            unit.reserve(confirmed.id(), now);
             BloodUnit saved = units.save(unit);
             reserved.add(saved);
             StockKey.of(saved).ifPresent(touched::add);
@@ -156,8 +262,11 @@ public class ReservationService {
                 List<BloodUnit> held = units.lockByReservation(reservation.id());
                 List<UUID> freed = new ArrayList<>(held.size());
                 List<StockKey> touched = new ArrayList<>(held.size());
+                // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
                 for (BloodUnit unit : held) {
                     unit.releaseReservation();
+                }
+                for (BloodUnit unit : held) {
                     BloodUnit saved = units.save(unit);
                     freed.add(saved.id());
                     StockKey.of(saved).ifPresent(touched::add);
@@ -190,9 +299,12 @@ public class ReservationService {
             // Cannot happen while a blocked unit releases its reservation; refuse rather than ship a short order.
             throw new InvalidReservationStateException(reservation.status(), Status.DISPATCHED);
         }
-        List<UUID> ids = new ArrayList<>(held.size());
+        // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
         for (BloodUnit unit : held) {
             unit.dispatch(now);
+        }
+        List<UUID> ids = new ArrayList<>(held.size());
+        for (BloodUnit unit : held) {
             ids.add(units.save(unit).id());
         }
         events.dispatchConfirmed(reservations.save(dispatched), ids);
@@ -212,9 +324,13 @@ public class ReservationService {
             return;
         }
         Reservation delivered = reservation.deliver();
-        List<UUID> ids = new ArrayList<>();
-        for (BloodUnit unit : units.lockByReservation(reservationId)) {
+        List<BloodUnit> held = units.lockByReservation(reservationId);
+        // Every unit is checked before the first one is written: a refusal half way must leave nothing behind.
+        for (BloodUnit unit : held) {
             unit.deliver();
+        }
+        List<UUID> ids = new ArrayList<>(held.size());
+        for (BloodUnit unit : held) {
             ids.add(units.save(unit).id());
         }
         events.unitsDelivered(reservations.save(delivered), ids);
