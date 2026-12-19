@@ -32,6 +32,7 @@ public final class DistributionRequest {
     private UUID stepMessageId;
     private String stepActor;
     private int attempts;
+    private int expiriesInARow;
     private UUID reservationId;
     private Instant reservedUntil;
     private List<ReservedUnit> units;
@@ -45,7 +46,7 @@ public final class DistributionRequest {
      * step and {@code stepActor} who asked for it. */
     public record Snapshot(UUID id, HospitalCode hospitalCode, UnitsOrder order, RequestStatus status,
             StatusReason statusReason, SagaStep pendingStep, UUID stepMessageId, String stepActor, int attempts,
-            UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt,
+            int expiriesInARow, UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt,
             Instant updatedAt, long version) {
     }
 
@@ -60,6 +61,7 @@ public final class DistributionRequest {
         this.stepMessageId = s.stepMessageId();
         this.stepActor = s.stepActor();
         this.attempts = s.attempts();
+        this.expiriesInARow = s.expiriesInARow();
         this.reservationId = s.reservationId();
         this.reservedUntil = s.reservedUntil();
         this.units = List.copyOf(s.units());
@@ -70,7 +72,7 @@ public final class DistributionRequest {
     public static DistributionRequest create(UUID id, HospitalCode hospital, UnitsOrder order, String actor,
             Instant now) {
         DistributionRequest request = new DistributionRequest(new Snapshot(id, hospital, order,
-                RequestStatus.PENDING, null, null, null, null, 0, null, null, List.of(), now, now, 0));
+                RequestStatus.PENDING, null, null, null, null, 0, 0, null, null, List.of(), now, now, 0));
         request.changes.add(new StatusChange(null, RequestStatus.PENDING, null, actor, now));
         return request;
     }
@@ -81,7 +83,7 @@ public final class DistributionRequest {
 
     public Snapshot snapshot() {
         return new Snapshot(id, hospitalCode, order, status, statusReason, pendingStep, stepMessageId, stepActor,
-                attempts, reservationId, reservedUntil, units, createdAt, updatedAt, version);
+                attempts, expiriesInARow, reservationId, reservedUntil, units, createdAt, updatedAt, version);
     }
 
     // --- what the service and people ask for ------------------------------------------------------------------------
@@ -99,6 +101,7 @@ public final class DistributionRequest {
     public void askDispatch(String actor, Instant now) {
         requireStatus(RequestStatus.DISPATCHED, RequestStatus.RESERVED);
         startStep(SagaStep.DISPATCH, actor, now);
+        expiriesInARow = 0;   // somebody attends it
         commands.add(new SagaCommand(Type.DISPATCH, reservationId));
     }
 
@@ -288,18 +291,28 @@ public final class DistributionRequest {
 
     /**
      * Back to wait for a turn, with a reservation id that is new each time; FAILED when the attempts ran out. A
-     * reservation that expired is not a failure, so its attempt is given back.
+     * reservation that expired is not a failure, so its attempt is given back; but after several in a row nobody attends
+     * the request, and it must not hold units for ever: it is FAILED and released (harmless when ms-inventory already
+     * did it).
      */
     private void startAgain(StatusReason reason, boolean release, RetryLimits limits, Instant now) {
         if (reason == StatusReason.RESERVATION_EXPIRED) {
             attempts--;
+            expiriesInARow++;
+        } else {
+            expiriesInARow = 0;
         }
-        if (release) {
+        boolean abandoned = expiriesInARow >= limits.maxExpiries();
+        if (release || abandoned) {
             commands.add(new SagaCommand(Type.RELEASE, reservationId));
         }
         dropUnits();
-        become(attempts < limits.maxAttempts() ? RequestStatus.PENDING : RequestStatus.FAILED, reason, StatusChange.SYSTEM,
-                now);
+        if (abandoned) {
+            become(RequestStatus.FAILED, StatusReason.RESERVATION_ABANDONED, StatusChange.SYSTEM, now);
+        } else {
+            become(attempts < limits.maxAttempts() ? RequestStatus.PENDING : RequestStatus.FAILED, reason,
+                    StatusChange.SYSTEM, now);
+        }
     }
 
     private void requireStatus(RequestStatus target, RequestStatus... allowed) {

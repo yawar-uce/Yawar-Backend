@@ -69,7 +69,8 @@ class RequestController {
             description = "Roles: hospital, logistics. The request is stored as PENDING for the hospital of the "
                     + "caller, or for the `hospitalCode` that logistics names, and its units are reserved in the "
                     + "background, by priority. `Idempotency-Key` is required: a repeat with the same key and the "
-                    + "same body returns the stored request (202 again); the same key with another body answers 422 `idempotency-key-reused`.")
+                    + "same body returns the stored request (202 again); the same key with another body answers 422 "
+                    + "`idempotency-key-reused`.")
     @ApiResponse(responseCode = "202", description = "Accepted; `pendingStep` is null while it waits its turn",
             headers = {@Header(name = HttpHeaders.LOCATION, description = "Path of the request",
                     schema = @Schema(type = "string")),

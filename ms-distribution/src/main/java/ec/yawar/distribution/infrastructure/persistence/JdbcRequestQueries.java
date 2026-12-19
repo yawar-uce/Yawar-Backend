@@ -123,9 +123,9 @@ class JdbcRequestQueries implements RequestQueries {
                         Priority.valueOf(rs.getString("priority"))),
                 RequestStatus.valueOf(rs.getString("status")), optional(rs, "status_reason", StatusReason.class),
                 optional(rs, "pending_step", SagaStep.class), rs.getObject("step_message_id", UUID.class),
-                rs.getString("step_actor"), rs.getInt("attempts"), rs.getObject("reservation_id", UUID.class),
-                instant(rs, "reserved_until"), units.getOrDefault(id, List.of()), instant(rs, "created_at"),
-                instant(rs, "updated_at"), rs.getLong("version")));
+                rs.getString("step_actor"), rs.getInt("attempts"), rs.getInt("expiries_in_a_row"),
+                rs.getObject("reservation_id", UUID.class), instant(rs, "reserved_until"),
+                units.getOrDefault(id, List.of()), instant(rs, "created_at"), instant(rs, "updated_at"), rs.getLong("version")));
     }
 
     private static <E extends Enum<E>> E optional(ResultSet rs, String column, Class<E> type) throws SQLException {
