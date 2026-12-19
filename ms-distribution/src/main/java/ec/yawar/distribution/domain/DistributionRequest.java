@@ -338,6 +338,11 @@ public final class DistributionRequest {
 
     // --- for the use cases ------------------------------------------------------------------------------------------
 
+    /** The history entries that {@link #pullChanges()} will hand over. */
+    public List<StatusChange> changes() {
+        return List.copyOf(changes);
+    }
+
     /** The history entries since the last call, oldest first. */
     public List<StatusChange> pullChanges() {
         return pull(changes);
