@@ -29,4 +29,10 @@ if [ -n "${INVENTORY_DB_PASSWORD:-}" ]; then
 else
   echo "inventory_db skipped: INVENTORY_DB_PASSWORD is not set"
 fi
+# ms-distribution. Skipped without a password, for the same reason.
+if [ -n "${DISTRIBUTION_DB_PASSWORD:-}" ]; then
+  create_db "${DISTRIBUTION_DB_NAME:-distribution_db}" "${DISTRIBUTION_DB_USER:-distribution_app}" "$DISTRIBUTION_DB_PASSWORD"
+else
+  echo "distribution_db skipped: DISTRIBUTION_DB_PASSWORD is not set"
+fi
 create_db "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"
