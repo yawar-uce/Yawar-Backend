@@ -28,11 +28,14 @@ record RequestResponse(
         @Schema(requiredMode = RequiredMode.REQUIRED) RequestStatus status,
         @Schema(description = "Why the request is in this status", nullable = true) StatusReason statusReason,
         @Schema(description = "The step ms-inventory has not answered yet", nullable = true) SagaStep pendingStep,
-        @Schema(description = "How many times a reservation was asked for", requiredMode = RequiredMode.REQUIRED)
+        @Schema(description = "Reservations asked for, without the ones that expired",
+                requiredMode = RequiredMode.REQUIRED)
         int attempts,
         @Schema(description = "Reservation of ms-inventory of the last attempt", nullable = true) UUID reservationId,
         @Schema(description = "Only when RESERVED: until when the units are held", nullable = true)
         Instant reservedUntil,
+        @Schema(description = "RESERVED and held for less than 5 minutes more; computed when it is read",
+                requiredMode = RequiredMode.REQUIRED) boolean reservationExpiringSoon,
         @Schema(description = "Units reserved for the request, the one that expires first first",
                 requiredMode = RequiredMode.REQUIRED) List<Unit> units,
         @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
@@ -51,11 +54,11 @@ record RequestResponse(
         }
     }
 
-    static RequestResponse from(DistributionRequest request) {
+    static RequestResponse from(DistributionRequest request, Instant now) {
         DistributionRequest.Snapshot s = request.snapshot();
         return new RequestResponse(s.id(), s.hospitalCode().value(), s.order().bloodType(), s.order().component(),
                 s.order().quantity(), s.order().priority(), s.status(), s.statusReason(), s.pendingStep(),
-                s.attempts(), s.reservationId(), s.reservedUntil(), s.units().stream().map(Unit::from).toList(),
-                s.createdAt(), s.updatedAt(), s.version());
+                s.attempts(), s.reservationId(), s.reservedUntil(), request.reservationExpiringSoon(now),
+                s.units().stream().map(Unit::from).toList(), s.createdAt(), s.updatedAt(), s.version());
     }
 }

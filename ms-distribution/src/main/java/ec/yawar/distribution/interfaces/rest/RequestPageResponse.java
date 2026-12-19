@@ -3,6 +3,7 @@ package ec.yawar.distribution.interfaces.rest;
 import ec.yawar.distribution.application.port.out.RequestQueries.RequestPage;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
+import java.time.Instant;
 import java.util.List;
 
 /** One page of requests. */
@@ -14,8 +15,8 @@ record RequestPageResponse(
         @Schema(description = "Requests that match the filters", requiredMode = RequiredMode.REQUIRED) long totalItems,
         @Schema(requiredMode = RequiredMode.REQUIRED) int totalPages) {
 
-    static RequestPageResponse from(RequestPage page) {
-        return new RequestPageResponse(page.items().stream().map(RequestResponse::from).toList(), page.page(),
-                page.size(), page.total(), Pages.count(page.total(), page.size()));
+    static RequestPageResponse from(RequestPage page, Instant now) {
+        return new RequestPageResponse(page.items().stream().map(item -> RequestResponse.from(item, now)).toList(),
+                page.page(), page.size(), page.total(), Pages.count(page.total(), page.size()));
     }
 }
