@@ -147,16 +147,26 @@ class SagaCompensationIT extends AbstractDistributionIT {
     }
 
     @Test
-    void anExpiredReservationIsReservedAgainWithoutARelease() {
+    void expiredReservationsAreReservedAgainWithoutAReleaseAndNeverUseUpTheAttempts() {
         UUID request = create("quito-hcam", Priority.URGENT);
-        UUID reservation = askReservation(request);
-        deliver(unitsReserved(request, reservation, 2));
+        for (int expiry = 1; expiry <= 3; expiry++) {   // max-attempts is 2 in the profile "it"
+            UUID reservation = askReservation(request);
+            deliver(unitsReserved(request, reservation, 2));
 
-        deliver(reservationReleased(request, reservation, "EXPIRED"));
+            deliver(reservationReleased(request, reservation, "EXPIRED"));
 
-        assertThat(row(request)).containsEntry("status", "PENDING")
-                .containsEntry("status_reason", "RESERVATION_EXPIRED");
+            assertThat(row(request)).containsEntry("status", "PENDING").containsEntry("attempts", 0)
+                    .containsEntry("status_reason", "RESERVATION_EXPIRED");
+        }
         assertThat(outbox("inventory.release")).isEmpty();
+
+        // A real failure still counts: the second one is the last.
+        for (String status : new String[] {"PENDING", "FAILED"}) {
+            UUID reservation = askReservation(request);
+            deliver(unitsReserved(request, reservation, 2));
+            deliver(unitEvent("inventory.unit.blocked", reservation));
+            assertThat(statusOf(request)).isEqualTo(status);
+        }
     }
 
     @Test

@@ -115,6 +115,29 @@ class RequestsApiIT extends AbstractDistributionIT {
                 .andExpect(jsonPath("$.units[0].bankId").exists());
     }
 
+    /** The units are held for 1800 s; the mark is for less than five minutes. */
+    @ParameterizedTest
+    @CsvSource({"0, false", "1500, false", "1501, true", "1800, true", "1900, true"})
+    void theTrayMarksTheReservationsAboutToExpire(long seconds, boolean marked) throws Exception {
+        UUID request = reserved();
+        moveClockTo(NOW.plusSeconds(seconds));
+
+        mvc.perform(get("/api/v1/requests").with(logistics()))
+                .andExpect(jsonPath("$.items[0].reservationExpiringSoon").value(marked));
+        mvc.perform(get("/api/v1/requests/" + request).with(logistics()))
+                .andExpect(jsonPath("$.reservationExpiringSoon").value(marked));
+    }
+
+    @Test
+    void onlyAReservedRequestIsMarked() throws Exception {
+        UUID request = reserved();
+        moveClockTo(NOW.plusSeconds(1700));
+        mvc.perform(post("/api/v1/requests/" + request + "/cancel").with(hospital("quito-hcam"))
+                        .header("If-Match", etag(request))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservationExpiringSoon").value(false));
+        createWith("key-12345678", BODY).andExpect(jsonPath("$.reservationExpiringSoon").value(false));
+    }
+
     @Test
     void theTrayOfLogisticsIsOrderedByPriorityAndAge() throws Exception {
         UUID routine = create("quito-hcam", Priority.ROUTINE);

@@ -165,14 +165,31 @@ class SagaCompensationTest {
     }
 
     @Test
-    void anExpiredReservationNeedsNoReleaseAndTheLastAttemptFails() {
+    void anExpiredReservationNeedsNoReleaseAndUsesNoAttempt() {
         DistributionRequest request = in(RequestStatus.RESERVED);
 
+        // Even with a single attempt allowed: nothing failed, nobody dispatched it in time.
         assertThat(request.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, 1, LATER)).isTrue();
 
-        assertThat(request.status()).isEqualTo(RequestStatus.FAILED);
+        assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
         assertThat(request.statusReason()).isEqualTo(StatusReason.RESERVATION_EXPIRED);
+        assertThat(request.attempts()).isZero();
         assertThat(request.pullCommands()).isEmpty();
+        request.askReservation(UUID.randomUUID(), LATER);
+        assertThat(request.attempts()).isEqualTo(1);
+    }
+
+    @Test
+    void aDispatchRefusedBecauseTheReservationHadExpiredUsesNoAttemptEither() {
+        DistributionRequest request = dispatching();
+
+        // The refusal of the dispatch arrived before inventory.reservation.released (EXPIRED).
+        assertThat(request.commandRefused(Type.DISPATCH, RESERVATION, RejectionCode.INVALID_RESERVATION_STATE, 1,
+                UNTIL)).isTrue();
+
+        assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
+        assertThat(request.statusReason()).isEqualTo(StatusReason.RESERVATION_EXPIRED);
+        assertThat(request.attempts()).isZero();
     }
 
     @ParameterizedTest
