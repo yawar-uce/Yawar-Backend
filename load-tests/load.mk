@@ -64,6 +64,15 @@ load-appointments-last-place: $(ENV_FILE) ## k6 race for the last place of a slo
 load-appointments-clean: $(ENV_FILE) ## Delete the load-appt-* users, the temporary client and close the load-point-* points left by a killed run
 	$(call k6_appointments,appointments-clean.js)
 
+##@ Load tests of ms-inventory (need the stack with the compose profile inventory and the realm)
+
+# Reads only (stock, summary, units, thresholds) as logistics users. It shares the temporary client and users of the
+# cold-chain scripts: never run both at once on one realm; a killed run is cleaned with `make load-coldchain-clean`.
+# Report: load-tests/results/inventory-load.md and .json.
+.PHONY: load-inventory
+load-inventory: $(ENV_FILE) ## k6 load test of the ms-inventory read API: 100 logistics users read stock, units and thresholds (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,inventory-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go

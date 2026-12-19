@@ -58,6 +58,19 @@ spring:
                     name: ms-appointments
                     fallbackUri: forward:/fallback/ms-appointments
                     statusCodes: 502,503,504
+            # ms-inventory: stock, blood units and stock thresholds, path unchanged like the other services. Own
+            # circuit; the default bulkhead. The fallback is a plain 503 (the documented stock cache of YAW-DOC-07 §9.5
+            # is not built yet), never a stale unit state.
+            - id: ms-inventory
+              uri: lb://ms-inventory
+              predicates:
+                - Path=/api/v1/stock/**,/api/v1/units/**,/api/v1/thresholds/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-inventory
+                    fallbackUri: forward:/fallback/ms-inventory
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain

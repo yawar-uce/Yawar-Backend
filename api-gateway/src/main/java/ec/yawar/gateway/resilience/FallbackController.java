@@ -41,6 +41,12 @@ class FallbackController {
         return unavailable(exchange, "The appointments service is temporarily unavailable. Try again shortly.");
     }
 
+    /** No stale data: a unit shown as available after it was reserved or blocked would mislead logistics. */
+    @RequestMapping("/fallback/ms-inventory")
+    Mono<Void> msInventory(ServerWebExchange exchange) {
+        return unavailable(exchange, "The inventory service is temporarily unavailable. Try again shortly.");
+    }
+
     /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
     @RequestMapping("/fallback/ms-cold-chain")
     Mono<Void> msColdChain(ServerWebExchange exchange) {
