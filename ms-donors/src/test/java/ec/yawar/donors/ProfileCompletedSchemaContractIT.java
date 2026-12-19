@@ -27,6 +27,14 @@ import tools.jackson.databind.ObjectMapper;
 /** V-02: the published ProfileCompleted message validates against docs/asyncapi/ms-donors.yaml. */
 class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
 
+    /**
+     * A W3C trace context whose random hexadecimal ids happen to hold the digits of the birth year of this test. The
+     * envelope carries the trace id of the request, so the event of this test always holds "1990" outside the payload.
+     */
+    private static final String BIRTH_DATE = "1990-05-05";
+    private static final String SEX = "MALE";
+    private static final String TRACEPARENT_WITH_THE_YEAR = "00-19901990199019901990199019901990-1990199019901990-01";
+
     @Autowired AmqpAdmin admin;
     @Autowired RabbitTemplate rabbit;
 
@@ -44,7 +52,8 @@ class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
         String id = JsonPath.read(mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andReturn()
                 .getResponse().getContentAsString(), "$.id");
         mvc.perform(put("/api/v1/donors/me").with(donorToken(sub)).header("If-Match", "\"0\"")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"birthDate\":\"1990-05-05\",\"sex\":\"MALE\"}"))
+                        .header("traceparent", TRACEPARENT_WITH_THE_YEAR)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"birthDate\":\"" + BIRTH_DATE + "\",\"sex\":\"" + SEX + "\"}"))
                 .andExpect(status().isOk());
 
         JsonNode body = eventOf(queue.getName(), id);
@@ -55,7 +64,16 @@ class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
         List<Error> errors = registry.getSchema(DonorRegisteredSchemaContractIT.messageSchema(asyncApi, "ProfileCompleted"))
                 .validate(body);
         assertThat(errors).as("message %s", body).isEmpty();
-        assertThat(body.toString()).doesNotContain(sub.toString()).doesNotContain("1990", "MALE");
+        assertThat(body.get("traceparent").asString()).as("the envelope carries the trace of the request")
+                .contains("19901990199019901990199019901990");
+        // No personal data (LOPDP). The subject of the token is a UUID, searched in the whole message. The values of the
+        // profile are searched in the payload only, and whole: the envelope carries random hexadecimal ids (trace, span)
+        // and the payload a timestamp with nanoseconds, where four digits such as "1990" appear by chance.
+        assertThat(body.toString()).doesNotContain(sub.toString());
+        JsonNode payload = body.get("payload");
+        assertThat(payload.propertyNames()).as("fields of the payload").containsExactlyInAnyOrder(
+                "donorId", "completedAt", "completedFields");
+        assertThat(payload.toString()).as("payload %s", payload).doesNotContain(BIRTH_DATE, SEX);
     }
 
     /** The queue may also get the events of other tests still pending in the outbox. */
