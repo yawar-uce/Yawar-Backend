@@ -1,0 +1,232 @@
+package ec.yawar.inventory.application;
+
+import ec.yawar.inventory.application.port.out.BloodUnitRepository;
+import ec.yawar.inventory.application.port.out.InventoryEvents;
+import ec.yawar.inventory.application.port.out.ReservationRepository;
+import ec.yawar.inventory.domain.BloodType;
+import ec.yawar.inventory.domain.BloodUnit;
+import ec.yawar.inventory.domain.Component;
+import ec.yawar.inventory.domain.Reservation;
+import ec.yawar.inventory.domain.Reservation.InvalidReservationStateException;
+import ec.yawar.inventory.domain.Reservation.RejectionReason;
+import ec.yawar.inventory.domain.Reservation.ReleaseReason;
+import ec.yawar.inventory.domain.Reservation.Status;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The inventory side of the dispatch saga of ms-distribution (YAW-DOC-07 §7.3.3): reserve, release, confirm dispatch
+ * and confirm delivery. Each method is one local transaction that changes the units, the reservation and the outbox
+ * together (P4); there is no network call inside.
+ *
+ * <p><b>Reserve is FEFO, concurrent and all or nothing.</b> The units are taken with
+ * {@code SELECT … ORDER BY expires_at, id LIMIT :quantity FOR UPDATE SKIP LOCKED}: two reservations in parallel lock
+ * different rows without waiting for each other, and the fixed order means no deadlock. With fewer rows than asked
+ * for, nothing is changed and the reservation is stored as REJECTED. Units another reservation holds at that instant
+ * count as taken, so a rejection can be pessimistic by a few milliseconds; the saga may ask again. The {@code version}
+ * of every unit ({@code @Version}) is the second guard: a unit changed behind the lock's back fails the save and the
+ * whole transaction.
+ *
+ * <p><b>Every command is idempotent by reservation id</b>: a repeat finds the stored reservation and changes nothing.
+ * A release for an id never seen is remembered (tombstone), so that a reserve that arrives later is refused instead
+ * of holding units for a saga that already gave up.
+ */
+@Service
+public class ReservationService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReservationService.class);
+
+    /** What a reserve command asks for. {@code bankId} null = any site. */
+    public record ReserveRequest(UUID reservationId, UUID requestId, UUID bankId, BloodType bloodType,
+            Component component, int quantity) {
+
+        public static final int MAX_QUANTITY = 50;
+
+        public ReserveRequest {
+            Objects.requireNonNull(reservationId, "reservationId");
+            Objects.requireNonNull(requestId, "requestId");
+            Objects.requireNonNull(bloodType, "bloodType");
+            Objects.requireNonNull(component, "component");
+            if (quantity < 1 || quantity > MAX_QUANTITY) {
+                throw new IllegalArgumentException("quantity is between 1 and " + MAX_QUANTITY);
+            }
+        }
+    }
+
+    private final BloodUnitRepository units;
+    private final ReservationRepository reservations;
+    private final InventoryEvents events;
+    private final StockMonitor stock;
+    private final InventorySettings settings;
+    private final Clock clock;
+
+    public ReservationService(BloodUnitRepository units, ReservationRepository reservations, InventoryEvents events,
+            StockMonitor stock, InventorySettings settings, Clock clock) {
+        this.units = units;
+        this.reservations = reservations;
+        this.events = events;
+        this.stock = stock;
+        this.settings = settings;
+        this.clock = clock;
+    }
+
+    /** @return the reservation as decided now, or as it was stored by an earlier delivery of the same command */
+    @Transactional
+    public Reservation reserve(ReserveRequest request) {
+        Optional<Reservation> known = reservations.findByIdForUpdate(request.reservationId());
+        if (known.isPresent()) {
+            log.info("Reservation {} already decided ({}): the repeated reserve changes nothing",
+                    request.reservationId(), known.get().status());
+            return known.get();
+        }
+        Instant now = clock.instant();
+        List<BloodUnit> picked = units.lockAvailableFefo(request.bloodType(), request.component(), request.bankId(),
+                request.quantity(), now);
+        if (picked.size() < request.quantity()) {
+            Reservation rejected = reservations.insert(Reservation.rejected(request.reservationId(),
+                    request.requestId(), request.bankId(), request.bloodType(), request.component(),
+                    request.quantity(), RejectionReason.INSUFFICIENT_STOCK));
+            events.reservationRejected(rejected);
+            return rejected;
+        }
+        Reservation confirmed = reservations.insert(Reservation.confirmed(request.reservationId(),
+                request.requestId(), request.bankId(), request.bloodType(), request.component(), request.quantity(),
+                now.plus(settings.reservationTtl())));
+        List<BloodUnit> reserved = new ArrayList<>(picked.size());
+        List<StockKey> touched = new ArrayList<>(picked.size());
+        for (BloodUnit unit : picked) {
+            unit.reserve(confirmed.id(), now);
+            BloodUnit saved = units.save(unit);
+            reserved.add(saved);
+            StockKey.of(saved).ifPresent(touched::add);
+        }
+        events.unitsReserved(confirmed, reserved);
+        stock.evaluate(touched);
+        return confirmed;
+    }
+
+    /**
+     * Releases a confirmed reservation at the request of ms-distribution. Idempotent: already released or rejected
+     * changes nothing; an unknown id leaves a tombstone.
+     *
+     * @throws InvalidReservationStateException the units already left (DISPATCHED or DELIVERED)
+     */
+    @Transactional
+    public void release(UUID reservationId) {
+        Optional<Reservation> known = reservations.findByIdForUpdate(reservationId);
+        if (known.isEmpty()) {
+            reservations.insert(Reservation.tombstone(reservationId));
+            log.info("Release of the unknown reservation {} remembered: a later reserve will be refused",
+                    reservationId);
+            return;
+        }
+        doRelease(known.get(), ReleaseReason.REQUESTED);
+    }
+
+    /** A unit of the reservation was quarantined or discarded: the rest go back to AVAILABLE (all or nothing). */
+    @Transactional
+    public void releaseBecauseUnitBlocked(UUID reservationId) {
+        reservations.findByIdForUpdate(reservationId).ifPresent(r -> doRelease(r, ReleaseReason.UNIT_BLOCKED));
+    }
+
+    /** One batch of the time-to-live sweep; returns how many reservations it released. */
+    @Transactional
+    public int releaseExpired() {
+        List<Reservation> expired = reservations.lockExpired(clock.instant(), settings.batchSize());
+        for (Reservation reservation : expired) {
+            doRelease(reservation, ReleaseReason.EXPIRED);
+        }
+        return expired.size();
+    }
+
+    private void doRelease(Reservation reservation, ReleaseReason reason) {
+        switch (reservation.status()) {
+            case RELEASED, REJECTED -> log.debug("Reservation {} is {}: nothing to release", reservation.id(),
+                    reservation.status());
+            case CONFIRMED -> {
+                List<BloodUnit> held = units.lockByReservation(reservation.id());
+                List<UUID> freed = new ArrayList<>(held.size());
+                List<StockKey> touched = new ArrayList<>(held.size());
+                for (BloodUnit unit : held) {
+                    unit.releaseReservation();
+                    BloodUnit saved = units.save(unit);
+                    freed.add(saved.id());
+                    StockKey.of(saved).ifPresent(touched::add);
+                }
+                Reservation released = reservations.save(reservation.release());
+                events.reservationReleased(released, reason, freed);
+                stock.evaluate(touched);
+            }
+            default -> throw new InvalidReservationStateException(reservation.status(), Status.RELEASED);
+        }
+    }
+
+    /**
+     * RESERVED → IN_TRANSIT for every unit of the reservation. Idempotent once dispatched.
+     *
+     * @throws ReservationNotFoundException no such reservation
+     * @throws InvalidReservationStateException the reservation is rejected or released
+     */
+    @Transactional
+    public void confirmDispatch(UUID reservationId) {
+        Reservation reservation = reservations.findByIdForUpdate(reservationId)
+                .orElseThrow(ReservationNotFoundException::new);
+        if (reservation.status() == Status.DISPATCHED || reservation.status() == Status.DELIVERED) {
+            return;
+        }
+        Reservation dispatched = reservation.dispatch();
+        Instant now = clock.instant();
+        List<BloodUnit> held = units.lockByReservation(reservationId);
+        if (held.size() != reservation.quantity()) {
+            // Cannot happen while a blocked unit releases its reservation; refuse rather than ship a short order.
+            throw new InvalidReservationStateException(reservation.status(), Status.DISPATCHED);
+        }
+        List<UUID> ids = new ArrayList<>(held.size());
+        for (BloodUnit unit : held) {
+            unit.dispatch(now);
+            ids.add(units.save(unit).id());
+        }
+        events.dispatchConfirmed(reservations.save(dispatched), ids);
+    }
+
+    /**
+     * IN_TRANSIT → DELIVERED for every unit of the reservation. Idempotent once delivered.
+     *
+     * @throws ReservationNotFoundException no such reservation
+     * @throws InvalidReservationStateException the reservation was not dispatched
+     */
+    @Transactional
+    public void confirmDelivery(UUID reservationId) {
+        Reservation reservation = reservations.findByIdForUpdate(reservationId)
+                .orElseThrow(ReservationNotFoundException::new);
+        if (reservation.status() == Status.DELIVERED) {
+            return;
+        }
+        Reservation delivered = reservation.deliver();
+        List<UUID> ids = new ArrayList<>();
+        for (BloodUnit unit : units.lockByReservation(reservationId)) {
+            unit.deliver();
+            ids.add(units.save(unit).id());
+        }
+        events.unitsDelivered(reservations.save(delivered), ids);
+    }
+
+    /** A dispatch or delivery names a reservation this service never stored. */
+    public static class ReservationNotFoundException extends RuntimeException {
+
+        public static final String ERROR_CODE = "reservation-not-found";
+
+        public ReservationNotFoundException() {
+            super(ERROR_CODE);
+        }
+    }
+}
