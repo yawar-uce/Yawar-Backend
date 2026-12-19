@@ -27,6 +27,12 @@ import tools.jackson.databind.ObjectMapper;
 /** V-02: the published ProfileCompleted message validates against docs/asyncapi/ms-donors.yaml. */
 class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
 
+    /**
+     * A W3C trace context whose random hexadecimal ids happen to hold the digits of the birth year of this test. The
+     * envelope carries the trace id of the request, so the event of this test always holds "1990" outside the payload.
+     */
+    private static final String TRACEPARENT_WITH_THE_YEAR = "00-19901990199019901990199019901990-1990199019901990-01";
+
     @Autowired AmqpAdmin admin;
     @Autowired RabbitTemplate rabbit;
 
@@ -44,6 +50,7 @@ class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
         String id = JsonPath.read(mvc.perform(get("/api/v1/donors/me").with(donorToken(sub))).andReturn()
                 .getResponse().getContentAsString(), "$.id");
         mvc.perform(put("/api/v1/donors/me").with(donorToken(sub)).header("If-Match", "\"0\"")
+                        .header("traceparent", TRACEPARENT_WITH_THE_YEAR)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"birthDate\":\"1990-05-05\",\"sex\":\"MALE\"}"))
                 .andExpect(status().isOk());
 
@@ -55,6 +62,8 @@ class ProfileCompletedSchemaContractIT extends AbstractDonorsIT {
         List<Error> errors = registry.getSchema(DonorRegisteredSchemaContractIT.messageSchema(asyncApi, "ProfileCompleted"))
                 .validate(body);
         assertThat(errors).as("message %s", body).isEmpty();
+        assertThat(body.get("traceparent").asString()).as("the envelope carries the trace of the request")
+                .contains("19901990199019901990199019901990");
         assertThat(body.toString()).doesNotContain(sub.toString()).doesNotContain("1990", "MALE");
     }
 
