@@ -59,6 +59,10 @@ class DispatchSagaIT {
         awaitStatus(request, "DELIVERED");
         assertThat(statuses(units)).containsExactlyInAnyOrder("DELIVERED", "DELIVERED", "AVAILABLE");
         assertThat(timeline(request)).containsExactly("PENDING", "RESERVED", "DISPATCHED", "DELIVERED");
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(column("distribution_db",
+                "SELECT event_type FROM outbox WHERE aggregate_id = '" + request + "' AND published_at IS NOT NULL "
+                        + "ORDER BY aggregate_version")).containsExactly("distribution.request.created",
+                "distribution.request.reserved", "distribution.request.dispatched", "distribution.request.delivered"));
     }
 
     @Test

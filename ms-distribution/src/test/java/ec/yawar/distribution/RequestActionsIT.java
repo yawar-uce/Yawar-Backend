@@ -87,6 +87,6 @@ class RequestActionsIT extends AbstractDistributionIT {
         assertThatThrownBy(() -> requests.dispatch(request, 0)).isInstanceOf(InvalidRequestTransitionException.class);
         assertThatThrownBy(() -> requests.deliver(request, 0)).isInstanceOf(InvalidRequestTransitionException.class);
 
-        assertThat(jdbc.sql("SELECT count(*) FROM outbox").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox WHERE exchange = 'yawar.commands'").query(Long.class).single()).isZero();
     }
 }

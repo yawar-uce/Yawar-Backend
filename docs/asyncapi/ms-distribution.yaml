@@ -3,15 +3,15 @@ info:
   title: ms-distribution events and commands
   version: 0.1.0
   description: |-
-    Messages of ms-distribution on RabbitMQ (YAW-DOC-07 §8): the saga commands it sends to ms-inventory through the transactional outbox of yawar-platform, on the direct exchange `yawar.commands`, and the events of ms-inventory it consumes from the topic exchange `yawar.events`. Exchanges, routing keys and payloads are those of `docs/asyncapi/ms-inventory.yaml`, which owns them.
+    Messages of ms-distribution on RabbitMQ (YAW-DOC-07 §8): the saga commands it sends to ms-inventory through the transactional outbox of yawar-platform, on the direct exchange `yawar.commands`; the events about its requests (`distribution.request.*`), through the same outbox, on the topic exchange `yawar.events`; and the events of ms-inventory it consumes from that exchange. The commands and the events of ms-inventory are those of `docs/asyncapi/ms-inventory.yaml`, which owns them.
 
-    **Envelope.** Every message is the Yawar envelope; `payload` carries identifiers and product data only. **No personal data** travels in a message, and neither does the hospital.
+    **Envelope.** Every message is the Yawar envelope; `payload` carries identifiers and product data only. **No personal data** travels in a message: the events name the hospital (an institution) and never the person who acted; the commands name neither.
 
     **Headers.** AMQP headers `traceparent` (W3C trace context, when a trace is active) and `x-correlation-id`, the same values as the envelope; AMQP properties `message-id` (= `eventId`), `type` (= `eventType`), `app-id` (= `producer`), content type `application/json` and persistent delivery.
 
     **Idempotency.** Delivery is at least once and unordered. An event is processed once: its `eventId` is stored in the inbox, in the transaction of its effect. The commands carry a fresh `eventId` and the `reservationId`, which makes them idempotent in ms-inventory.
 
-    **Partition key.** The envelope `aggregateId`: the `reservationId` of a command.
+    **Partition key.** The envelope `aggregateId`: the `reservationId` of a command, the `requestId` of an event. `aggregateVersion` of an event is the version of the request, the one of its ETag: drop an event that is older than the last one seen.
 
     **Failures.** Queue `distribution.inventory-events` (quorum), with `.retry` (30 s) and `.dlq` after 5 attempts, or at once for a message that breaks its contract.
   x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED) and BaseConsumer (idempotent
@@ -219,6 +219,111 @@ channels:
     messages:
       CommandRejected:
         $ref: '#/components/messages/CommandRejected'
+  requestCreated:
+    address: distribution.request.created
+    description: 'A new request, stored as PENDING. A repeated create (same `Idempotency-Key`) publishes nothing.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestCreated:
+        $ref: '#/components/messages/RequestCreated'
+  requestReserved:
+    address: distribution.request.reserved
+    description: 'PENDING → RESERVED. It can be published again for the same request when its units were lost or the reservation ran out and new ones were reserved; the way back to PENDING is not an event.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestReserved:
+        $ref: '#/components/messages/RequestReserved'
+  requestDispatched:
+    address: distribution.request.dispatched
+    description: 'RESERVED → DISPATCHED. Also a CANCELLED or REJECTED request whose units had already left (`reason` UNITS_ALREADY_LEFT, and `unitIds` empty: they are in `inventory.dispatch.confirmed` of the same `reservationId`).'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestDispatched:
+        $ref: '#/components/messages/RequestDispatched'
+  requestDelivered:
+    address: distribution.request.delivered
+    description: 'DISPATCHED → DELIVERED.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestDelivered:
+        $ref: '#/components/messages/RequestDelivered'
+  requestRejected:
+    address: distribution.request.rejected
+    description: 'PENDING or RESERVED → REJECTED: there is not enough stock (INSUFFICIENT_STOCK) or ms-inventory did not answer in time (SAGA_TIMEOUT).'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestRejected:
+        $ref: '#/components/messages/RequestRejected'
+  requestCancelled:
+    address: distribution.request.cancelled
+    description: 'PENDING or RESERVED → CANCELLED. Its units go back to the stock.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestCancelled:
+        $ref: '#/components/messages/RequestCancelled'
+  requestFailed:
+    address: distribution.request.failed
+    description: 'Any open status → FAILED: the attempts ran out, or ms-inventory refused a step that cannot be repeated.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      RequestFailed:
+        $ref: '#/components/messages/RequestFailed'
 operations:
   publishReserveUnits:
     action: send
@@ -304,6 +409,55 @@ operations:
       $ref: '#/channels/commandRejected'
     messages:
     - $ref: '#/channels/commandRejected/messages/CommandRejected'
+  publishRequestCreated:
+    action: send
+    summary: Publish distribution.request.created
+    channel:
+      $ref: '#/channels/requestCreated'
+    messages:
+    - $ref: '#/channels/requestCreated/messages/RequestCreated'
+  publishRequestReserved:
+    action: send
+    summary: Publish distribution.request.reserved
+    channel:
+      $ref: '#/channels/requestReserved'
+    messages:
+    - $ref: '#/channels/requestReserved/messages/RequestReserved'
+  publishRequestDispatched:
+    action: send
+    summary: Publish distribution.request.dispatched
+    channel:
+      $ref: '#/channels/requestDispatched'
+    messages:
+    - $ref: '#/channels/requestDispatched/messages/RequestDispatched'
+  publishRequestDelivered:
+    action: send
+    summary: Publish distribution.request.delivered
+    channel:
+      $ref: '#/channels/requestDelivered'
+    messages:
+    - $ref: '#/channels/requestDelivered/messages/RequestDelivered'
+  publishRequestRejected:
+    action: send
+    summary: Publish distribution.request.rejected
+    channel:
+      $ref: '#/channels/requestRejected'
+    messages:
+    - $ref: '#/channels/requestRejected/messages/RequestRejected'
+  publishRequestCancelled:
+    action: send
+    summary: Publish distribution.request.cancelled
+    channel:
+      $ref: '#/channels/requestCancelled'
+    messages:
+    - $ref: '#/channels/requestCancelled/messages/RequestCancelled'
+  publishRequestFailed:
+    action: send
+    summary: Publish distribution.request.failed
+    channel:
+      $ref: '#/channels/requestFailed'
+    messages:
+    - $ref: '#/channels/requestFailed/messages/RequestFailed'
 components:
   messageTraits:
     YawarMessage:
@@ -562,6 +716,146 @@ components:
               const: ms-inventory
             payload:
               $ref: '#/components/schemas/CommandRejected'
+    RequestCreated:
+      name: RequestCreated
+      title: Request created
+      summary: 'A hospital asked for units, or logistics did on its behalf. The request is PENDING.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.created
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestCreated'
+    RequestReserved:
+      name: RequestReserved
+      title: Request reserved
+      summary: 'The request has its units, held until `reservedUntil`.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.reserved
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestReserved'
+    RequestDispatched:
+      name: RequestDispatched
+      title: Request dispatched
+      summary: 'The units are on their way to the hospital.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.dispatched
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestDispatched'
+    RequestDelivered:
+      name: RequestDelivered
+      title: Request delivered
+      summary: 'The hospital received the units.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.delivered
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestDelivered'
+    RequestRejected:
+      name: RequestRejected
+      title: Request rejected
+      summary: 'The request cannot be served.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.rejected
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestClosed'
+    RequestCancelled:
+      name: RequestCancelled
+      title: Request cancelled
+      summary: 'The hospital gave up its request.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.cancelled
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestClosed'
+    RequestFailed:
+      name: RequestFailed
+      title: Request failed
+      summary: 'The service could not finish the request; staff must look at it.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (requestId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: distribution.request.failed
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/RequestClosed'
   schemas:
     Envelope:
       type: object
@@ -588,8 +882,8 @@ components:
           description: Routing key of the event or command.
         aggregateId:
           type: string
-          description: 'Partition and ordering key: the unit id (`inventory.unit.*`) or the reservation id (reservation
-            events and every command).'
+          description: 'Partition and ordering key: the request id (`distribution.request.*`), the unit id (`inventory.unit.*`)
+            or the reservation id (reservation events and every command).'
         aggregateVersion:
           type: integer
           minimum: 0
@@ -1002,6 +1296,230 @@ components:
           - invalid-unit-transition
           - reservation-not-found
           - invalid-reservation-state
+    RequestCreated:
+      type: object
+      description: Payload of distribution.request.created.
+      required:
+      - requestId
+      - hospitalCode
+      - bloodType
+      - component
+      - quantity
+      - priority
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        hospitalCode:
+          type: string
+          description: 'The hospital: the claim `site` of its users, e.g. `quito-hcam`. An institution, not a person.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        priority:
+          type: string
+          enum:
+          - ROUTINE
+          - URGENT
+          - EMERGENCY
+    RequestReserved:
+      type: object
+      description: Payload of distribution.request.reserved.
+      required:
+      - requestId
+      - hospitalCode
+      - bloodType
+      - component
+      - quantity
+      - priority
+      - reservationId
+      - reservedUntil
+      - unitIds
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        hospitalCode:
+          type: string
+          description: 'The hospital: the claim `site` of its users, e.g. `quito-hcam`. An institution, not a person.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        priority:
+          type: string
+          enum:
+          - ROUTINE
+          - URGENT
+          - EMERGENCY
+        reservationId:
+          type: string
+          format: uuid
+          description: The reservation of ms-inventory that holds the units.
+        reservedUntil:
+          type: string
+          format: date-time
+          description: Until when ms-inventory holds the units.
+        unitIds:
+          type: array
+          description: The units of the request (ids of ms-inventory).
+          items:
+            type: string
+            format: uuid
+    RequestDispatched:
+      type: object
+      description: Payload of distribution.request.dispatched.
+      required:
+      - requestId
+      - hospitalCode
+      - bloodType
+      - component
+      - quantity
+      - priority
+      - reservationId
+      - unitIds
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        hospitalCode:
+          type: string
+          description: 'The hospital: the claim `site` of its users, e.g. `quito-hcam`. An institution, not a person.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        priority:
+          type: string
+          enum:
+          - ROUTINE
+          - URGENT
+          - EMERGENCY
+        reservationId:
+          type: string
+          format: uuid
+          description: The reservation of ms-inventory that holds the units.
+        unitIds:
+          type: array
+          description: The units of the request (ids of ms-inventory).
+          items:
+            type: string
+            format: uuid
+        reason:
+          type:
+          - string
+          - 'null'
+          description: UNITS_ALREADY_LEFT when the request had been closed; null for a normal dispatch.
+          enum:
+          - UNITS_ALREADY_LEFT
+          - null
+    RequestDelivered:
+      type: object
+      description: Payload of distribution.request.delivered.
+      required:
+      - requestId
+      - hospitalCode
+      - bloodType
+      - component
+      - quantity
+      - priority
+      - reservationId
+      - unitIds
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        hospitalCode:
+          type: string
+          description: 'The hospital: the claim `site` of its users, e.g. `quito-hcam`. An institution, not a person.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        priority:
+          type: string
+          enum:
+          - ROUTINE
+          - URGENT
+          - EMERGENCY
+        reservationId:
+          type: string
+          format: uuid
+          description: The reservation of ms-inventory that holds the units.
+        unitIds:
+          type: array
+          description: The units of the request (ids of ms-inventory).
+          items:
+            type: string
+            format: uuid
+    RequestClosed:
+      type: object
+      description: 'Payload of distribution.request.rejected, .cancelled and .failed.'
+      required:
+      - requestId
+      - hospitalCode
+      - bloodType
+      - component
+      - quantity
+      - priority
+      - reason
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        hospitalCode:
+          type: string
+          description: 'The hospital: the claim `site` of its users, e.g. `quito-hcam`. An institution, not a person.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        priority:
+          type: string
+          enum:
+          - ROUTINE
+          - URGENT
+          - EMERGENCY
+        reservationId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The reservation of the last attempt; null when none was asked for.
+        reason:
+          type: string
+          description: Why, as in the history of the request. New values may be added.
+          enum:
+          - INSUFFICIENT_STOCK
+          - SAGA_TIMEOUT
+          - CANCELLED_BY_HOSPITAL
+          - RELEASED_BEFORE_RESERVED
+          - UNIT_BLOCKED
+          - UNIT_DISCARDED
+          - UNIT_NOT_ELIGIBLE
+          - RESERVATION_NOT_FOUND
+          - INVALID_RESERVATION_STATE
     ReserveUnits:
       type: object
       description: Payload of the command inventory.reserve. A payload that does not fit is dead-lettered at once (there
