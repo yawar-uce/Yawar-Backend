@@ -63,21 +63,21 @@ public class InventoryAnswers {
     @Transactional
     public void unitLost(UUID reservationId, StatusReason reason) {
         apply(reservationId, (request, now) -> request.unitsLost(reservationId, reason, true,
-                settings.maxAttempts(), now));
+                settings.retries(), now));
     }
 
     /** ms-inventory released the reservation by itself: there is nothing left to release. */
     @Transactional
     public void reservationReleased(UUID reservationId, StatusReason reason) {
         apply(reservationId, (request, now) -> request.unitsLost(reservationId, reason, false,
-                settings.maxAttempts(), now));
+                settings.retries(), now));
     }
 
     @Transactional
     public void commandRefused(SagaCommand.Type command, UUID reservationId, RejectionCode code) {
         log.warn("ms-inventory refused {} of the reservation {}: {}", command.routingKey(), reservationId, code);
         apply(reservationId, (request, now) -> request.commandRefused(command, reservationId, code,
-                settings.maxAttempts(), now));
+                settings.retries(), now));
     }
 
     private void apply(UUID reservationId, BiPredicate<DistributionRequest, Instant> answer) {

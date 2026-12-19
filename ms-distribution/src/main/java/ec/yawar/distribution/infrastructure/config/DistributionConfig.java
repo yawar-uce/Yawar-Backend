@@ -1,6 +1,7 @@
 package ec.yawar.distribution.infrastructure.config;
 
 import ec.yawar.distribution.application.DistributionSettings;
+import ec.yawar.distribution.domain.RetryLimits;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,8 +24,10 @@ class DistributionConfig {
             @Value("${yawar.distribution.dispatcher.max-in-flight:5}") int maxInFlight,
             @Value("${yawar.distribution.dispatcher.aging-step:15m}") Duration agingStep,
             @Value("${yawar.distribution.saga.max-attempts:3}") int maxAttempts,
+            @Value("${yawar.distribution.saga.max-expiries:4}") int maxExpiries,
             @Value("${yawar.distribution.saga.timeout:5m}") Duration sagaTimeout,
             @Value("${yawar.distribution.saga.batch-size:100}") int batchSize) {
-        return new DistributionSettings(maxInFlight, agingStep, maxAttempts, sagaTimeout, batchSize);
+        return new DistributionSettings(maxInFlight, agingStep, new RetryLimits(maxAttempts, maxExpiries), sagaTimeout,
+                batchSize);
     }
 }
