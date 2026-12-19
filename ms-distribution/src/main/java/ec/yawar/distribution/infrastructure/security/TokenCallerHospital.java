@@ -1,5 +1,6 @@
 package ec.yawar.distribution.infrastructure.security;
 
+import ec.yawar.distribution.application.HospitalCodeRequiredException;
 import ec.yawar.distribution.application.HospitalSiteException;
 import ec.yawar.distribution.application.HospitalSiteException.Cause;
 import ec.yawar.distribution.application.port.out.CallerHospital;
@@ -19,7 +20,8 @@ import org.springframework.stereotype.Component;
 class TokenCallerHospital implements CallerHospital {
 
     static final String CLAIM = "site";
-    private static final Set<String> STAFF = Set.of("ROLE_logistics", "ROLE_administrator", "ROLE_auditor");
+    private static final String LOGISTICS = "ROLE_logistics";
+    private static final Set<String> STAFF = Set.of(LOGISTICS, "ROLE_administrator", "ROLE_auditor");
 
     @Override
     public HospitalCode required() {
@@ -32,11 +34,27 @@ class TokenCallerHospital implements CallerHospital {
         }
     }
 
+    /** Only logistics may name a hospital: the other roles of the staff see every request, but register none. */
+    @Override
+    public HospitalCode orderingFor(Optional<HospitalCode> named) {
+        if (hasAny(Set.of(LOGISTICS))) {
+            return named.orElseThrow(HospitalCodeRequiredException::new);
+        }
+        HospitalCode own = required();
+        if (named.isPresent() && !named.get().equals(own)) {
+            throw new HospitalSiteException(Cause.NOT_ALLOWED);
+        }
+        return own;
+    }
+
     @Override
     public Optional<HospitalCode> restriction() {
-        boolean staff = token().stream().flatMap(token -> token.getAuthorities().stream())
-                .anyMatch(authority -> STAFF.contains(authority.getAuthority()));
-        return staff ? Optional.empty() : Optional.of(required());
+        return hasAny(STAFF) ? Optional.empty() : Optional.of(required());
+    }
+
+    private static boolean hasAny(Set<String> authorities) {
+        return token().stream().flatMap(token -> token.getAuthorities().stream())
+                .anyMatch(authority -> authorities.contains(authority.getAuthority()));
     }
 
     private static Optional<JwtAuthenticationToken> token() {

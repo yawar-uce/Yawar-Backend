@@ -1,10 +1,11 @@
 package ec.yawar.distribution.application;
 
-/** The caller has the role hospital, but the token does not say which hospital in a form that can be used. */
+/** A hospital user cannot act: the token does not name its hospital in a usable form, or the body names another. */
 public class HospitalSiteException extends RuntimeException {
 
     public enum Cause {
-        MISSING("hospital-site-missing"), INVALID("hospital-site-invalid");
+        MISSING("hospital-site-missing"), INVALID("hospital-site-invalid"),
+        NOT_ALLOWED("hospital-not-allowed");
 
         private final String code;
 

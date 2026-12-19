@@ -36,7 +36,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Blood requests: the hospital creates, cancels and follows its own; logistics dispatches and confirms the delivery.
+ * Blood requests: the hospital creates, cancels and follows its own; logistics dispatches, confirms the delivery and
+ * can register a request on behalf of a hospital.
  * Roles are enforced by SecurityConfig; which hospital the caller belongs to is only ever asked to
  * {@link CallerHospital}. Writes answer before ms-inventory does, so they need {@code If-Match} and return 202.
  */
@@ -64,11 +65,11 @@ class RequestController {
     }
 
     @PostMapping
-    @Operation(operationId = "createRequest", summary = "Ask for blood units (hospital)",
-            description = "Role: hospital. The request is stored as PENDING for the hospital of the caller and its "
-                    + "units are reserved in the background, by priority. `Idempotency-Key` is required: a repeat "
-                    + "with the same key and the same body returns the stored request (202 again); the same key with "
-                    + "another body answers 422 `idempotency-key-reused`.")
+    @Operation(operationId = "createRequest", summary = "Ask for blood units (hospital, or logistics on its behalf)",
+            description = "Roles: hospital, logistics. The request is stored as PENDING for the hospital of the "
+                    + "caller, or for the `hospitalCode` that logistics names, and its units are reserved in the "
+                    + "background, by priority. `Idempotency-Key` is required: a repeat with the same key and the "
+                    + "same body returns the stored request (202 again); the same key with another body answers 422 `idempotency-key-reused`.")
     @ApiResponse(responseCode = "202", description = "Accepted; `pendingStep` is null while it waits its turn",
             headers = {@Header(name = HttpHeaders.LOCATION, description = "Path of the request",
                     schema = @Schema(type = "string")),
@@ -79,8 +80,8 @@ class RequestController {
             + "`invalid-request` (`fields` names the member)",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
     @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body", content = @Content)
-    @ApiResponse(responseCode = "403", description = "Without the role (empty body), `hospital-site-missing` or "
-            + "`hospital-site-invalid`",
+    @ApiResponse(responseCode = "403", description = "Without the role (empty body), `hospital-site-missing`, "
+            + "`hospital-site-invalid` or `hospital-not-allowed`",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
     @ApiResponse(responseCode = "409", description = "`concurrent-change`: nothing was saved, repeat with the same key",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
@@ -93,7 +94,7 @@ class RequestController {
                             pattern = "^[A-Za-z0-9._:-]{8,64}$"))
             @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody CreateRequest body) {
-        HospitalCode hospital = caller.required();
+        HospitalCode hospital = caller.orderingFor(body.hospital());
         requireValidKey(idempotencyKey);
         DistributionRequest request = requests.create(body.toOrder(), hospital, idempotencyKey);
         return ResponseEntity.accepted().location(URI.create(BASE + "/" + request.id()))
