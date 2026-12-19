@@ -47,7 +47,7 @@ info:
 
     **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last
     path segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be
-    shown as they are. Codes of this service: `invalid-request` (400, with `fields`), `idempotency-key-required` and
+    shown as they are. Codes of this service: `invalid-request` (400, with `fields` and sometimes `code`), `idempotency-key-required` and
     `idempotency-key-invalid` (400), `hospital-site-missing`, `hospital-site-invalid` and `hospital-not-allowed` (403),
     `request-not-found` (404), `invalid-request-transition` (409, with `from` and `to`), `saga-step-in-progress` (409, with `pendingStep`),
     `concurrent-change` (409, repeat the request), `stale-request` (412), `idempotency-key-reused` (422) and
@@ -138,11 +138,20 @@ paths:
         "400":
           description: >-
             `idempotency-key-required` (header missing or blank), `idempotency-key-invalid` (not 8 to 64 characters of
-            letters, digits and `. _ : -`) or `invalid-request` (`fields` names the member)
+            letters, digits and `. _ : -`) or `invalid-request` (`fields` names the member). When logistics names a
+            hospital that is not registered, `code` is `unknown-hospital`
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: Ese hospital no está registrado. Revisa el código.
+                instance: /api/v1/requests
+                fields: [hospitalCode]
+                code: unknown-hospital
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -578,7 +587,9 @@ components:
           pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
           description: >-
             Hospital that needs the units, in the format of the claim `site`, e.g. `quito-hcam`. Required for
-            logistics (400 `invalid-request` without it). A hospital leaves it out; only its own code is accepted
+            logistics (400 `invalid-request` without it), who can only name a registered hospital: a list in the
+            configuration, by default `quito-hcam` and `guayaquil-htmc`, until the catalogue of hospitals exists
+            (RF-24). With another one the 400 has `code` `unknown-hospital`. A hospital leaves it out; only its own code is accepted
         bloodType:
           $ref: "#/components/schemas/BloodType"
         component:
@@ -824,6 +835,9 @@ components:
           description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
           items:
             type: string
+        code:
+          type: string
+          description: "`invalid-request` only, when there is a more precise reason: `unknown-hospital`"
         from:
           type: string
           description: "`invalid-request-transition` only: the current status of the request"
