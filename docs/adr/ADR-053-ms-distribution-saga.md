@@ -20,8 +20,9 @@ rejection codes with the compensation it expects. Three questions were open:
 Each command goes to the outbox in the transaction of the change. An answer counts only when it names the current
 reservation; every attempt uses a new one. The compensations follow the table of ms-inventory code by code. Units that are
 lost are reserved again up to a configurable number of attempts (3); then the request is FAILED, visible to logistics. A
-reservation that ran out (30 minutes, ms-inventory) is nobody's failure: it is asked again and gives its attempt back. The
-answers of the API mark the reservations with less than 5 minutes left.
+reservation that ran out (30 minutes, ms-inventory) is nobody's failure: it is asked again and gives its attempt back. But
+after 4 in a row (configurable) without a dispatch nobody attends the request: it is FAILED with `RESERVATION_ABANDONED` and
+released. The answers of the API mark the reservations with less than 5 minutes left.
 
 The saga is orchestrated by ms-distribution, as in YAW-DOC-07: it keeps the state and sends every command, and ms-inventory
 only answers. The table `saga` of that document is folded into `distribution_request`, because there is exactly one saga per
@@ -44,12 +45,15 @@ Keycloak fills `site` from the attribute `physicalDeliveryOfficeName` of the Act
 will use the same criterion.
 
 Logistics can register a request on behalf of a hospital (RF-25): only that role names `hospitalCode` in the body, in the
-format of `site`, and the history keeps who did it. A hospital that names another one gets 403 `hospital-not-allowed`.
+format of `site`, and the history keeps who did it. A hospital that names another one gets 403 `hospital-not-allowed`. While there is no catalogue of hospitals (RF-24), the code must be in a list
+of the configuration (`yawar.distribution.hospitals`); otherwise 400 `invalid-request` with the code `unknown-hospital`. The
+catalogue will replace the list behind the port `KnownHospitals`.
 
 ### 5. Every status change is an event
 `distribution.request.created`, `.reserved`, `.dispatched`, `.delivered`, `.rejected`, `.cancelled` and `.failed` go to
 `yawar.events` through the outbox, in the transaction of the change. They carry the hospital (an institution) and the
-reason, never the person who acted. Going back to PENDING is internal to the saga and is not published.
+reason, never the person who acted. Going back to PENDING is internal to the saga and is not published, so
+`.reserved` can be repeated for a request: consumers deduplicate it by (`requestId`, `reservationId`).
 
 ## Alternatives
 - **Priority queue of RabbitMQ (`x-max-priority`)**: discarded. The queue belongs to ms-inventory, which needs a quorum queue
@@ -67,11 +71,17 @@ reason, never the person who acted. Going back to PENDING is internal to the sag
 - (+) No unit stays held by a request that was given up, also when ms-inventory was down meanwhile (`DispatchSagaIT`).
 - (−) At most 5 reservations in flight limits the throughput. It is configurable.
 - (−) Up to 500 ms are added to every request.
-- (−) A RESERVED request that nobody dispatches or cancels is reserved again every 30 minutes without end, and its units are
-  not free for others. The mark of the last 5 minutes makes it visible; nothing closes it.
-- (−) There is no catalogue of hospitals yet (RF-24): a wrong code typed by logistics in a valid format is accepted.
+- (−) A request that nobody attends keeps its units from others for up to 4 reservations (about two hours) before it is
+  FAILED. The hospital has to ask again.
+- (−) A new hospital needs a change of the configuration until the catalogue exists (RF-24).
 - (−) Hospital accounts that do not come from the Active Directory have no `site` and cannot work until an administrator adds
   it. Renaming a site separates the hospital from its earlier requests.
-- Open: YAW-DOC-07 (§7.3.4, §8.4) lists RequestCreated, RequestDispatched and RequestUnfulfilled. RequestRejected,
-  RequestCancelled and RequestFailed replace the last one; the document has to be updated. No service consumes these events
-  yet: until one does, the relay logs them as sent without a subscriber.
+- Open: no service consumes the events of the requests yet; until one does, the relay logs them as sent without a subscriber.
+
+## Documents to update
+The Word files are not changed by this ADR.
+
+| Document | Section | Change |
+|---|---|---|
+| YAW-DOC-07 | §7.3.4 (ms-distribution, published events) | RequestUnfulfilled → RequestRejected, RequestCancelled and RequestFailed; RequestFailed includes the reason `RESERVATION_ABANDONED` |
+| YAW-DOC-07 | §8.4 (event catalogue) | The same three events instead of RequestUnfulfilled, with `RESERVATION_ABANDONED` among the reasons of RequestFailed |
