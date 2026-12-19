@@ -4,6 +4,7 @@ import ec.yawar.distribution.application.HospitalCodeRequiredException;
 import ec.yawar.distribution.application.HospitalSiteException;
 import ec.yawar.distribution.application.RequestNotFoundException;
 import ec.yawar.distribution.application.StaleRequestVersionException;
+import ec.yawar.distribution.application.UnknownHospitalException;
 import ec.yawar.distribution.domain.IdempotencyKeyReusedException;
 import ec.yawar.distribution.domain.InvalidRequestTransitionException;
 import ec.yawar.distribution.domain.StepInProgressException;
@@ -61,6 +62,16 @@ class ProblemExceptionHandler {
     ProblemDetail hospitalCodeRequired(HospitalCodeRequiredException e) {
         ProblemDetail problem = invalidRequest();
         problem.setProperty("fields", List.of("hospitalCode"));
+        return problem;
+    }
+
+    /** An {@code invalid-request} like the others, with the precise reason in {@code code}. */
+    @ExceptionHandler(UnknownHospitalException.class)
+    ProblemDetail unknownHospital(UnknownHospitalException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setDetail("Ese hospital no está registrado. Revisa el código.");
+        problem.setProperty("fields", List.of("hospitalCode"));
+        problem.setProperty("code", UnknownHospitalException.ERROR_CODE);
         return problem;
     }
 
@@ -133,7 +144,7 @@ class ProblemExceptionHandler {
         return problem;
     }
 
-    /** A missing If-Match (428) or a bad Idempotency-Key (400): the controller already built its problem, this only renders it. */
+    /** A missing If-Match (428) or a bad Idempotency-Key (400): the controller built the problem, this renders it. */
     @ExceptionHandler(ErrorResponseException.class)
     ResponseEntity<ProblemDetail> errorResponse(ErrorResponseException e) {
         return ResponseEntity.status(e.getStatusCode()).contentType(MediaType.APPLICATION_PROBLEM_JSON)

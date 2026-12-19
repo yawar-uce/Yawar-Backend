@@ -2,6 +2,7 @@ package ec.yawar.distribution.application.port.out;
 
 import ec.yawar.distribution.application.HospitalCodeRequiredException;
 import ec.yawar.distribution.application.HospitalSiteException;
+import ec.yawar.distribution.application.UnknownHospitalException;
 import ec.yawar.distribution.domain.HospitalCode;
 import java.util.Optional;
 
@@ -16,6 +17,7 @@ public interface CallerHospital {
      *
      * @param named the hospital in the body, if any
      * @throws HospitalCodeRequiredException logistics did not name one
+     * @throws UnknownHospitalException logistics named a hospital that is not registered
      * @throws HospitalSiteException the token names no usable hospital, or the caller named another one
      */
     HospitalCode orderingFor(Optional<HospitalCode> named);
