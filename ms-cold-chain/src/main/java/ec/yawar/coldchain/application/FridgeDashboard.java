@@ -58,12 +58,13 @@ public interface FridgeDashboard {
     }
 
     /**
+     * @param demo            the flag of its fridge: true when it is of a demonstration (YAW-333)
      * @param endedAt         null while it is open
      * @param exceededAt      when it exceeded the allowed time (units quarantined), null while it has not
      * @param durationSeconds from the start to the end, or to the time of the query while it is open
      */
     record ExcursionItem(UUID id, ExcursionStatus status, Instant startedAt, Instant endedAt,
-            boolean exceededAllowedTime, Instant exceededAt, long durationSeconds) {
+            boolean exceededAllowedTime, Instant exceededAt, long durationSeconds, boolean demo) {
     }
 
     record ExcursionPage(List<ExcursionItem> items, int page, int size, long total) {
