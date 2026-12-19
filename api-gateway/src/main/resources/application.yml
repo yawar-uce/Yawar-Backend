@@ -71,6 +71,18 @@ spring:
                     name: ms-inventory
                     fallbackUri: forward:/fallback/ms-inventory
                     statusCodes: 502,503,504
+            # ms-distribution (YAW-346): the requests of the hospitals, path unchanged like the other services. Own
+            # circuit; the default bulkhead. The fallback is a plain 503, never a stale status of a request.
+            - id: ms-distribution
+              uri: lb://ms-distribution
+              predicates:
+                - Path=/api/v1/requests/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-distribution
+                    fallbackUri: forward:/fallback/ms-distribution
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain
