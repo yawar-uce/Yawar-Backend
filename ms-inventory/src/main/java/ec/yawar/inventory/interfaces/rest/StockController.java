@@ -34,7 +34,8 @@ class StockController {
     @Operation(operationId = "getStock", summary = "Available stock by bank, blood type and component",
             description = "Roles: hospital, logistics, administrator, auditor, agent. Counts of AVAILABLE units "
                     + "that have not expired, grouped by bank, blood type and component. Every filter is optional. "
-                    + "It never returns units: this is the only inventory operation a hospital may call.")
+                    + "It never returns units: this is the only inventory operation a hospital may call. "
+                    + "`critical` tells whether a line is below the minimum stock of its bank and blood type.")
     @ApiResponse(responseCode = "200", description = "The stock",
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                     schema = @Schema(implementation = StockResponse.class)))

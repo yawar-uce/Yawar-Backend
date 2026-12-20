@@ -99,6 +99,40 @@ class StockAndThresholdsApiIT extends AbstractInventoryIT {
     }
 
     @Test
+    void everyStockLineTellsAHospitalWhetherItIsBelowItsMinimum() throws Exception {
+        defaultMinimum(2);
+        // O_NEG needs 3 in Quito and 1 everywhere else: the rule of the bank wins over the rule of the type.
+        jdbc.sql("INSERT INTO stock_threshold (bank_id, blood_type, minimum) VALUES (?, 'O_NEG', 3)").param(QUITO)
+                .update();
+        jdbc.sql("INSERT INTO stock_threshold (bank_id, blood_type, minimum) VALUES (NULL, 'O_NEG', 1)").update();
+        available(BloodType.O_NEG, Component.RBC, QUITO, 9);
+        available(BloodType.O_NEG, Component.RBC, QUITO, 9);     // 2 < 3: critical
+        available(BloodType.O_NEG, Component.RBC, CUENCA, 9);    // 1 = 1: at the minimum, not critical
+        available(BloodType.A_POS, Component.PLASMA, QUITO, 9);  // 1 < 2 (default): critical
+        available(BloodType.B_POS, Component.RBC, QUITO, 9);
+        available(BloodType.B_POS, Component.RBC, QUITO, 9);     // 2 = 2 (default): not critical
+        // An expired unit does not count towards the minimum either.
+        unit(UnitStatus.AVAILABLE, BloodType.A_POS, Component.PLASMA, QUITO, NOW.minusSeconds(1), null);
+
+        mvc.perform(get(STOCK).with(hospital()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(4)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG' && @.bankId=='" + QUITO + "')].critical",
+                        contains(true)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='O_NEG' && @.bankId=='" + CUENCA + "')].critical",
+                        contains(false)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='A_POS')].critical", contains(true)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='B_POS')].critical", contains(false)))
+                // What the front already reads is still there.
+                .andExpect(jsonPath("$.items[?(@.bloodType=='B_POS')].available", contains(2)))
+                .andExpect(jsonPath("$.items[?(@.bloodType=='B_POS')].earliestExpiry",
+                        contains(NOW.plus(Duration.ofDays(9)).toString())));
+        // Reading the stock is a query: it raises no alert and publishes nothing.
+        assertThat(jdbc.sql("SELECT count(*) FROM stock_alert").query(Long.class).single()).isZero();
+        assertThat(outboxCount("inventory.stock.critical")).isZero();
+    }
+
+    @Test
     void stockCanBeFilteredAndAMalformedFilterIs400() throws Exception {
         available(BloodType.O_POS, Component.RBC, QUITO, 9);
         available(BloodType.O_POS, Component.RBC, CUENCA, 9);
