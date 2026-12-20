@@ -64,7 +64,7 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/api/v1/stock")
                         .hasAnyRole("hospital", "logistics", "administrator", "auditor", "agent")
                         .pathMatchers(HttpMethod.GET, "/api/v1/stock/summary", "/api/v1/units", "/api/v1/units/*",
-                                "/api/v1/thresholds")
+                                "/api/v1/units/*/history", "/api/v1/thresholds")
                         .hasAnyRole("logistics", "administrator", "auditor")
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/units/*/state").hasRole("logistics")
                         .pathMatchers(HttpMethod.POST, "/api/v1/units/*/release").hasRole("logistics")
