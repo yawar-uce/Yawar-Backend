@@ -451,9 +451,11 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         Envelope release = simple("inventory.release", reservation);
         Envelope reserve = reserve(reservation, BloodType.B_NEG, Component.RBC, 1);
 
+        // Two sends keep their order only on one channel, and the template may use two: the reserve leaves once the
+        // release has been handled, so that it really arrives after it.
         publish(COMMANDS, release);
-        publish(COMMANDS, reserve);
         awaitSettled(release);
+        publish(COMMANDS, reserve);
         awaitSettled(reserve);
 
         assertThat(unitStatus(unit)).isEqualTo("AVAILABLE");
