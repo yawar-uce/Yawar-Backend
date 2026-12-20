@@ -1,6 +1,8 @@
 package ec.yawar.inventory.domain;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -11,6 +13,10 @@ import java.util.UUID;
  *
  * <p>{@code version} is the optimistic-lock version as stored; the repository returns the unit with the new version
  * after a save, and that number is the {@code aggregateVersion} of the events and the ETag of the API.
+ *
+ * <p>Every change of state is remembered as a {@link UnitStatusChange} until the unit is stored: the store writes
+ * {@link #pendingChanges()} to the history of the unit together with the unit itself, so no path that changes the state
+ * can skip the history.
  *
  * <p>{@code donorId} is kept for traceability only: it is never published together with the blood type and never
  * leaves through the REST API (blood type of a person is health data, LOPDP).
@@ -34,6 +40,7 @@ public final class BloodUnit {
     private UUID reservationId;
     private DiscardReason discardReason;
     private String discardNote;
+    private final List<UnitStatusChange> pendingChanges = new ArrayList<>();
 
     private BloodUnit(UUID id, UUID donationId, UUID donorId, BloodType bloodType, Component component,
             Instant collectedAt, Instant expiresAt, UnitStatus status, UUID bankId, UUID fridgeId, UUID reservationId,
@@ -68,8 +75,10 @@ public final class BloodUnit {
     public static BloodUnit collect(UUID id, UUID donationId, UUID donorId, Component component, Instant collectedAt,
             UUID bankId) {
         Objects.requireNonNull(component, "component");
-        return new BloodUnit(id, donationId, donorId, null, component, collectedAt, component.expiresAt(collectedAt),
-                UnitStatus.QUARANTINE, bankId, null, null, null, null, 0);
+        BloodUnit unit = new BloodUnit(id, donationId, donorId, null, component, collectedAt,
+                component.expiresAt(collectedAt), UnitStatus.QUARANTINE, bankId, null, null, null, null, 0);
+        unit.pendingChanges.add(new UnitStatusChange(null, UnitStatus.QUARANTINE, null, null));
+        return unit;
     }
 
     /** A unit as stored; for the persistence adapter only. */
@@ -102,7 +111,7 @@ public final class BloodUnit {
         if (storedInFridge != null) {
             this.fridgeId = storedInFridge;
         }
-        this.status = UnitStatus.AVAILABLE;
+        become(UnitStatus.AVAILABLE);
     }
 
     /** AVAILABLE → RESERVED for one reservation. An expired unit is never reserved (RN-06). */
@@ -111,7 +120,7 @@ public final class BloodUnit {
         requireTransition(UnitStatus.RESERVED);
         requireNotExpired(now);
         this.reservationId = reservation;
-        this.status = UnitStatus.RESERVED;
+        become(UnitStatus.RESERVED);
     }
 
     /** RESERVED → AVAILABLE: the reservation was released (compensation or time to live). */
@@ -120,20 +129,20 @@ public final class BloodUnit {
             throw new InvalidUnitTransitionException(status, UnitStatus.AVAILABLE);
         }
         this.reservationId = null;
-        this.status = UnitStatus.AVAILABLE;
+        become(UnitStatus.AVAILABLE);
     }
 
     /** RESERVED → IN_TRANSIT: the unit left for the hospital. */
     public void dispatch(Instant now) {
         requireTransition(UnitStatus.IN_TRANSIT);
         requireNotExpired(now);
-        this.status = UnitStatus.IN_TRANSIT;
+        become(UnitStatus.IN_TRANSIT);
     }
 
     /** IN_TRANSIT → DELIVERED: the hospital received it. Final. */
     public void deliver() {
         requireTransition(UnitStatus.DELIVERED);
-        this.status = UnitStatus.DELIVERED;
+        become(UnitStatus.DELIVERED);
     }
 
     /**
@@ -143,7 +152,7 @@ public final class BloodUnit {
     public void quarantine() {
         requireTransition(UnitStatus.QUARANTINE);
         this.reservationId = null;
-        this.status = UnitStatus.QUARANTINE;
+        become(UnitStatus.QUARANTINE);
     }
 
     /**
@@ -162,7 +171,7 @@ public final class BloodUnit {
         this.reservationId = null;
         this.discardReason = reason;
         this.discardNote = note == null || note.isBlank() ? null : note.strip();
-        this.status = UnitStatus.DISCARDED;
+        become(UnitStatus.DISCARDED);
     }
 
     /** The expiry job: a unit past its expiry is discarded with reason EXPIRED (RF-21). */
@@ -175,6 +184,14 @@ public final class BloodUnit {
 
     public boolean isExpired(Instant now) {
         return !expiresAt.isAfter(Objects.requireNonNull(now, "now"));
+    }
+
+    /** The one place where the status changes: the change is remembered for the history of the unit. */
+    private void become(UnitStatus target) {
+        boolean discarded = target == UnitStatus.DISCARDED;
+        pendingChanges.add(new UnitStatusChange(status, target, discarded ? discardReason : null,
+                discarded ? discardNote : null));
+        this.status = target;
     }
 
     private void requireTransition(UnitStatus target) {
@@ -250,7 +267,15 @@ public final class BloodUnit {
         return version;
     }
 
-    /** The same unit with the version the store gave it after a save. */
+    /** The changes of state made since the unit was created or loaded, oldest first; not stored yet. */
+    public List<UnitStatusChange> pendingChanges() {
+        return List.copyOf(pendingChanges);
+    }
+
+    /**
+     * The same unit with the version the store gave it after a save. Its pending changes are gone: the store wrote
+     * them with the unit.
+     */
     public BloodUnit withVersion(long storedVersion) {
         return new BloodUnit(id, donationId, donorId, bloodType, component, collectedAt, expiresAt, status, bankId,
                 fridgeId, reservationId, discardReason, discardNote, storedVersion);

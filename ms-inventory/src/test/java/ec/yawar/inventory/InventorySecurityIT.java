@@ -69,12 +69,29 @@ class InventorySecurityIT extends AbstractInventoryIT {
     }
 
     @Test
+    void theHistoryOfAUnitIsForLogisticsAdministratorsAndAuditorsOnly() throws Exception {
+        UUID unit = available(BloodType.O_POS, Component.RBC, BANK, 5);
+
+        assertOnly(Set.of("logistics", "administrator", "auditor"), () -> get("/api/v1/units/" + unit + "/history"));
+
+        // Allowed means answered, not just let through; and nobody writes to the history over REST.
+        for (String role : List.of("logistics", "administrator", "auditor")) {
+            mvc.perform(get("/api/v1/units/" + unit + "/history").with(role(role))).andExpect(status().isOk());
+        }
+        for (String role : ALL_ROLES) {
+            mvc.perform(post("/api/v1/units/" + unit + "/history").with(role(role)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
     void aHospitalSeesNoUnitNotEvenByGuessingItsId() throws Exception {
         UUID unit = available(BloodType.O_POS, Component.RBC, BANK, 5);
 
         mvc.perform(get("/api/v1/units/" + unit).with(hospital())).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/units").with(hospital()).param("bankId", BANK.toString()))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/units/" + unit + "/history").with(hospital())).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/stock/summary").with(hospital())).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/stock").with(hospital())).andExpect(status().isOk());
     }
@@ -125,7 +142,7 @@ class InventorySecurityIT extends AbstractInventoryIT {
         for (String role : ALL_ROLES) {
             mvc.perform(get("/api/v1/reservations").with(role(role))).andExpect(status().isForbidden());
             mvc.perform(post("/api/v1/units").with(role(role))).andExpect(status().isForbidden());
-            mvc.perform(get("/api/v1/units/" + UUID.randomUUID() + "/history").with(role(role)))
+            mvc.perform(get("/api/v1/units/" + UUID.randomUUID() + "/reservations").with(role(role)))
                     .andExpect(status().isForbidden());
         }
     }

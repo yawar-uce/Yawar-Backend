@@ -279,6 +279,7 @@ Through the API Gateway, same paths (no prefix stripped). Full contract with sch
 | `GET /api/v1/stock/summary?bankId` | logistics, administrator, auditor |
 | `GET /api/v1/units?bloodType&component&status&bankId&expiringWithinDays&page&size` | logistics, administrator, auditor |
 | `GET /api/v1/units/{id}` | logistics, administrator, auditor |
+| `GET /api/v1/units/{id}/history?page&size` | logistics, administrator, auditor |
 | `PATCH /api/v1/units/{id}/state` (`If-Match`) | logistics |
 | `POST /api/v1/units/{id}/release` (`If-Match`) | logistics |
 | `GET /api/v1/thresholds` | logistics, administrator, auditor |
@@ -318,7 +319,9 @@ and in the message envelope. Probes: `/health/live`, `/health/ready` (database a
 (RD-01): the local container (`deploy/local`, which stands in for RDS), the in-cluster PostgreSQL, or RDS
 (`deploy/helm/yawar`, Job `rds-bootstrap`; login from the Secret `ms-inventory-secrets`). Flyway
 (`src/main/resources/db/migration`) runs at startup with the role of the service: tables `blood_unit`, `reservation`,
-`stock_alert`, `threshold_config`, `stock_threshold`, plus `outbox` and `inbox` of `yawar-platform`.
+`stock_alert`, `threshold_config`, `stock_threshold`, `unit_status_history` (V2: one row per change of state of a
+unit, written with the unit in the same transaction; `actor` is the user id of the staff member or `system`), plus
+`outbox` and `inbox` of `yawar-platform`.
 
 ## Run and build
 

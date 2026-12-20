@@ -17,6 +17,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * GET   /api/v1/stock              hospital, logistics, administrator, auditor, agent   (aggregate only)
  * GET   /api/v1/stock/summary      logistics, administrator, auditor
  * GET   /api/v1/units, /units/{id} logistics, administrator, auditor
+ * GET   /api/v1/units/{id}/history logistics, administrator, auditor
  * PATCH /api/v1/units/{id}/state   logistics
  * POST  /api/v1/units/{id}/release logistics
  * GET   /api/v1/thresholds         logistics, administrator, auditor
@@ -46,6 +47,7 @@ class SecurityConfig {
                         .hasAnyRole("hospital", "logistics", "administrator", "auditor", "agent")
                         .requestMatchers(HttpMethod.GET, "/api/v1/stock/summary").hasAnyRole(STAFF_READERS)
                         .requestMatchers(HttpMethod.GET, "/api/v1/units", "/api/v1/units/*").hasAnyRole(STAFF_READERS)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/units/*/history").hasAnyRole(STAFF_READERS)
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/units/*/state").hasRole("logistics")
                         .requestMatchers(HttpMethod.POST, "/api/v1/units/*/release").hasRole("logistics")
                         .requestMatchers(HttpMethod.GET, "/api/v1/thresholds").hasAnyRole(STAFF_READERS)

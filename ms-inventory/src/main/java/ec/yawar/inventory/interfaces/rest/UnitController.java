@@ -100,6 +100,30 @@ class UnitController {
         return respond(queries.unit(id));
     }
 
+    @GetMapping("/{id}/history")
+    @Operation(operationId = "getUnitHistory", summary = "Every change of state of one unit",
+            description = "Roles: logistics, administrator, auditor. One entry per change of state, oldest first: "
+                    + "from which status to which, who did it and when. The entry of a discard carries its reason "
+                    + "and note, so its `at` is the date of the discard.")
+    @ApiResponse(responseCode = "200", description = "One page of the history",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = UnitHistoryResponse.class)))
+    @ApiResponse(responseCode = "400", description = "`invalid-request`: the id is not a UUID, or page or size is "
+            + "out of range; `fields` names it",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body", content = @Content)
+    @ApiResponse(responseCode = "403", description = "The token has none of the roles; empty body",
+            content = @Content)
+    @ApiResponse(responseCode = "404", description = "`unit-not-found`",
+            content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
+    UnitHistoryResponse history(@PathVariable UUID id,
+            @Parameter(description = "Page number, from 0") @RequestParam(defaultValue = "0") @Min(0) @Max(10000)
+            int page,
+            @Parameter(description = "Entries per page, 1 to 50") @RequestParam(defaultValue = "50") @Min(1)
+            @Max(InventoryQueryService.MAX_PAGE_SIZE) int size) {
+        return UnitHistoryResponse.from(id, queries.unitHistory(id, page, size));
+    }
+
     @PatchMapping("/{id}/state")
     @Operation(operationId = "changeUnitState", summary = "Quarantine or discard a unit (logistics)",
             description = "Role: logistics. QUARANTINE blocks an AVAILABLE or RESERVED unit; DISCARDED discards a "
