@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,8 +66,10 @@ class InventoryQueryServiceTest {
 
         List<StockLevel> levels = service.stock(QUITO, BloodType.O_NEG, Component.RBC);
 
-        assertThat(levels).containsExactly(new StockLevel(belowBankRule, true), new StockLevel(atTypeRule, false),
-                new StockLevel(belowDefault, true), new StockLevel(atDefault, false));
+        // The order is the one of the stock (bank, blood type, component), not the one of the rules.
+        assertThat(levels).containsExactlyInAnyOrder(new StockLevel(belowBankRule, true),
+                new StockLevel(atTypeRule, false), new StockLevel(belowDefault, true),
+                new StockLevel(atDefault, false));
     }
 
     @Test
@@ -78,6 +81,28 @@ class InventoryQueryServiceTest {
 
         // No alert raised or cleared, nothing counted again: the query does not act on what it sees.
         verify(stock).loadThresholds();
+        verify(stock).knownKeys();
         verifyNoMoreInteractions(stock);
+    }
+
+    @Test
+    void aKnownStockWithoutAvailableUnitsIsAddedWithZeroOnlyWhileItIsCriticalAndAskedFor() {
+        StockLine counted = line(QUITO, BloodType.O_NEG, 4);
+        when(queries.stock(QUITO, null, Component.RBC, NOW)).thenReturn(List.of(counted));
+        when(stock.loadThresholds()).thenReturn(new StockThresholds(2, List.of(
+                new StockThresholds.Rule(null, BloodType.AB_NEG, 0)), 1));
+        when(stock.knownKeys()).thenReturn(Set.of(
+                new StockKey(QUITO, BloodType.O_NEG, Component.RBC),       // counted already: not twice
+                new StockKey(QUITO, BloodType.A_POS, Component.RBC),       // ran out, minimum 2: listed
+                new StockKey(QUITO, BloodType.AB_NEG, Component.RBC),      // ran out, minimum 0: absent
+                new StockKey(CUENCA, BloodType.A_POS, Component.RBC),      // another bank than the one asked for
+                new StockKey(QUITO, BloodType.B_POS, Component.PLASMA)));  // another component
+
+        List<StockLevel> levels = service.stock(QUITO, null, Component.RBC);
+
+        // Sorted like the query: bank, then blood type, then component.
+        assertThat(levels).containsExactly(
+                new StockLevel(new StockLine(QUITO, BloodType.A_POS, Component.RBC, 0, null), true),
+                new StockLevel(counted, false));
     }
 }

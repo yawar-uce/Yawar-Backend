@@ -15,8 +15,9 @@ import java.util.UUID;
 record StockResponse(
         @Schema(description = "Instant the counts were taken", requiredMode = RequiredMode.REQUIRED)
         Instant generatedAt,
-        @Schema(description = "One line per bank, blood type and component that has available units; a combination "
-                + "without stock is absent", requiredMode = RequiredMode.REQUIRED) List<Item> items) {
+        @Schema(description = "One line per bank, blood type and component that has available units, plus one line "
+                + "with `available` 0 for every combination that ran out and has a minimum above 0",
+                requiredMode = RequiredMode.REQUIRED) List<Item> items) {
 
     @Schema(name = "StockItem")
     record Item(
@@ -25,8 +26,8 @@ record StockResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) Component component,
             @Schema(description = "AVAILABLE units that have not expired", requiredMode = RequiredMode.REQUIRED)
             long available,
-            @Schema(description = "Expiry of the available unit that expires first",
-                    requiredMode = RequiredMode.REQUIRED) Instant earliestExpiry,
+            @Schema(description = "Expiry of the available unit that expires first; null when `available` is 0",
+                    requiredMode = RequiredMode.REQUIRED, nullable = true) Instant earliestExpiry,
             @Schema(description = "True when `available` is below the minimum stock of this bank and blood type",
                     requiredMode = RequiredMode.REQUIRED) boolean critical) {
     }
