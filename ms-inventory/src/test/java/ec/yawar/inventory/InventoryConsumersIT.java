@@ -452,11 +452,12 @@ class InventoryConsumersIT extends AbstractInventoryIT {
         Envelope reserve = reserve(reservation, BloodType.B_NEG, Component.RBC, 1);
 
         // Two sends keep their order only on one channel, and the template may use two: the reserve leaves once the
-        // release has been handled, so that it really arrives after it.
+        // release has been handled, so that it really arrives after it. Both are consumed, so their inbox rows are
+        // awaited: a dead letter left by another test must not end the wait early.
         publish(COMMANDS, release);
-        awaitSettled(release);
+        awaitInbox(release);
         publish(COMMANDS, reserve);
-        awaitSettled(reserve);
+        awaitInbox(reserve);
 
         assertThat(unitStatus(unit)).isEqualTo("AVAILABLE");
         List<JsonNode> rejections = rejectionsOf(reservation);
