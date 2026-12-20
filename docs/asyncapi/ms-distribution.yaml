@@ -1,0 +1,1046 @@
+asyncapi: 3.1.0
+info:
+  title: ms-distribution events and commands
+  version: 0.1.0
+  description: |-
+    Messages of ms-distribution on RabbitMQ (YAW-DOC-07 §8): the saga commands it sends to ms-inventory through the transactional outbox of yawar-platform, on the direct exchange `yawar.commands`, and the events of ms-inventory it consumes from the topic exchange `yawar.events`. Exchanges, routing keys and payloads are those of `docs/asyncapi/ms-inventory.yaml`, which owns them.
+
+    **Envelope.** Every message is the Yawar envelope; `payload` carries identifiers and product data only. **No personal data** travels in a message, and neither does the hospital.
+
+    **Headers.** AMQP headers `traceparent` (W3C trace context, when a trace is active) and `x-correlation-id`, the same values as the envelope; AMQP properties `message-id` (= `eventId`), `type` (= `eventType`), `app-id` (= `producer`), content type `application/json` and persistent delivery.
+
+    **Idempotency.** Delivery is at least once and unordered. An event is processed once: its `eventId` is stored in the inbox, in the transaction of its effect. The commands carry a fresh `eventId` and the `reservationId`, which makes them idempotent in ms-inventory.
+
+    **Partition key.** The envelope `aggregateId`: the `reservationId` of a command.
+
+    **Failures.** Queue `distribution.inventory-events` (quorum), with `.retry` (30 s) and `.dlq` after 5 attempts, or at once for a message that breaks its contract.
+  x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED) and BaseConsumer (idempotent
+    inbox)
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  reserveUnits:
+    address: inventory.reserve
+    description: 'Sent by the priority dispatcher for a PENDING request: EMERGENCY, URGENT, ROUTINE, then by age, with a
+      request going up one level every few minutes of waiting and at most a configured number of reservations without an
+      answer. Every attempt uses a new `reservationId`. `bankId` is not sent: units of any bank. Answer: `inventory.units.reserved`,
+      `inventory.reservation.rejected` or `inventory.command.rejected`. The saga timeout counts from the moment this command
+      left the outbox.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ReserveUnits:
+        $ref: '#/components/messages/ReserveUnits'
+  releaseReservation:
+    address: inventory.release
+    description: 'Compensation: the hospital cancelled, there was no answer in time, a reserved unit was blocked or discarded,
+      or the dispatch was refused. The units go back to the stock; harmless when nothing is held.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ReleaseReservation:
+        $ref: '#/components/messages/ReleaseReservation'
+  confirmDispatch:
+    address: inventory.dispatch
+    description: 'Sent when logistics dispatch a RESERVED request. Answer: `inventory.dispatch.confirmed` or `inventory.command.rejected`.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ConfirmDispatch:
+        $ref: '#/components/messages/ConfirmDispatch'
+  confirmDelivery:
+    address: inventory.deliver
+    description: 'Sent when logistics confirm the delivery of a DISPATCHED request. Answer: `inventory.units.delivered`
+      or `inventory.command.rejected`.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ConfirmDelivery:
+        $ref: '#/components/messages/ConfirmDelivery'
+  unitsReserved:
+    address: inventory.units.reserved
+    description: PENDING → RESERVED, with its units and until when they are held. An event about a reservation that is no
+      longer the one of the request changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      UnitsReserved:
+        $ref: '#/components/messages/UnitsReserved'
+  reservationRejected:
+    address: inventory.reservation.rejected
+    description: PENDING → REJECTED with the reason INSUFFICIENT_STOCK. An event about a reservation that is no longer the
+      one of the request changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ReservationRejected:
+        $ref: '#/components/messages/ReservationRejected'
+  reservationReleased:
+    address: inventory.reservation.released
+    description: 'REQUESTED: nothing (the answer to our own release). EXPIRED (not dispatched in time) and UNIT_BLOCKED:
+      RESERVED → PENDING and a new reservation, or FAILED when the attempts ran out. An event about a reservation that is
+      no longer the one of the request changes nothing.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ReservationReleased:
+        $ref: '#/components/messages/ReservationReleased'
+  unitBlocked:
+    address: inventory.unit.blocked
+    description: 'When `reservationId` is the one of a RESERVED request: `inventory.release`, then RESERVED → PENDING and
+      a new reservation, or FAILED when the attempts ran out. Ignored when the unit was not reserved. An event about a reservation
+      that is no longer the one of the request changes nothing.'
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      UnitBlocked:
+        $ref: '#/components/messages/UnitBlocked'
+  unitDiscarded:
+    address: inventory.unit.discarded
+    description: The same as `inventory.unit.blocked`. An event about a reservation that is no longer the one of the request
+      changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      UnitDiscarded:
+        $ref: '#/components/messages/UnitDiscarded'
+  dispatchConfirmed:
+    address: inventory.dispatch.confirmed
+    description: RESERVED → DISPATCHED. A CANCELLED request whose units had already left also goes to DISPATCHED. An event
+      about a reservation that is no longer the one of the request changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DispatchConfirmed:
+        $ref: '#/components/messages/DispatchConfirmed'
+  unitsDelivered:
+    address: inventory.units.delivered
+    description: DISPATCHED → DELIVERED. An event about a reservation that is no longer the one of the request changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      UnitsDelivered:
+        $ref: '#/components/messages/UnitsDelivered'
+  commandRejected:
+    address: inventory.command.rejected
+    description: The compensation of the table `x-rejections` of the payload, for each `code` and command (`ms-distribution/README.md`
+      → "Saga"). An event about a reservation that is no longer the one of the request changes nothing.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      CommandRejected:
+        $ref: '#/components/messages/CommandRejected'
+operations:
+  publishReserveUnits:
+    action: send
+    summary: Send the command inventory.reserve to ms-inventory
+    channel:
+      $ref: '#/channels/reserveUnits'
+    messages:
+    - $ref: '#/channels/reserveUnits/messages/ReserveUnits'
+  publishReleaseReservation:
+    action: send
+    summary: Send the command inventory.release to ms-inventory
+    channel:
+      $ref: '#/channels/releaseReservation'
+    messages:
+    - $ref: '#/channels/releaseReservation/messages/ReleaseReservation'
+  publishConfirmDispatch:
+    action: send
+    summary: Send the command inventory.dispatch to ms-inventory
+    channel:
+      $ref: '#/channels/confirmDispatch'
+    messages:
+    - $ref: '#/channels/confirmDispatch/messages/ConfirmDispatch'
+  publishConfirmDelivery:
+    action: send
+    summary: Send the command inventory.deliver to ms-inventory
+    channel:
+      $ref: '#/channels/confirmDelivery'
+    messages:
+    - $ref: '#/channels/confirmDelivery/messages/ConfirmDelivery'
+  receiveUnitsReserved:
+    action: receive
+    summary: Consume inventory.units.reserved of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/unitsReserved'
+    messages:
+    - $ref: '#/channels/unitsReserved/messages/UnitsReserved'
+  receiveReservationRejected:
+    action: receive
+    summary: Consume inventory.reservation.rejected of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/reservationRejected'
+    messages:
+    - $ref: '#/channels/reservationRejected/messages/ReservationRejected'
+  receiveReservationReleased:
+    action: receive
+    summary: Consume inventory.reservation.released of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/reservationReleased'
+    messages:
+    - $ref: '#/channels/reservationReleased/messages/ReservationReleased'
+  receiveUnitBlocked:
+    action: receive
+    summary: Consume inventory.unit.blocked of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/unitBlocked'
+    messages:
+    - $ref: '#/channels/unitBlocked/messages/UnitBlocked'
+  receiveUnitDiscarded:
+    action: receive
+    summary: Consume inventory.unit.discarded of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/unitDiscarded'
+    messages:
+    - $ref: '#/channels/unitDiscarded/messages/UnitDiscarded'
+  receiveDispatchConfirmed:
+    action: receive
+    summary: Consume inventory.dispatch.confirmed of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/dispatchConfirmed'
+    messages:
+    - $ref: '#/channels/dispatchConfirmed/messages/DispatchConfirmed'
+  receiveUnitsDelivered:
+    action: receive
+    summary: Consume inventory.units.delivered of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/unitsDelivered'
+    messages:
+    - $ref: '#/channels/unitsDelivered/messages/UnitsDelivered'
+  receiveCommandRejected:
+    action: receive
+    summary: Consume inventory.command.rejected of ms-inventory (queue distribution.inventory-events)
+    channel:
+      $ref: '#/channels/commandRejected'
+    messages:
+    - $ref: '#/channels/commandRejected/messages/CommandRejected'
+components:
+  messageTraits:
+    YawarMessage:
+      headers:
+        type: object
+        properties:
+          traceparent:
+            type: string
+            description: W3C trace context of the producing span; absent when no trace is active. The consumer continues
+              the trace from it.
+          x-correlation-id:
+            type: string
+            description: Id of the originating request, the same as the envelope `correlationId`.
+      correlationId:
+        description: Id of the originating request, kept across services.
+        location: $message.header#/x-correlation-id
+      x-idempotency-key: eventId (AMQP property message-id)
+  messages:
+    ReserveUnits:
+      name: ReserveUnits
+      title: Reserve units
+      summary: Reserve `quantity` units of a blood type and component, FEFO, all or nothing.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.reserve
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/ReserveUnits'
+    ReleaseReservation:
+      name: ReleaseReservation
+      title: Release reservation
+      summary: Release a reservation (compensation of the saga).
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.release
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/ReservationCommand'
+    ConfirmDispatch:
+      name: ConfirmDispatch
+      title: Confirm dispatch
+      summary: The units of a CONFIRMED reservation left for the hospital.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.dispatch
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/ReservationCommand'
+    ConfirmDelivery:
+      name: ConfirmDelivery
+      title: Confirm delivery
+      summary: The hospital received the units of a DISPATCHED reservation.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.deliver
+            producer:
+              const: ms-distribution
+            payload:
+              $ref: '#/components/schemas/ReservationCommand'
+    UnitsReserved:
+      name: UnitsReserved
+      title: Units reserved (reservation confirmed)
+      summary: 'Answer to `inventory.reserve`: the reservation is CONFIRMED with exactly `quantity` units.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.units.reserved
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/UnitsReserved'
+    ReservationRejected:
+      name: ReservationRejected
+      title: Reservation rejected (reservation failed)
+      summary: 'Answer to `inventory.reserve`: not enough available units; nothing was reserved.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.reservation.rejected
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/ReservationRejected'
+    ReservationReleased:
+      name: ReservationReleased
+      title: Reservation released
+      summary: A CONFIRMED reservation was released; its units are AVAILABLE again.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.reservation.released
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/ReservationReleased'
+    UnitBlocked:
+      name: UnitBlocked
+      title: Unit blocked
+      summary: An AVAILABLE or RESERVED unit went back to QUARANTINE.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (unitId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.unit.blocked
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/UnitBlocked'
+    UnitDiscarded:
+      name: UnitDiscarded
+      title: Unit discarded
+      summary: A unit was discarded by logistics or by a cold-chain excursion.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (unitId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.unit.discarded
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/UnitDiscarded'
+    DispatchConfirmed:
+      name: DispatchConfirmed
+      title: Dispatch confirmed
+      summary: 'Answer to `inventory.dispatch`: the units of the reservation are IN_TRANSIT.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.dispatch.confirmed
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/DispatchConfirmed'
+    UnitsDelivered:
+      name: UnitsDelivered
+      title: Units delivered
+      summary: 'Answer to `inventory.deliver`: the units of the reservation are DELIVERED.'
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.units.delivered
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/UnitsDelivered'
+    CommandRejected:
+      name: CommandRejected
+      title: Command rejected
+      summary: A saga command broke a business rule; nothing changed.
+      x-status: implemented
+      contentType: application/json
+      x-partition-key: aggregateId (reservationId)
+      traits:
+      - $ref: '#/components/messageTraits/YawarMessage'
+      payload:
+        allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            eventType:
+              const: inventory.command.rejected
+            producer:
+              const: ms-inventory
+            payload:
+              $ref: '#/components/schemas/CommandRejected'
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required:
+      - eventId
+      - eventType
+      - aggregateId
+      - aggregateVersion
+      - occurredAt
+      - schemaVersion
+      - correlationId
+      - producer
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: 'Unique id of the message and its idempotency key: consumers deduplicate with it (inbox). Also the
+            AMQP property `message-id`.'
+        eventType:
+          type: string
+          description: Routing key of the event or command.
+        aggregateId:
+          type: string
+          description: 'Partition and ordering key: the unit id (`inventory.unit.*`) or the reservation id (reservation
+            events and every command).'
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: Version of the aggregate after the change; consumers drop an older event of the same `aggregateId`.
+            Commands may send 0.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type:
+          - string
+          - 'null'
+          description: Id of the message or request that caused this one.
+        traceparent:
+          type:
+          - string
+          - 'null'
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service.
+        payload:
+          type: object
+    BloodType:
+      type: string
+      description: ABO group and Rh factor of a unit (product data).
+      enum:
+      - O_NEG
+      - O_POS
+      - A_NEG
+      - A_POS
+      - B_NEG
+      - B_POS
+      - AB_NEG
+      - AB_POS
+    Component:
+      type: string
+      enum:
+      - WHOLE_BLOOD
+      - RBC
+      - PLASMA
+      - PLATELETS
+      description: 'Shelf life from collection: WHOLE_BLOOD 35 days, RBC 42, PLASMA 365, PLATELETS 5.'
+    UnitBlocked:
+      type: object
+      description: Payload of inventory.unit.blocked.
+      required:
+      - unitId
+      - bankId
+      - component
+      - cause
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        bankId:
+          type: string
+          format: uuid
+          description: Site that holds the unit (the donation point id).
+        bloodType:
+          type:
+          - string
+          - 'null'
+          enum:
+          - O_NEG
+          - O_POS
+          - A_NEG
+          - A_POS
+          - B_NEG
+          - B_POS
+          - AB_NEG
+          - AB_POS
+          - null
+        component:
+          $ref: '#/components/schemas/Component'
+        cause:
+          type: string
+          enum:
+          - COLD_CHAIN_EXCURSION
+          - MANUAL
+        fridgeId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Fridge that keeps the unit, if recorded.
+        excursionId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The excursion of ms-cold-chain that caused it, if any.
+        reservationId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The reservation the unit was taken from, if it was RESERVED.
+    UnitDiscarded:
+      type: object
+      description: Payload of inventory.unit.discarded.
+      required:
+      - unitId
+      - bankId
+      - component
+      - reason
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        bankId:
+          type: string
+          format: uuid
+          description: Site that holds the unit (the donation point id).
+        bloodType:
+          type:
+          - string
+          - 'null'
+          enum:
+          - O_NEG
+          - O_POS
+          - A_NEG
+          - A_POS
+          - B_NEG
+          - B_POS
+          - AB_NEG
+          - AB_POS
+          - null
+        component:
+          $ref: '#/components/schemas/Component'
+        reason:
+          type: string
+          enum:
+          - COLD_CHAIN_BREACH
+          - DAMAGED
+          - CONTAMINATED
+          - FAILED_SCREENING
+          - OTHER
+        excursionId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The excursion of ms-cold-chain that caused it, if any.
+        reservationId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: The reservation the unit was taken from, if it was RESERVED.
+    ReservedUnit:
+      type: object
+      required:
+      - unitId
+      - bankId
+      - expiresAt
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        bankId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+          description: Expiry of the unit.
+        fridgeId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Fridge that keeps the unit, if recorded.
+    UnitsReserved:
+      type: object
+      description: Payload of inventory.units.reserved.
+      required:
+      - reservationId
+      - requestId
+      - bloodType
+      - component
+      - quantity
+      - expiresAt
+      - units
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+          description: The hospital request of ms-distribution, as sent in the command.
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        expiresAt:
+          type: string
+          format: date-time
+          description: Until when the units are held for this reservation.
+        units:
+          type: array
+          description: Exactly `quantity` units, the one that expires first first.
+          items:
+            $ref: '#/components/schemas/ReservedUnit'
+    ReservationRejected:
+      type: object
+      description: Payload of inventory.reservation.rejected.
+      required:
+      - reservationId
+      - requestId
+      - bloodType
+      - component
+      - quantity
+      - reason
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        reason:
+          type: string
+          enum:
+          - INSUFFICIENT_STOCK
+    ReservationReleased:
+      type: object
+      description: Payload of inventory.reservation.released.
+      required:
+      - reservationId
+      - requestId
+      - reason
+      - unitIds
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum:
+          - REQUESTED
+          - EXPIRED
+          - UNIT_BLOCKED
+        unitIds:
+          type: array
+          description: The units that went back to AVAILABLE.
+          items:
+            type: string
+            format: uuid
+    DispatchConfirmed:
+      type: object
+      description: Payload of inventory.dispatch.confirmed.
+      required:
+      - reservationId
+      - requestId
+      - unitIds
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        unitIds:
+          type: array
+          description: The units now IN_TRANSIT.
+          items:
+            type: string
+            format: uuid
+    UnitsDelivered:
+      type: object
+      description: Payload of inventory.units.delivered.
+      required:
+      - reservationId
+      - requestId
+      - unitIds
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        unitIds:
+          type: array
+          description: The units now DELIVERED.
+          items:
+            type: string
+            format: uuid
+    CommandRejected:
+      type: object
+      description: 'Payload of inventory.command.rejected. `x-rejections` is the complete table of what this service publishes:
+        each `code`, its `reason`, the commands it answers, its cause and the compensation expected from ms-distribution.
+        Nothing changed in ms-inventory in any of them.'
+      x-rejections:
+      - code: released-before-reserved
+        reason: RELEASED_BEFORE_RESERVED
+        commands:
+        - inventory.reserve
+        cause: 'The release of the same `reservationId` arrived before its reserve: the saga had already given up.'
+        compensation: 'None in inventory: no unit is held. Close the saga as cancelled; to try again, reserve with a new
+          `reservationId`.'
+      - code: unit-expired
+        reason: UNIT_NOT_ELIGIBLE
+        commands:
+        - inventory.reserve
+        - inventory.dispatch
+        cause: A unit that was picked (reserve) or is held (dispatch) is past its expiry.
+        compensation: 'Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: the units are still
+          held; send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve
+          again with a new `reservationId` or fail the request.'
+      - code: invalid-unit-transition
+        reason: UNIT_NOT_ELIGIBLE
+        commands:
+        - inventory.reserve
+        - inventory.release
+        - inventory.dispatch
+        - inventory.deliver
+        cause: 'A unit is not in the status the command needs: not AVAILABLE (reserve), not RESERVED (release, dispatch)
+          or not IN_TRANSIT (deliver).'
+        compensation: 'Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: send `inventory.release`
+          for the reservation (harmless when it is already released or rejected) and reserve again. Release or deliver:
+          nothing changed and a retry will not help; stop the saga and raise it for staff.'
+      - code: reservation-not-found
+        reason: RESERVATION_NOT_FOUND
+        commands:
+        - inventory.dispatch
+        - inventory.deliver
+        cause: The command names a reservation this service never stored.
+        compensation: 'None in inventory: nothing is held and no release is needed. Fail the step and start again from a
+          reserve with a new `reservationId`.'
+      - code: invalid-reservation-state
+        reason: INVALID_RESERVATION_STATE
+        commands:
+        - inventory.release
+        - inventory.dispatch
+        - inventory.deliver
+        cause: 'The reservation is not in the state the command needs: already DISPATCHED or DELIVERED (release); REJECTED,
+          RELEASED or short of units (dispatch); not DISPATCHED (deliver).'
+        compensation: 'Release: the units already left, so the reservation cannot be undone; go on to the delivery. Dispatch:
+          send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve
+          again with a new `reservationId` or fail the request. Deliver: send `inventory.dispatch` first when the reservation
+          is CONFIRMED; otherwise fail the request.'
+      required:
+      - commandType
+      - reservationId
+      - reason
+      - code
+      properties:
+        commandType:
+          type: string
+          description: Routing key of the refused command.
+          enum:
+          - inventory.reserve
+          - inventory.release
+          - inventory.dispatch
+          - inventory.deliver
+        reservationId:
+          type: string
+          format: uuid
+          description: The reservation the command named.
+        requestId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: 'The hospital request: from the command (reserve) or from the stored reservation; null when the reservation
+            is unknown.'
+        reason:
+          type: string
+          description: 'RESERVATION_NOT_FOUND: dispatch or deliver of an unknown reservation. INVALID_RESERVATION_STATE:
+            the reservation is not in the state the command needs (release, dispatch or deliver). RELEASED_BEFORE_RESERVED:
+            a reserve whose release had already arrived. UNIT_NOT_ELIGIBLE: a unit of the reservation (or, for a reserve,
+            a unit that was picked) cannot make the move; any of the four commands.'
+          enum:
+          - RESERVATION_NOT_FOUND
+          - INVALID_RESERVATION_STATE
+          - RELEASED_BEFORE_RESERVED
+          - UNIT_NOT_ELIGIBLE
+        code:
+          type: string
+          description: Error code of the rule that failed; `x-rejections` of this schema lists every code with its commands
+            and the expected compensation. New codes may be added; switch on `reason`.
+          examples:
+          - released-before-reserved
+          - unit-expired
+          - invalid-unit-transition
+          - reservation-not-found
+          - invalid-reservation-state
+    ReserveUnits:
+      type: object
+      description: Payload of the command inventory.reserve. A payload that does not fit is dead-lettered at once (there
+        is nothing to answer to).
+      required:
+      - reservationId
+      - requestId
+      - bloodType
+      - component
+      - quantity
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+          description: 'Chosen by ms-distribution, one per saga step: the idempotency key of every command about this reservation.'
+        requestId:
+          type: string
+          format: uuid
+          description: The hospital request; it comes back in every answer.
+        bankId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Only units of this bank; omitted or null = any bank.
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+    ReservationCommand:
+      type: object
+      description: Payload of the commands inventory.release, inventory.dispatch and inventory.deliver.
+      required:
+      - reservationId
+      properties:
+        reservationId:
+          type: string
+          format: uuid
