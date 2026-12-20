@@ -218,9 +218,9 @@ the outbox of the caller (`OutboxMessage.command(routingKey, …)` of `yawar-pla
 | Routing key = `eventType` | Payload | Answer (event) | Refused with `inventory.command.rejected` when |
 |---|---|---|---|
 | `inventory.reserve` | `{ "reservationId", "requestId", "bankId"?, "bloodType", "component", "quantity" }` | `inventory.units.reserved` **or** `inventory.reservation.rejected` | its release had already arrived (`RELEASED_BEFORE_RESERVED`); a picked unit cannot be reserved (`UNIT_NOT_ELIGIBLE`: nothing is written, all or nothing) |
-| `inventory.release` | `{ "reservationId" }` | `inventory.reservation.released` (reason `REQUESTED`) | the units already left (`INVALID_RESERVATION_STATE`) |
+| `inventory.release` | `{ "reservationId" }` | `inventory.reservation.released` (reason `REQUESTED`) | the units already left (`INVALID_RESERVATION_STATE`); a unit of the reservation is not RESERVED (`UNIT_NOT_ELIGIBLE`) |
 | `inventory.dispatch` | `{ "reservationId" }` | `inventory.dispatch.confirmed` | unknown reservation (`RESERVATION_NOT_FOUND`); rejected or released (`INVALID_RESERVATION_STATE`); a unit cannot leave (`UNIT_NOT_ELIGIBLE`) |
-| `inventory.deliver` | `{ "reservationId" }` | `inventory.units.delivered` | unknown reservation (`RESERVATION_NOT_FOUND`); not dispatched (`INVALID_RESERVATION_STATE`) |
+| `inventory.deliver` | `{ "reservationId" }` | `inventory.units.delivered` | unknown reservation (`RESERVATION_NOT_FOUND`); not dispatched (`INVALID_RESERVATION_STATE`); a unit did not leave (`UNIT_NOT_ELIGIBLE`) |
 
 ```json
 { "reservationId": "5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55", "requestId": "a7c1…", "bankId": null,
@@ -249,12 +249,30 @@ Rules:
   idempotent once done.
 - **A command that breaks a business rule is answered, never dropped**: nothing changes and
   `inventory.command.rejected { commandType, reservationId, requestId, reason, code }` is written to the outbox in the
-  transaction that consumes the command, so the saga compensates at once (the table above lists the cases). Switch on
+  transaction that consumes the command, so the saga compensates at once (see [Rejection codes](#rejection-codes)). Switch on
   `reason`; `code` is the error code of the rule that failed. The same command sent again with a new `eventId` is
   rejected again; a redelivery of the same `eventId` is dropped by the inbox.
 - **The dead-letter queue `inventory.commands.dlq` is only for what no answer can fix**: a payload that breaks this
   contract (missing or malformed member, unknown blood type, `quantity` out of range), at once; and a technical failure
   that survives the retries (30 s apart, 5 attempts).
+
+### Rejection codes
+
+Every `code` of `inventory.command.rejected`, the commands it answers and what ms-distribution is expected to do.
+In every case nothing changed in ms-inventory. `RejectionCodesContractTest` keeps this table and the AsyncAPI contract
+equal to the code, and `CommandRejectionMatrixIT` proves each cell against RabbitMQ and PostgreSQL.
+
+| Code | Reason | Commands | Cause | Compensation expected from ms-distribution |
+|---|---|---|---|---|
+| `released-before-reserved` | `RELEASED_BEFORE_RESERVED` | `inventory.reserve` | The release of the same `reservationId` arrived before its reserve: the saga had already given up. | None in inventory: no unit is held. Close the saga as cancelled; to try again, reserve with a new `reservationId`. |
+| `unit-expired` | `UNIT_NOT_ELIGIBLE` | `inventory.reserve`, `inventory.dispatch` | A unit that was picked (reserve) or is held (dispatch) is past its expiry. | Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: the units are still held; send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve again with a new `reservationId` or fail the request. |
+| `invalid-unit-transition` | `UNIT_NOT_ELIGIBLE` | `inventory.reserve`, `inventory.release`, `inventory.dispatch`, `inventory.deliver` | A unit is not in the status the command needs: not AVAILABLE (reserve), not RESERVED (release, dispatch) or not IN_TRANSIT (deliver). | Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: send `inventory.release` for the reservation (harmless when it is already released or rejected) and reserve again. Release or deliver: nothing changed and a retry will not help; stop the saga and raise it for staff. |
+| `reservation-not-found` | `RESERVATION_NOT_FOUND` | `inventory.dispatch`, `inventory.deliver` | The command names a reservation this service never stored. | None in inventory: nothing is held and no release is needed. Fail the step and start again from a reserve with a new `reservationId`. |
+| `invalid-reservation-state` | `INVALID_RESERVATION_STATE` | `inventory.release`, `inventory.dispatch`, `inventory.deliver` | The reservation is not in the state the command needs: already DISPATCHED or DELIVERED (release); REJECTED, RELEASED or short of units (dispatch); not DISPATCHED (deliver). | Release: the units already left, so the reservation cannot be undone; go on to the delivery. Dispatch: send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve again with a new `reservationId` or fail the request. Deliver: send `inventory.dispatch` first when the reservation is CONFIRMED; otherwise fail the request. |
+
+Not enough stock is not in this table: it is the normal answer `inventory.reservation.rejected`
+(`INSUFFICIENT_STOCK`) of a reserve. A message that breaks the contract of the command, or a technical failure that
+survives the retries, gets no answer and goes to `inventory.commands.dlq`.
 
 ### Events consumed (`yawar.events`)
 
@@ -284,6 +302,14 @@ Through the API Gateway, same paths (no prefix stripped). Full contract with sch
 | `POST /api/v1/units/{id}/release` (`If-Match`) | logistics |
 | `GET /api/v1/thresholds` | logistics, administrator, auditor |
 | `PUT /api/v1/thresholds` (`If-Match`) | administrator |
+
+- **`GET /stock`**: every line has `critical` (available below the minimum of its bank and blood type). A stock that
+  ran out is listed with `available` 0, `critical` true and `earliestExpiry` null while its minimum is above 0; the
+  stocks looked at are the ones the stock monitor knows (a typed unit in QUARANTINE, AVAILABLE or RESERVED, or a raised
+  alert).
+- **`GET /units/{id}/history`**: one entry per change of state, oldest first (`from`, `to`, `reason`, `note`,
+  `excursionId`, `actor`, `at`). `reason` is the discard reason, or `COLD_CHAIN_EXCURSION` / `MANUAL` when a unit goes
+  back to QUARANTINE; `actor` is the user id of the staff member or `system`, never a name.
 
 Errors are RFC 7807 (`application/problem+json`); `type` is `https://yawar.ec/problems/<ERROR_CODE>`.
 
@@ -320,7 +346,8 @@ and in the message envelope. Probes: `/health/live`, `/health/ready` (database a
 (`deploy/helm/yawar`, Job `rds-bootstrap`; login from the Secret `ms-inventory-secrets`). Flyway
 (`src/main/resources/db/migration`) runs at startup with the role of the service: tables `blood_unit`, `reservation`,
 `stock_alert`, `threshold_config`, `stock_threshold`, `unit_status_history` (V2: one row per change of state of a
-unit, written with the unit in the same transaction; `actor` is the user id of the staff member or `system`), plus
+unit, written with the unit in the same transaction; `actor` is the user id of the staff member or `system`; V3: the
+reason of a quarantine, `COLD_CHAIN_EXCURSION` or `MANUAL`, and the `excursion_id` that caused the change), plus
 `outbox` and `inbox` of `yawar-platform`.
 
 ## Run and build

@@ -275,8 +275,8 @@ channels:
     address: inventory.release
     description: 'Release a reservation (compensation of the saga). Answer: `inventory.reservation.released` (reason `REQUESTED`)
       for a CONFIRMED reservation. Nothing for one that is already REJECTED or RELEASED, and nothing for an id never seen
-      (it is remembered, so a later reserve is refused). `inventory.command.rejected` (`INVALID_RESERVATION_STATE`) when
-      the units already left. Queue `inventory.commands` (quorum, single active consumer: the commands are handled one at
+      (it is remembered, so a later reserve is refused). `inventory.command.rejected` when the units already left (`INVALID_RESERVATION_STATE`)
+      or a unit of the reservation is not RESERVED (`UNIT_NOT_ELIGIBLE`). Queue `inventory.commands` (quorum, single active consumer: the commands are handled one at
       a time in arrival order).'
     servers:
     - $ref: '#/servers/rabbitmq'
@@ -311,8 +311,8 @@ channels:
   confirmDelivery:
     address: inventory.deliver
     description: 'The hospital received the units of a DISPATCHED reservation. Answer: `inventory.units.delivered`. Nothing
-      when already delivered. `inventory.command.rejected` when the reservation is unknown (`RESERVATION_NOT_FOUND`) or
-      was not dispatched (`INVALID_RESERVATION_STATE`). Queue `inventory.commands` (quorum, single active consumer: the
+      when already delivered. `inventory.command.rejected` when the reservation is unknown (`RESERVATION_NOT_FOUND`),
+      was not dispatched (`INVALID_RESERVATION_STATE`) or one of its units did not leave (`UNIT_NOT_ELIGIBLE`). Queue `inventory.commands` (quorum, single active consumer: the
       commands are handled one at a time in arrival order).'
     servers:
     - $ref: '#/servers/rabbitmq'
@@ -1358,7 +1358,47 @@ components:
             format: uuid
     CommandRejected:
       type: object
-      description: Payload of inventory.command.rejected.
+      description: 'Payload of inventory.command.rejected. `x-rejections` is the complete table of what this service publishes:
+        each `code`, its `reason`, the commands it answers, its cause and the compensation expected from ms-distribution.
+        Nothing changed in ms-inventory in any of them.'
+      x-rejections:
+      - code: released-before-reserved
+        reason: RELEASED_BEFORE_RESERVED
+        commands:
+        - inventory.reserve
+        cause: 'The release of the same `reservationId` arrived before its reserve: the saga had already given up.'
+        compensation: 'None in inventory: no unit is held. Close the saga as cancelled; to try again, reserve with a new `reservationId`.'
+      - code: unit-expired
+        reason: UNIT_NOT_ELIGIBLE
+        commands:
+        - inventory.reserve
+        - inventory.dispatch
+        cause: 'A unit that was picked (reserve) or is held (dispatch) is past its expiry.'
+        compensation: 'Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: the units are still held; send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve again with a new `reservationId` or fail the request.'
+      - code: invalid-unit-transition
+        reason: UNIT_NOT_ELIGIBLE
+        commands:
+        - inventory.reserve
+        - inventory.release
+        - inventory.dispatch
+        - inventory.deliver
+        cause: 'A unit is not in the status the command needs: not AVAILABLE (reserve), not RESERVED (release, dispatch) or not IN_TRANSIT (deliver).'
+        compensation: 'Reserve: nothing is held; reserve again with a new `reservationId`. Dispatch: send `inventory.release` for the reservation (harmless when it is already released or rejected) and reserve again. Release or deliver: nothing changed and a retry will not help; stop the saga and raise it for staff.'
+      - code: reservation-not-found
+        reason: RESERVATION_NOT_FOUND
+        commands:
+        - inventory.dispatch
+        - inventory.deliver
+        cause: 'The command names a reservation this service never stored.'
+        compensation: 'None in inventory: nothing is held and no release is needed. Fail the step and start again from a reserve with a new `reservationId`.'
+      - code: invalid-reservation-state
+        reason: INVALID_RESERVATION_STATE
+        commands:
+        - inventory.release
+        - inventory.dispatch
+        - inventory.deliver
+        cause: 'The reservation is not in the state the command needs: already DISPATCHED or DELIVERED (release); REJECTED, RELEASED or short of units (dispatch); not DISPATCHED (deliver).'
+        compensation: 'Release: the units already left, so the reservation cannot be undone; go on to the delivery. Dispatch: send `inventory.release` for the reservation (harmless when it is already released or rejected), then reserve again with a new `reservationId` or fail the request. Deliver: send `inventory.dispatch` first when the reservation is CONFIRMED; otherwise fail the request.'
       required:
       - commandType
       - reservationId
@@ -1387,9 +1427,9 @@ components:
         reason:
           type: string
           description: 'RESERVATION_NOT_FOUND: dispatch or deliver of an unknown reservation. INVALID_RESERVATION_STATE:
-            the reservation is not in the state the command needs. RELEASED_BEFORE_RESERVED: a reserve whose release had
-            already arrived. UNIT_NOT_ELIGIBLE: a unit of the reservation (or, for a reserve, a unit that was picked) cannot
-            make the move.'
+            the reservation is not in the state the command needs (release, dispatch or deliver). RELEASED_BEFORE_RESERVED:
+            a reserve whose release had already arrived. UNIT_NOT_ELIGIBLE: a unit of the reservation (or, for a reserve,
+            a unit that was picked) cannot make the move; any of the four commands.'
           enum:
           - RESERVATION_NOT_FOUND
           - INVALID_RESERVATION_STATE
@@ -1397,8 +1437,14 @@ components:
           - UNIT_NOT_ELIGIBLE
         code:
           type: string
-          description: 'Error code of the rule that failed: `reservation-not-found`, `invalid-reservation-state`, `released-before-reserved`,
-            `invalid-unit-transition` or `unit-expired`. New codes may be added; switch on `reason`.'
+          description: 'Error code of the rule that failed; `x-rejections` of this schema lists every code with its commands
+            and the expected compensation. New codes may be added; switch on `reason`.'
+          examples:
+          - released-before-reserved
+          - unit-expired
+          - invalid-unit-transition
+          - reservation-not-found
+          - invalid-reservation-state
     StockCritical:
       type: object
       description: Payload of inventory.stock.critical.
