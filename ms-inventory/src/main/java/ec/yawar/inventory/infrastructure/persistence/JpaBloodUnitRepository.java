@@ -89,13 +89,15 @@ class JpaBloodUnitRepository implements BloodUnitRepository {
     private void recordChanges(BloodUnit unit, Instant now) {
         String who = actor.id();
         for (UnitStatusChange change : unit.pendingChanges()) {
-            jdbc.sql("INSERT INTO unit_status_history (unit_id, from_status, to_status, reason, note, actor, "
-                            + "changed_at) VALUES (:unit, :from, :to, :reason, :note, :actor, :at)")
+            jdbc.sql("INSERT INTO unit_status_history (unit_id, from_status, to_status, reason, note, "
+                            + "excursion_id, actor, changed_at) "
+                            + "VALUES (:unit, :from, :to, :reason, :note, :excursion, :actor, :at)")
                     .param("unit", unit.id())
                     .param("from", change.from() == null ? null : change.from().name(), Types.VARCHAR)
                     .param("to", change.to().name())
                     .param("reason", change.reason() == null ? null : change.reason().name(), Types.VARCHAR)
                     .param("note", change.note(), Types.VARCHAR)
+                    .param("excursion", change.excursionId(), Types.OTHER)
                     .param("actor", who)
                     .param("at", now.atOffset(ZoneOffset.UTC))
                     .update();

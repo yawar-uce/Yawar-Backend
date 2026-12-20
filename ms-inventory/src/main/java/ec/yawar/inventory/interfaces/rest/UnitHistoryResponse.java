@@ -1,7 +1,6 @@
 package ec.yawar.inventory.interfaces.rest;
 
 import ec.yawar.inventory.application.port.out.InventoryQueries.HistoryPage;
-import ec.yawar.inventory.domain.DiscardReason;
 import ec.yawar.inventory.domain.UnitStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
@@ -25,18 +24,23 @@ record UnitHistoryResponse(
             @Schema(description = "Status the unit left; null in the first entry of a unit", nullable = true)
             UnitStatus from,
             @Schema(requiredMode = RequiredMode.REQUIRED) UnitStatus to,
-            @Schema(description = "Only when `to` is DISCARDED: why", nullable = true) DiscardReason reason,
-            @Schema(description = "Only when `to` is DISCARDED: optional note of the staff member", nullable = true)
-            String note,
+            @Schema(description = "Why, for a discard (a discard reason) and for a unit that goes back to "
+                    + "QUARANTINE (COLD_CHAIN_EXCURSION or MANUAL); null otherwise", nullable = true,
+                    allowableValues = {"EXPIRED", "COLD_CHAIN_BREACH", "DAMAGED", "CONTAMINATED", "FAILED_SCREENING",
+                            "OTHER", "COLD_CHAIN_EXCURSION", "MANUAL"})
+            String reason,
+            @Schema(description = "Optional note of the staff member who discarded or quarantined the unit",
+                    nullable = true) String note,
+            @Schema(description = "The cold-chain excursion that quarantined or discarded the unit", nullable = true)
+            UUID excursionId,
             @Schema(description = "User id of the staff member who made the change, or `system`",
                     requiredMode = RequiredMode.REQUIRED) String actor,
             @Schema(description = "Instant of the change", requiredMode = RequiredMode.REQUIRED) Instant at) {
     }
 
     static UnitHistoryResponse from(UUID unitId, HistoryPage page) {
-        int pages = (int) ((page.total() + page.size() - 1) / page.size());
         return new UnitHistoryResponse(unitId, page.items().stream()
-                .map(c -> new Change(c.from(), c.to(), c.reason(), c.note(), c.actor(), c.at())).toList(),
-                page.page(), page.size(), page.total(), pages);
+                .map(c -> new Change(c.from(), c.to(), c.reason(), c.note(), c.excursionId(), c.actor(), c.at())).toList(),
+                page.page(), page.size(), page.total(), Pages.count(page.total(), page.size()));
     }
 }

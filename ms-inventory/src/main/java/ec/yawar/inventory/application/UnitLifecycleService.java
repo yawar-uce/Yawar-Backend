@@ -103,7 +103,7 @@ public class UnitLifecycleService {
         BloodUnit saved;
         switch (target) {
             case QUARANTINE -> {
-                unit.quarantine();
+                unit.quarantineByStaff(note);
                 saved = units.save(unit);
                 events.unitBlocked(saved, BlockCause.MANUAL, null, formerReservation);
             }
@@ -139,10 +139,10 @@ public class UnitLifecycleService {
             UUID formerReservation = unit.reservationId();
             StockKey.of(unit).ifPresent(touched::add);
             if (settings.coldChainAction() == ColdChainAction.DISCARD) {
-                unit.discard(DiscardReason.COLD_CHAIN_BREACH, null);
+                unit.discardForExcursion(excursionId);
                 events.unitDiscarded(units.save(unit), excursionId, formerReservation);
             } else {
-                unit.quarantine();
+                unit.quarantineForExcursion(excursionId);
                 events.unitBlocked(units.save(unit), BlockCause.COLD_CHAIN_EXCURSION, excursionId, formerReservation);
             }
             if (formerReservation != null) {

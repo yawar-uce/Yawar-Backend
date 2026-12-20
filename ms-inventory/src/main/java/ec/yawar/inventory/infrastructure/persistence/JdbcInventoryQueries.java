@@ -146,17 +146,16 @@ class JdbcInventoryQueries implements InventoryQueries {
     public HistoryPage unitHistory(UUID unitId, int page, int size) {
         long total = jdbc.sql("SELECT count(*) FROM unit_status_history WHERE unit_id = :unit")
                 .param("unit", unitId).query(Long.class).single();
-        List<StatusChangeEntry> items = jdbc.sql("SELECT from_status, to_status, reason, note, actor, changed_at "
+        List<StatusChangeEntry> items = jdbc.sql("SELECT from_status, to_status, reason, note, excursion_id, actor, changed_at "
                         + "FROM unit_status_history WHERE unit_id = :unit "
                         + "ORDER BY changed_at, id LIMIT :limit OFFSET :offset")
                 .param("unit", unitId).param("limit", size).param("offset", (long) page * size)
                 .query((rs, n) -> {
                     String from = rs.getString("from_status");
-                    String reason = rs.getString("reason");
                     return new StatusChangeEntry(from == null ? null : UnitStatus.valueOf(from),
-                            UnitStatus.valueOf(rs.getString("to_status")),
-                            reason == null ? null : DiscardReason.valueOf(reason), rs.getString("note"),
-                            rs.getString("actor"), instant(rs, "changed_at"));
+                            UnitStatus.valueOf(rs.getString("to_status")), rs.getString("reason"),
+                            rs.getString("note"), rs.getObject("excursion_id", UUID.class), rs.getString("actor"),
+                            instant(rs, "changed_at"));
                 })
                 .list();
         return new HistoryPage(items, page, size, total);

@@ -206,11 +206,12 @@ class BloodUnitTest {
     void quarantineIsOnlyPossibleFromAvailableOrReserved(UnitStatus from) {
         BloodUnit unit = in(from);
         if (EnumSet.of(UnitStatus.AVAILABLE, UnitStatus.RESERVED).contains(from)) {
-            unit.quarantine();
+            unit.quarantineByStaff(null);
             assertThat(unit.status()).isEqualTo(UnitStatus.QUARANTINE);
             assertThat(unit.reservationId()).isNull();
         } else {
-            assertInvalid(unit::quarantine, from, UnitStatus.QUARANTINE);
+            assertInvalid(() -> unit.quarantineByStaff(null), from, UnitStatus.QUARANTINE);
+            assertInvalid(() -> unit.quarantineForExcursion(UUID.randomUUID()), from, UnitStatus.QUARANTINE);
         }
     }
 
@@ -302,13 +303,36 @@ class BloodUnitTest {
     }
 
     @Test
-    void aQuarantineIsRememberedWithoutAReason() {
-        BloodUnit unit = available();
+    void aQuarantineByStaffIsRememberedAsManualWithItsNoteAsStored() {
+        BloodUnit withNote = available();
+        BloodUnit withoutNote = available();
 
-        unit.quarantine();
+        withNote.quarantineByStaff("  label unreadable  ");
+        withoutNote.quarantineByStaff("   ");
 
-        assertThat(unit.pendingChanges()).last()
-                .isEqualTo(new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE, null, null));
+        assertThat(withNote.pendingChanges()).last().isEqualTo(new UnitStatusChange(UnitStatus.AVAILABLE,
+                UnitStatus.QUARANTINE, QuarantineReason.MANUAL, "label unreadable"));
+        assertThat(withoutNote.pendingChanges()).last().isEqualTo(
+                new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE, QuarantineReason.MANUAL, null));
+        assertThatThrownBy(() -> available().quarantineByStaff("x".repeat(BloodUnit.MAX_NOTE + 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aChangeCausedByAnExcursionRemembersWhichOne() {
+        UUID excursion = UUID.randomUUID();
+        BloodUnit quarantined = available();
+        BloodUnit discarded = available();
+
+        quarantined.quarantineForExcursion(excursion);
+        discarded.discardForExcursion(excursion);
+
+        assertThat(quarantined.pendingChanges()).last().isEqualTo(new UnitStatusChange(UnitStatus.AVAILABLE,
+                UnitStatus.QUARANTINE, QuarantineReason.COLD_CHAIN_EXCURSION, null, excursion));
+        assertThat(discarded.pendingChanges()).last().isEqualTo(new UnitStatusChange(UnitStatus.AVAILABLE,
+                UnitStatus.DISCARDED, DiscardReason.COLD_CHAIN_BREACH, null, excursion));
+        assertThat(discarded.discardReason()).isEqualTo(DiscardReason.COLD_CHAIN_BREACH);
+        assertThatThrownBy(() -> available().quarantineForExcursion(null)).isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -334,9 +358,27 @@ class BloodUnitTest {
     }
 
     @Test
-    void onlyADiscardHasAReason() {
+    void aChangeTakesOnlyTheReasonThatFitsIt() {
+        UUID excursion = UUID.randomUUID();
+        // A discard reason on a quarantine and the other way round.
         assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE,
                 DiscardReason.DAMAGED, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.DISCARDED,
+                QuarantineReason.MANUAL, null)).isInstanceOf(IllegalArgumentException.class);
+        // A discard and a unit that goes back to QUARANTINE always say why; the creation in QUARANTINE never does.
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.DISCARDED, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.QUARANTINE, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new UnitStatusChange(null, UnitStatus.QUARANTINE, QuarantineReason.MANUAL, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        // Every other change has no reason, and without a reason there is no note and no excursion.
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.RESERVED,
+                QuarantineReason.MANUAL, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.RESERVED, null, "note"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new UnitStatusChange(UnitStatus.AVAILABLE, UnitStatus.RESERVED, null, null,
+                excursion)).isInstanceOf(IllegalArgumentException.class);
     }
 
     // --- rules --------------------------------------------------------------------------------------------------
@@ -352,7 +394,7 @@ class BloodUnitTest {
     @Test
     void aUnitQuarantinedAgainKeepsItsBloodTypeAndFridgeWhenReleasedWithoutThem() {
         BloodUnit unit = available();
-        unit.quarantine();
+        unit.quarantineByStaff(null);
 
         unit.release(null, null, NOW);
 
