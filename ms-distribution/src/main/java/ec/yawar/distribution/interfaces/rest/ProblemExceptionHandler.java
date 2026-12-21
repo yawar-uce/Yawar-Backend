@@ -1,5 +1,6 @@
 package ec.yawar.distribution.interfaces.rest;
 
+import ec.yawar.distribution.application.HospitalCodeRequiredException;
 import ec.yawar.distribution.application.HospitalSiteException;
 import ec.yawar.distribution.application.RequestNotFoundException;
 import ec.yawar.distribution.application.StaleRequestVersionException;
@@ -51,7 +52,16 @@ class ProblemExceptionHandler {
                     "Tu cuenta no tiene un hospital asignado. Pide al administrador que registre tu sede.");
             case INVALID -> problem(HttpStatus.FORBIDDEN, e.code(), "Hospital no válido",
                     "La sede de tu cuenta no tiene un formato válido. Pide al administrador que la corrija.");
+            case NOT_ALLOWED -> problem(HttpStatus.FORBIDDEN, e.code(), "Hospital no permitido",
+                    "Solo puedes registrar solicitudes de tu propio hospital.");
         };
+    }
+
+    @ExceptionHandler(HospitalCodeRequiredException.class)
+    ProblemDetail hospitalCodeRequired(HospitalCodeRequiredException e) {
+        ProblemDetail problem = invalidRequest();
+        problem.setProperty("fields", List.of("hospitalCode"));
+        return problem;
     }
 
     @ExceptionHandler(StaleRequestVersionException.class)

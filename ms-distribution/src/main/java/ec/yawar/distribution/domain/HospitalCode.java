@@ -9,7 +9,8 @@ import java.util.regex.Pattern;
 public record HospitalCode(String value) {
 
     public static final int MAX_LENGTH = 64;
-    private static final Pattern FORMAT = Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
+    public static final String FORMAT_REGEX = "^[a-z0-9]+(-[a-z0-9]+)*$";
+    private static final Pattern FORMAT = Pattern.compile(FORMAT_REGEX);
 
     public HospitalCode {
         if (value == null || value.length() > MAX_LENGTH || !FORMAT.matcher(value).matches()) {

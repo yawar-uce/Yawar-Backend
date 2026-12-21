@@ -10,7 +10,7 @@ info:
 
     | Operation | Roles |
     |---|---|
-    | `POST /api/v1/requests` | hospital |
+    | `POST /api/v1/requests` | hospital (for itself), logistics (for the hospital it names) |
     | `GET /api/v1/requests` | hospital (its own), logistics, administrator, auditor (all) |
     | `GET /api/v1/requests/{id}`, `GET /api/v1/requests/{id}/history` | hospital (its own), logistics, administrator, auditor |
     | `POST /api/v1/requests/{id}/cancel` | hospital (its own) |
@@ -19,8 +19,9 @@ info:
 
     Administrators and auditors only read. Donors and recruitment have no access. Any other path or method answers 403.
 
-    **The hospital of a user** is the claim `site` of the access token (text, e.g. `quito-hcam`), never a member of a
-    body or a parameter. It is stored and returned as `hospitalCode`, exactly as it came. It is read only for the
+    **The hospital of a user** is the claim `site` of the access token (text, e.g. `quito-hcam`). A hospital cannot
+    choose another one: a `hospitalCode` in the body that is not its own answers 403 `hospital-not-allowed`. Only
+    logistics, who register a request on behalf of a hospital, must send `hospitalCode`. It is stored and returned as `hospitalCode`, exactly as it came. It is read only for the
     role hospital: without the claim every operation answers 403 `hospital-site-missing`, and with a value that is not
     lowercase letters, digits and single hyphens 403 `hospital-site-invalid`. A request of another hospital answers 404
     `request-not-found`, the same as one that does not exist.
@@ -45,8 +46,8 @@ info:
     **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last
     path segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be
     shown as they are. Codes of this service: `invalid-request` (400, with `fields`), `idempotency-key-required` and
-    `idempotency-key-invalid` (400), `hospital-site-missing` and `hospital-site-invalid` (403), `request-not-found`
-    (404), `invalid-request-transition` (409, with `from` and `to`), `saga-step-in-progress` (409, with `pendingStep`),
+    `idempotency-key-invalid` (400), `hospital-site-missing`, `hospital-site-invalid` and `hospital-not-allowed` (403),
+    `request-not-found` (404), `invalid-request-transition` (409, with `from` and `to`), `saga-step-in-progress` (409, with `pendingStep`),
     `concurrent-change` (409, repeat the request), `stale-request` (412), `idempotency-key-reused` (422) and
     `if-match-required` (428). Any operation can also answer 404 `not-found` (no such path), 405
     `method-not-allowed`, 415 `unsupported-media-type` and 500 `internal-error`.
@@ -70,10 +71,11 @@ paths:
     post:
       tags: [Requests]
       operationId: createRequest
-      summary: Ask for blood units (hospital)
+      summary: Ask for blood units (hospital, or logistics on its behalf)
       description: >-
-        Role: hospital. The request is stored as PENDING for the hospital of the caller and its units are reserved in
-        the background, by priority. `Idempotency-Key` is required: a repeat with the same key and the same body
+        Roles: hospital, logistics. The request is stored as PENDING for the hospital of the caller, or for the
+        `hospitalCode` that logistics names, and its units are reserved in the background, by priority. The first
+        entry of the history keeps who registered it. `Idempotency-Key` is required: a repeat with the same key and the same body
         returns the stored request as it is now (202 again) and creates nothing; the same key with another body
         answers 422 `idempotency-key-reused`. Keys are separate for each hospital.
       parameters:
@@ -142,7 +144,20 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/HospitalForbidden"
+          description: >-
+            The token has none of the roles of the operation (no problem document of this service), or it has the role
+            hospital and `hospital-site-missing`, `hospital-site-invalid` (see the other operations) or
+            `hospital-not-allowed` (`hospitalCode` names another hospital)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/hospital-not-allowed
+                title: Hospital no permitido
+                status: 403
+                detail: Solo puedes registrar solicitudes de tu propio hospital.
+                instance: /api/v1/requests
         "409":
           $ref: "#/components/responses/ConcurrentChange"
         "422":
@@ -552,9 +567,16 @@ components:
       enum: [PENDING, RESERVED, DISPATCHED, DELIVERED, REJECTED, CANCELLED, FAILED]
     CreateRequest:
       type: object
-      description: What a hospital asks for. The hospital is not here; it comes from the token
+      description: What a hospital asks for
       required: [bloodType, component, quantity, priority]
       properties:
+        hospitalCode:
+          type: [string, "null"]
+          maxLength: 64
+          pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+          description: >-
+            Hospital that needs the units, in the format of the claim `site`, e.g. `quito-hcam`. Required for
+            logistics (400 `invalid-request` without it). A hospital leaves it out; only its own code is accepted
         bloodType:
           $ref: "#/components/schemas/BloodType"
         component:

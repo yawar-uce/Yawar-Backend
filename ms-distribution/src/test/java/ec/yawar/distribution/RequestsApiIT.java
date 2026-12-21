@@ -101,6 +101,35 @@ class RequestsApiIT extends AbstractDistributionIT {
         expectProblem(createWith("key-12345678", body), 400, "invalid-request");
     }
 
+    private ResultActions createAsLogistics(String key, String hospitalMember) throws Exception {
+        return mvc.perform(post("/api/v1/requests").with(logistics()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(BODY.replace("{", "{" + hospitalMember)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\"hospitalCode\":null,", "\"hospitalCode\":\"\",",
+            "\"hospitalCode\":\"Quito-HCAM\",", "\"hospitalCode\":\"quito hcam\",", "\"hospitalCode\":\"-quito\",",
+            "\"hospitalCode\":\"a1234567890123456789012345678901234567890123456789012345678901234\","})
+    void logisticsMustNameAHospitalInTheFormatOfItsSite(String hospitalMember) throws Exception {
+        expectProblem(createAsLogistics("key-12345678", hospitalMember), 400, "invalid-request")
+                .andExpect(jsonPath("$.fields", contains("hospitalCode")));
+        assertThat(jdbc.sql("SELECT count(*) FROM distribution_request").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void theKeyOfLogisticsIsSeparateForEachHospital() throws Exception {
+        String quito = "\"hospitalCode\":\"quito-hcam\",";
+        JsonNode first = JSON.readTree(createAsLogistics("key-12345678", quito).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString());
+
+        createAsLogistics("key-12345678", quito).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.id").value(first.path("id").asString()));
+        createAsLogistics("key-12345678", "\"hospitalCode\":\"guayaquil-htmc\",").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.hospitalCode").value("guayaquil-htmc"));
+
+        assertThat(jdbc.sql("SELECT count(*) FROM distribution_request").query(Long.class).single()).isEqualTo(2);
+    }
+
     @Test
     void aReservedRequestShowsItsUnitsAndUntilWhen() throws Exception {
         UUID request = reserved();
