@@ -35,7 +35,7 @@ class JdbcFridgeDashboard implements FridgeDashboard {
      */
     private static final String DASHBOARD = """
             WITH base AS (
-                SELECT f.id, f.label, f.location_id, f.component, f.temp_min, f.temp_max, f.created_at,
+                SELECT f.id, f.label, f.location_id, f.component, f.temp_min, f.temp_max, f.demo, f.created_at,
                        lr.ts AS last_ts, lr.temperature AS last_temperature,
                        e.id AS open_id, e.started_at AS open_started_at, e.exceeded_at AS open_exceeded_at,
                        (lr.ts IS NULL OR lr.ts < :staleBefore) AS silent
@@ -53,7 +53,7 @@ class JdbcFridgeDashboard implements FridgeDashboard {
             """;
 
     private static final String COLUMNS = """
-            SELECT id, label, location_id, component, temp_min, temp_max, created_at, last_ts, last_temperature,
+            SELECT id, label, location_id, component, temp_min, temp_max, demo, created_at, last_ts, last_temperature,
                    open_id, open_started_at, open_exceeded_at, silent, status
             FROM dash
             """;
@@ -126,7 +126,8 @@ class JdbcFridgeDashboard implements FridgeDashboard {
                 + (status == null ? "" : " AND status = :status");
         var count = jdbc.sql("SELECT count(*) " + where).param("fridge", fridgeId).param("from", Timestamp.from(from))
                 .param("to", Timestamp.from(to));
-        var rows = jdbc.sql("SELECT id, status, started_at, ended_at, exceeded_at " + where
+        var rows = jdbc.sql("SELECT id, status, started_at, ended_at, exceeded_at, "
+                + "(SELECT f.demo FROM fridge f WHERE f.id = fridge_id) AS demo " + where
                 + " ORDER BY started_at DESC, id LIMIT :size OFFSET :offset").param("fridge", fridgeId)
                 .param("from", Timestamp.from(from)).param("to", Timestamp.from(to)).param("size", size)
                 .param("offset", (long) page * size);
@@ -142,7 +143,8 @@ class JdbcFridgeDashboard implements FridgeDashboard {
             Instant until = ended == null ? now : ended.toInstant();
             return new ExcursionItem(rs.getObject("id", UUID.class), ExcursionStatus.valueOf(rs.getString("status")),
                     started, ended == null ? null : ended.toInstant(), exceeded != null,
-                    exceeded == null ? null : exceeded.toInstant(), Math.max(0, Duration.between(started, until).toSeconds()));
+                    exceeded == null ? null : exceeded.toInstant(), Math.max(0, Duration.between(started, until).toSeconds()),
+                    rs.getBoolean("demo"));
         }).list();
         return new ExcursionPage(items, page, size, total);
     }
@@ -150,7 +152,7 @@ class JdbcFridgeDashboard implements FridgeDashboard {
     private static FridgeSummary summary(ResultSet rs, Instant now) throws SQLException {
         Fridge fridge = new Fridge(rs.getObject("id", UUID.class), rs.getString("label"),
                 rs.getObject("location_id", UUID.class), Component.valueOf(rs.getString("component").toUpperCase()),
-                TemperatureRange.of(rs.getDouble("temp_min"), rs.getDouble("temp_max")));
+                TemperatureRange.of(rs.getDouble("temp_min"), rs.getDouble("temp_max")), rs.getBoolean("demo"));
         Timestamp lastTs = rs.getTimestamp("last_ts");
         LastReading last = lastTs == null ? null
                 : new LastReading(lastTs.toInstant(), rs.getDouble("last_temperature"));

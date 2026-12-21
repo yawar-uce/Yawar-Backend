@@ -80,8 +80,39 @@ class ExcursionDetectorTest {
         assertThat(event.getValue().rangeMax()).isEqualTo(6);
         assertThat(event.getValue().detectedAt()).isEqualTo(T0.plusSeconds(120));
         assertThat(event.getValue().detectedLate()).isFalse();
+        assertThat(event.getValue().demo()).as("a registered fridge is real unless it says otherwise").isFalse();
         verify(events, never()).detected(any());
         verify(events, never()).closed(any());
+    }
+
+    @Test
+    void theThreeEventsOfADemonstrationFridgeSaySo() {
+        UUID id = UUID.randomUUID();
+        FridgeState opening = new FridgeState(fridge, "Demo 1", location, 2, 6, Optional.empty(),
+                List.of(s(0, 8.0), s(10, 8.2)), true);
+        given(opening);
+        when(store.open(any(), eq(fridge), eq(T0))).thenReturn(true);
+        afterStored(detector());
+        ArgumentCaptor<ExcursionEvents.Started> started = ArgumentCaptor.forClass(ExcursionEvents.Started.class);
+        verify(events).started(started.capture());
+        assertThat(started.getValue().demo()).isTrue();
+
+        given(new FridgeState(fridge, "Demo 1", location, 2, 6, Optional.of(new OpenExcursion(T0, false)),
+                List.of(s(0, 8.0), s(30, 8.2), s(60, 8.4)), true));
+        when(store.markExceeded(fridge, T0.plusSeconds(30))).thenReturn(Optional.of(new Exceeded(id, T0)));
+        afterStored(detector());
+        ArgumentCaptor<ExcursionEvents.Detected> detected = ArgumentCaptor.forClass(ExcursionEvents.Detected.class);
+        verify(events).detected(detected.capture());
+        assertThat(detected.getValue().demo()).isTrue();
+
+        given(new FridgeState(fridge, "Demo 1", location, 2, 6, Optional.of(new OpenExcursion(T0, true)),
+                List.of(s(60, 8.4), s(70, 4.0)), true));
+        when(store.close(fridge, T0.plusSeconds(70))).thenReturn(Optional.of(
+                new ec.yawar.coldchain.application.ExcursionStore.Closed(id, T0, T0.plusSeconds(70), true, 8.0, 8.4)));
+        afterStored(detector());
+        ArgumentCaptor<ExcursionEvents.Closed> closed = ArgumentCaptor.forClass(ExcursionEvents.Closed.class);
+        verify(events).closed(closed.capture());
+        assertThat(closed.getValue().demo()).isTrue();
     }
 
     @Test

@@ -74,6 +74,13 @@ class ColdChainOpenApiContractIT extends AbstractDashboardIT {
         java.util.List<String> excursionStates = new java.util.ArrayList<>();
         spec.at("/components/schemas/ExcursionItem/properties/status/enum").forEach(n -> excursionStates.add(n.asString()));
         assertThat(excursionStates).containsExactly("OPEN", "CLOSED");
+        // YAW-333: a client can always tell a demonstration from a real fridge or excursion.
+        for (String schema : java.util.List.of("FridgeDashboardItem", "ExcursionItem")) {
+            assertThat(spec.at("/components/schemas/" + schema + "/properties/demo/type").asString())
+                    .as("demo of " + schema).isEqualTo("boolean");
+            assertThat(spec.at("/components/schemas/" + schema + "/required").valueStream().map(JsonNode::asString))
+                    .as("required of " + schema).contains("demo");
+        }
     }
 
     /**

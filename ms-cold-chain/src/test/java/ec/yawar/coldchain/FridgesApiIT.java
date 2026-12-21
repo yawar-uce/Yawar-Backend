@@ -45,6 +45,30 @@ class FridgesApiIT extends AbstractFridgeApiIT {
     }
 
     @Test
+    void aFridgeOfADemonstrationIsMarkedWhenItIsRegisteredAndNeverByDefault() throws Exception {
+        UUID location = UUID.randomUUID();
+        String key = key();
+
+        register(key(), body("Real A", location, "PLASMA", null), "logistics")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.demo").value(false));
+        register(key(), body("Real B", location, "PLASMA", "\"demo\":false"), "logistics")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.demo").value(false));
+        String demo = body("Demo A", location, "PLASMA", "\"demo\":true");
+        String created = register(key, demo, "logistics").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.demo").value(true)).andReturn().getResponse().getContentAsString();
+        assertThat(jdbc.sql("SELECT demo FROM fridge WHERE id = ?")
+                .param(UUID.fromString(JsonPath.read(created, "$.id"))).query(Boolean.class).single()).isTrue();
+
+        // The retry returns the stored fridge; the same key for the "real" twin is another request.
+        register(key, demo, "logistics").andExpect(status().isCreated()).andExpect(jsonPath("$.demo").value(true));
+        register(key, body("Demo A", location, "PLASMA", null), "logistics")
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.type").value("https://yawar.ec/problems/idempotency-key-reused"));
+        register(key(), body("Demo B", location, "PLASMA", "\"demo\":\"yes\""), "logistics")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void repeatingTheSameKeyAndFridgeReturnsTheStoredOneAndDifferentDataIsRefused() throws Exception {
         UUID location = UUID.randomUUID();
         String key = key();

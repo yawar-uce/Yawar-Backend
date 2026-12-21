@@ -24,7 +24,7 @@ class JdbcExcursionStore implements ExcursionStore {
 
     /** The readings of each window with the fridge and its open excursion, in sensor-time order per fridge. */
     private static final String STATES = """
-            SELECT f.id, f.label, f.location_id, f.temp_min, f.temp_max, e.started_at AS open_started_at,
+            SELECT f.id, f.label, f.location_id, f.temp_min, f.temp_max, f.demo, e.started_at AS open_started_at,
                    e.exceeded_at IS NOT NULL AS open_exceeded, rd.ts, rd.temperature
             FROM unnest(?::uuid[], ?::timestamptz[], ?::timestamptz[]) AS w (fridge_id, since, until)
             JOIN fridge f ON f.id = w.fridge_id
@@ -92,12 +92,13 @@ class JdbcExcursionStore implements ExcursionStore {
                     UUID location = null;
                     double min = 0;
                     double max = 0;
+                    boolean demo = false;
                     Optional<OpenExcursion> open = Optional.empty();
                     while (rs.next()) {
                         UUID id = rs.getObject("id", UUID.class);
                         if (!id.equals(current)) {
                             if (current != null) {
-                                states.add(new FridgeState(current, label, location, min, max, open, samples));
+                                states.add(new FridgeState(current, label, location, min, max, open, samples, demo));
                             }
                             current = id;
                             samples = new ArrayList<>();
@@ -105,6 +106,7 @@ class JdbcExcursionStore implements ExcursionStore {
                             location = rs.getObject("location_id", UUID.class);
                             min = rs.getDouble("temp_min");
                             max = rs.getDouble("temp_max");
+                            demo = rs.getBoolean("demo");
                             Timestamp started = rs.getTimestamp("open_started_at");
                             open = started == null ? Optional.empty()
                                     : Optional.of(new OpenExcursion(started.toInstant(), rs.getBoolean("open_exceeded")));
@@ -112,7 +114,7 @@ class JdbcExcursionStore implements ExcursionStore {
                         samples.add(new Sample(rs.getTimestamp("ts").toInstant(), rs.getDouble("temperature")));
                     }
                     if (current != null) {
-                        states.add(new FridgeState(current, label, location, min, max, open, samples));
+                        states.add(new FridgeState(current, label, location, min, max, open, samples, demo));
                     }
                 }
                 return states;
