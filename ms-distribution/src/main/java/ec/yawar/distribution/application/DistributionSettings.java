@@ -9,8 +9,11 @@ import java.time.Duration;
  *                    already there goes before a later EMERGENCY
  * @param agingStep   how long a request waits before it goes up one priority level
  * @param maxAttempts reservations a request may ask for before it fails
+ * @param sagaTimeout how long ms-inventory may take to answer a command, from when it left the outbox
+ * @param batchSize   rows per transaction of the timeout sweep
  */
-public record DistributionSettings(int maxInFlight, Duration agingStep, int maxAttempts) {
+public record DistributionSettings(int maxInFlight, Duration agingStep, int maxAttempts, Duration sagaTimeout,
+        int batchSize) {
 
     public DistributionSettings {
         if (maxInFlight < 1) {

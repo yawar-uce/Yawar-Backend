@@ -22,7 +22,9 @@ class DistributionConfig {
     DistributionSettings distributionSettings(
             @Value("${yawar.distribution.dispatcher.max-in-flight:5}") int maxInFlight,
             @Value("${yawar.distribution.dispatcher.aging-step:15m}") Duration agingStep,
-            @Value("${yawar.distribution.saga.max-attempts:3}") int maxAttempts) {
-        return new DistributionSettings(maxInFlight, agingStep, maxAttempts);
+            @Value("${yawar.distribution.saga.max-attempts:3}") int maxAttempts,
+            @Value("${yawar.distribution.saga.timeout:5m}") Duration sagaTimeout,
+            @Value("${yawar.distribution.saga.batch-size:100}") int batchSize) {
+        return new DistributionSettings(maxInFlight, agingStep, maxAttempts, sagaTimeout, batchSize);
     }
 }

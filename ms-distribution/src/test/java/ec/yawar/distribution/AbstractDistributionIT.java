@@ -19,9 +19,16 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Declarables;
@@ -265,5 +272,27 @@ public abstract class AbstractDistributionIT {
 
     protected long inboxRows(UUID eventId) {
         return jdbc.sql("SELECT count(*) FROM inbox WHERE event_id = ?").param(eventId).query(Long.class).single();
+    }
+
+    // --- concurrency ------------------------------------------------------------------------------------------
+
+    /** Runs everything at the same instant, one thread each, and returns the results in the order given. */
+    @SafeVarargs
+    protected static <T> List<T> atOnce(Callable<T>... instances) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(instances.length);
+        try (ExecutorService pool = Executors.newFixedThreadPool(instances.length)) {
+            List<Future<T>> futures = new ArrayList<>();
+            for (Callable<T> instance : instances) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return instance.call();
+                }));
+            }
+            List<T> results = new ArrayList<>();
+            for (Future<T> future : futures) {
+                results.add(future.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
+            }
+            return results;
+        }
     }
 }

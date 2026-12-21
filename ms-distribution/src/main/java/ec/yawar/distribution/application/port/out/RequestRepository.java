@@ -3,6 +3,8 @@ package ec.yawar.distribution.application.port.out;
 import ec.yawar.distribution.domain.DistributionRequest;
 import ec.yawar.distribution.domain.HospitalCode;
 import ec.yawar.distribution.domain.Priority;
+import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -24,6 +26,9 @@ public interface RequestRepository {
 
     /** Locks the oldest request of that priority that waits its turn; one locked by somebody else is skipped. */
     Optional<DistributionRequest> lockOldestWaiting(Priority priority);
+
+    /** Locks requests whose command left the outbox at least {@code timeout} ago and has no answer. */
+    List<DistributionRequest> lockOverdue(Duration timeout, int limit);
 
     /** Reservations asked for that ms-inventory has not answered. */
     int countReservationsInFlight();

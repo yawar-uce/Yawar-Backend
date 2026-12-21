@@ -19,3 +19,4 @@ yawar:
       max-in-flight: 3
     saga:
       max-attempts: 2
+      sweep-cron: "-"   # same for SagaTimeoutJob.run()
