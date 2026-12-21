@@ -137,3 +137,5 @@ yawar:
       # requests ahead of the next EMERGENCY.
       max-in-flight: ${DISTRIBUTION_MAX_IN_FLIGHT:5}
       aging-step: ${DISTRIBUTION_AGING_STEP:15m}               # one priority level more for every step of waiting
+    saga:
+      max-attempts: ${DISTRIBUTION_MAX_ATTEMPTS:3}             # reservations of one request before it is FAILED

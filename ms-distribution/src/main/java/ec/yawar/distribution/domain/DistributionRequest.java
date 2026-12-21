@@ -142,29 +142,148 @@ public final class DistributionRequest {
         return true;
     }
 
-    /** RESERVED → DISPATCHED. */
+    /**
+     * RESERVED → DISPATCHED. A request that was closed while its units were leaving (a dispatch without answer in time)
+     * comes back as DISPATCHED: the units are on their way and somebody must receive them.
+     */
     public boolean dispatchConfirmed(UUID reservation, Instant now) {
-        if (!isWaitingFor(SagaStep.DISPATCH, reservation)) {
+        if (!reservation.equals(reservationId)) {
+            return false;
+        }
+        if (isClosed()) {
+            become(RequestStatus.DISPATCHED, StatusReason.UNITS_ALREADY_LEFT, StatusChange.SYSTEM, now);
+            return true;
+        }
+        if (status != RequestStatus.RESERVED) {
             return false;
         }
         reservedUntil = null;
-        become(RequestStatus.DISPATCHED, null, stepActor, now);
+        become(RequestStatus.DISPATCHED, null, stepActorOrSystem(), now);
         return true;
     }
 
-    /** DISPATCHED → DELIVERED. */
+    /** DISPATCHED → DELIVERED, also when the answer comes after its timeout. */
     public boolean unitsDelivered(UUID reservation, Instant now) {
-        if (!isWaitingFor(SagaStep.DELIVER, reservation)) {
+        if (status != RequestStatus.DISPATCHED || !reservation.equals(reservationId)) {
             return false;
         }
-        become(RequestStatus.DELIVERED, null, stepActor, now);
+        become(RequestStatus.DELIVERED, null, stepActorOrSystem(), now);
         return true;
+    }
+
+    /**
+     * A reserved unit was blocked or discarded, or the reservation ran out: new units are needed. ms-inventory
+     * announces one loss with up to two events; the second one finds no reservation to lose.
+     *
+     * @param release     whether to send the release (it is harmless when ms-inventory already did it)
+     * @param maxAttempts how many reservations a request may ask for before it fails
+     */
+    public boolean unitsLost(UUID reservation, StatusReason reason, boolean release, int maxAttempts, Instant now) {
+        boolean held = status == RequestStatus.RESERVED && reservation.equals(reservationId);
+        if (!held && !isWaitingFor(SagaStep.RESERVE, reservation)) {
+            return false;
+        }
+        startAgain(reason, release, maxAttempts, now);
+        return true;
+    }
+
+    /**
+     * ms-inventory refused a command of this saga. The compensation of each code is the one of its README ("Rejection
+     * codes"); a pair of command and code that the table does not have stops the saga, for the staff to see.
+     */
+    public boolean commandRefused(Type command, UUID reservation, RejectionCode code, int maxAttempts, Instant now) {
+        return switch (command) {
+            case RESERVE -> isWaitingFor(SagaStep.RESERVE, reservation) && reserveRefused(code, maxAttempts, now);
+            case DISPATCH -> isWaitingFor(SagaStep.DISPATCH, reservation) && dispatchRefused(code, maxAttempts, now);
+            case DELIVER -> isWaitingFor(SagaStep.DELIVER, reservation) && deliverRefused(code, maxAttempts, now);
+            case RELEASE -> reservation.equals(reservationId) && releaseRefused(code, now);
+        };
+    }
+
+    /** Nothing is held, so nothing is released. */
+    private boolean reserveRefused(RejectionCode code, int maxAttempts, Instant now) {
+        switch (code) {
+            case RELEASED_BEFORE_RESERVED ->
+                    become(RequestStatus.CANCELLED, code.reason(), StatusChange.SYSTEM, now);
+            case UNIT_EXPIRED, INVALID_UNIT_TRANSITION -> startAgain(code.reason(), false, maxAttempts, now);
+            default -> become(RequestStatus.FAILED, code.reason(), StatusChange.SYSTEM, now);
+        }
+        return true;
+    }
+
+    /** The units are still held, except when the reservation does not exist. */
+    private boolean dispatchRefused(RejectionCode code, int maxAttempts, Instant now) {
+        startAgain(code.reason(), code != RejectionCode.RESERVATION_NOT_FOUND, maxAttempts, now);
+        return true;
+    }
+
+    /**
+     * Repeating does not help. The table says to send the dispatch first when the reservation is still CONFIRMED; that
+     * cannot happen here, because a request is DISPATCHED only after ms-inventory said that its units left.
+     */
+    private boolean deliverRefused(RejectionCode code, int maxAttempts, Instant now) {
+        if (code == RejectionCode.RESERVATION_NOT_FOUND) {
+            startAgain(code.reason(), false, maxAttempts, now);
+        } else {
+            become(RequestStatus.FAILED, code.reason(), StatusChange.SYSTEM, now);
+        }
+        return true;
+    }
+
+    private boolean releaseRefused(RejectionCode code, Instant now) {
+        if (!isClosed() && !(status == RequestStatus.PENDING && pendingStep == null)) {
+            return false;
+        }
+        if (code == RejectionCode.INVALID_RESERVATION_STATE && isClosed()) {
+            become(RequestStatus.DISPATCHED, StatusReason.UNITS_ALREADY_LEFT, StatusChange.SYSTEM, now);
+        } else {
+            become(RequestStatus.FAILED, code.reason(), StatusChange.SYSTEM, now);
+        }
+        return true;
+    }
+
+    /**
+     * ms-inventory did not answer the pending step in time. A reservation or a dispatch is given up: REJECTED and a
+     * release. A delivery has nothing to release; logistics can confirm it again, and a late answer still counts.
+     */
+    public void timeOut(Instant now) {
+        if (pendingStep == null) {
+            return;
+        }
+        if (pendingStep == SagaStep.DELIVER) {
+            pendingStep = null;
+            stepMessageId = null;
+            updatedAt = now;
+            return;
+        }
+        commands.add(new SagaCommand(Type.RELEASE, reservationId));
+        dropUnits();
+        become(RequestStatus.REJECTED, StatusReason.SAGA_TIMEOUT, StatusChange.SYSTEM, now);
     }
 
     // --- rules ------------------------------------------------------------------------------------------------------
 
     private boolean isWaitingFor(SagaStep step, UUID reservation) {
         return pendingStep == step && reservation.equals(reservationId);
+    }
+
+    /** Over for the hospital, although a refused release can still bring news about its units. */
+    private boolean isClosed() {
+        return status == RequestStatus.CANCELLED || status == RequestStatus.REJECTED;
+    }
+
+    private String stepActorOrSystem() {
+        return stepActor == null ? StatusChange.SYSTEM : stepActor;
+    }
+
+    /** Back to wait for a turn, with a reservation id that is new each time; FAILED when the attempts ran out. */
+    private void startAgain(StatusReason reason, boolean release, int maxAttempts, Instant now) {
+        if (release) {
+            commands.add(new SagaCommand(Type.RELEASE, reservationId));
+        }
+        dropUnits();
+        become(attempts < maxAttempts ? RequestStatus.PENDING : RequestStatus.FAILED, reason, StatusChange.SYSTEM,
+                now);
     }
 
     private void requireStatus(RequestStatus target, RequestStatus... allowed) {

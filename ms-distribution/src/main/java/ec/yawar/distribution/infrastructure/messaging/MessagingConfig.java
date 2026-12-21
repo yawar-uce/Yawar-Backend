@@ -25,6 +25,8 @@ class MessagingConfig {
     Declarables inventoryEventsQueues() {
         return ConsumerTopology.events(InventoryEventsConsumer.QUEUE, InventoryEventsConsumer.UNITS_RESERVED,
                 InventoryEventsConsumer.RESERVATION_REJECTED, InventoryEventsConsumer.DISPATCH_CONFIRMED,
-                InventoryEventsConsumer.UNITS_DELIVERED);
+                InventoryEventsConsumer.UNITS_DELIVERED, InventoryEventsConsumer.COMMAND_REJECTED,
+                InventoryEventsConsumer.RESERVATION_RELEASED, InventoryEventsConsumer.UNIT_BLOCKED,
+                InventoryEventsConsumer.UNIT_DISCARDED);
     }
 }

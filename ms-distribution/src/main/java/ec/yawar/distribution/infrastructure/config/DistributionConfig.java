@@ -21,7 +21,8 @@ class DistributionConfig {
     @Bean
     DistributionSettings distributionSettings(
             @Value("${yawar.distribution.dispatcher.max-in-flight:5}") int maxInFlight,
-            @Value("${yawar.distribution.dispatcher.aging-step:15m}") Duration agingStep) {
-        return new DistributionSettings(maxInFlight, agingStep);
+            @Value("${yawar.distribution.dispatcher.aging-step:15m}") Duration agingStep,
+            @Value("${yawar.distribution.saga.max-attempts:3}") int maxAttempts) {
+        return new DistributionSettings(maxInFlight, agingStep, maxAttempts);
     }
 }

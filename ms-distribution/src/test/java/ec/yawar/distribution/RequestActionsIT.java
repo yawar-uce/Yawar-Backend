@@ -23,10 +23,6 @@ class RequestActionsIT extends AbstractDistributionIT {
         return request;
     }
 
-    private long version(UUID request) {
-        return (Long) row(request).get("version");
-    }
-
     @Test
     void dispatchAndDeliverSendTheirCommandsAndWaitForTheAnswer() {
         UUID request = reserved();
