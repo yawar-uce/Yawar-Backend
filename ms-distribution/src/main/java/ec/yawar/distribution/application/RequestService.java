@@ -40,7 +40,7 @@ public class RequestService {
     public DistributionRequest create(UnitsOrder order, HospitalCode hospital, String idempotencyKey) {
         DistributionRequest request = DistributionRequest.create(UUID.randomUUID(), hospital, order, actor.id(),
                 clock.instant());
-        if (requests.insert(request, idempotencyKey)) {
+        if (writer.insert(request, idempotencyKey)) {
             return request;
         }
         DistributionRequest stored = requests.findByIdempotencyKey(hospital, idempotencyKey).orElseThrow();

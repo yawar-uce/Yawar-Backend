@@ -64,7 +64,8 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
         assertThat(row(request)).containsEntry("status", "PENDING").containsEntry("pending_step", "RESERVE")
                 .containsEntry("attempts", 1)
                 .containsEntry("reservation_id", UUID.fromString(payload.path("reservationId").asString()));
-        assertThat(jdbc.sql("SELECT exchange, routing_key, aggregate_id FROM outbox").query().singleRow())
+        assertThat(jdbc.sql("SELECT exchange, routing_key, aggregate_id FROM outbox "
+                + "WHERE exchange = 'yawar.commands'").query().singleRow())
                 .containsEntry("exchange", COMMANDS).containsEntry("routing_key", "inventory.reserve")
                 .containsEntry("aggregate_id", payload.path("reservationId").asString());
         assertThat(dispatchJob.run().sent()).as("a second run finds nothing new").isZero();
