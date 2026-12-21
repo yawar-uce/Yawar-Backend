@@ -136,6 +136,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: node --test deploy/grafana/coldchain/*.test.mjs
 
+      - name: Changed modules name the modules that depend on them (-am builds all their dependencies)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-changed-modules.sh
+
       - name: Image build cache covers what it caches
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-build-cache.sh
