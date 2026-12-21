@@ -1,0 +1,11 @@
+# gitleaks configuration (secret scan of CI, job "lint and security"): the default rules, plus one allowlist.
+[extend]
+useDefault = true
+
+# The integration tests send the fixed placeholder "key-12345678" as the Idempotency-Key header. It is not a secret,
+# but the generic-api-key rule takes it for one. Allowed only as that exact value and only under the tests.
+[[allowlists]]
+description = "Idempotency-Key placeholder of the integration tests"
+condition = "AND"
+regexes = ['''^key-12345678$''']
+paths = ['''^ms-[a-z-]+/src/test/''']
