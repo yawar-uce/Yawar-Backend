@@ -25,6 +25,7 @@ public final class DistributionRequest {
     private RequestStatus status;
     private StatusReason statusReason;
     private SagaStep pendingStep;
+    private UUID stepMessageId;
     private String stepActor;
     private int attempts;
     private UUID reservationId;
@@ -36,10 +37,11 @@ public final class DistributionRequest {
     private final List<StatusChange> changes = new ArrayList<>();
     private final List<SagaCommand> commands = new ArrayList<>();
 
-    /** Everything that is stored of a request; {@code stepActor} is who asked for the pending step. */
+    /** Everything that is stored of a request; {@code stepMessageId} is the message of the pending
+     * step and {@code stepActor} who asked for it. */
     public record Snapshot(UUID id, HospitalCode hospitalCode, UnitsOrder order, RequestStatus status,
-            StatusReason statusReason, SagaStep pendingStep, String stepActor, int attempts, UUID reservationId,
-            Instant reservedUntil, List<ReservedUnit> units, Instant createdAt, Instant updatedAt, long version) {
+            StatusReason statusReason, SagaStep pendingStep, UUID stepMessageId, String stepActor, int attempts,
+            UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt, Instant updatedAt, long version) {
     }
 
     private DistributionRequest(Snapshot s) {
@@ -50,6 +52,7 @@ public final class DistributionRequest {
         this.createdAt = Objects.requireNonNull(s.createdAt(), "createdAt");
         this.statusReason = s.statusReason();
         this.pendingStep = s.pendingStep();
+        this.stepMessageId = s.stepMessageId();
         this.stepActor = s.stepActor();
         this.attempts = s.attempts();
         this.reservationId = s.reservationId();
@@ -62,7 +65,7 @@ public final class DistributionRequest {
     public static DistributionRequest create(UUID id, HospitalCode hospital, UnitsOrder order, String actor,
             Instant now) {
         DistributionRequest request = new DistributionRequest(new Snapshot(id, hospital, order,
-                RequestStatus.PENDING, null, null, null, 0, null, null, List.of(), now, now, 0));
+                RequestStatus.PENDING, null, null, null, null, 0, null, null, List.of(), now, now, 0));
         request.changes.add(new StatusChange(null, RequestStatus.PENDING, null, actor, now));
         return request;
     }
@@ -72,8 +75,8 @@ public final class DistributionRequest {
     }
 
     public Snapshot snapshot() {
-        return new Snapshot(id, hospitalCode, order, status, statusReason, pendingStep, stepActor, attempts,
-                reservationId, reservedUntil, units, createdAt, updatedAt, version);
+        return new Snapshot(id, hospitalCode, order, status, statusReason, pendingStep, stepMessageId, stepActor,
+                attempts, reservationId, reservedUntil, units, createdAt, updatedAt, version);
     }
 
     // --- what the service and people ask for ------------------------------------------------------------------------
@@ -193,6 +196,7 @@ public final class DistributionRequest {
         status = target;
         statusReason = reason;
         pendingStep = null;
+        stepMessageId = null;
         stepActor = null;
         updatedAt = now;
     }
@@ -207,6 +211,13 @@ public final class DistributionRequest {
     /** The commands to send since the last call, in order. */
     public List<SagaCommand> pullCommands() {
         return pull(commands);
+    }
+
+    /** The command was handed over as that message. The timeout of a step counts from when its message leaves. */
+    public void sentAs(SagaCommand command, UUID messageId) {
+        if (command.type() != Type.RELEASE) {
+            stepMessageId = messageId;
+        }
     }
 
     private static <T> List<T> pull(List<T> pending) {
