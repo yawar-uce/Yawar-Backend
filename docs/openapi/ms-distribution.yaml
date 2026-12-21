@@ -126,6 +126,7 @@ paths:
                 attempts: 0
                 reservationId: null
                 reservedUntil: null
+                reservationExpiringSoon: false
                 units: []
                 createdAt: "2026-12-18T15:00:00Z"
                 updatedAt: "2026-12-18T15:00:00Z"
@@ -230,6 +231,7 @@ paths:
                 attempts: 1
                 reservationId: 5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55
                 reservedUntil: "2026-12-18T15:30:02Z"
+                reservationExpiringSoon: false
                 units:
                   - unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
                     bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
@@ -577,6 +579,7 @@ components:
         - priority
         - status
         - attempts
+        - reservationExpiringSoon
         - units
         - createdAt
         - updatedAt
@@ -625,7 +628,9 @@ components:
         attempts:
           type: integer
           format: int32
-          description: How many times a reservation was asked for
+          description: >-
+            Reservations asked for that count against the limit. One that ran out before it was dispatched
+            (RESERVATION_EXPIRED) is not counted
         reservationId:
           type: [string, "null"]
           format: uuid
@@ -634,6 +639,12 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Only when RESERVED: until when the units are held; after that new ones are reserved"
+        reservationExpiringSoon:
+          type: boolean
+          description: >-
+            True when the request is RESERVED and its units are held for less than 5 minutes more (or the time is
+            already over): logistics should dispatch it first. Computed when the request is read; it does not change
+            the version
         units:
           type: array
           description: Units reserved for the request, the one that expires first first; empty while there are none

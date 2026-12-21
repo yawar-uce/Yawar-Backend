@@ -1,6 +1,7 @@
 package ec.yawar.distribution.domain;
 
 import ec.yawar.distribution.domain.SagaCommand.Type;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +18,9 @@ import java.util.UUID;
  * and hands the second to the outbox, all in one transaction.
  */
 public final class DistributionRequest {
+
+    /** A reservation with less time than this left should be dispatched first. */
+    private static final Duration EXPIRING_SOON = Duration.ofMinutes(5);
 
     private final UUID id;
     private final HospitalCode hospitalCode;
@@ -41,7 +45,8 @@ public final class DistributionRequest {
      * step and {@code stepActor} who asked for it. */
     public record Snapshot(UUID id, HospitalCode hospitalCode, UnitsOrder order, RequestStatus status,
             StatusReason statusReason, SagaStep pendingStep, UUID stepMessageId, String stepActor, int attempts,
-            UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt, Instant updatedAt, long version) {
+            UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt,
+            Instant updatedAt, long version) {
     }
 
     private DistributionRequest(Snapshot s) {
@@ -211,9 +216,14 @@ public final class DistributionRequest {
         return true;
     }
 
-    /** The units are still held, except when the reservation does not exist. */
+    /**
+     * The units are still held, except when the reservation does not exist. A reservation that is in another state and
+     * whose time is over expired: this refusal came before the event that says so.
+     */
     private boolean dispatchRefused(RejectionCode code, int maxAttempts, Instant now) {
-        startAgain(code.reason(), code != RejectionCode.RESERVATION_NOT_FOUND, maxAttempts, now);
+        boolean expired = code == RejectionCode.INVALID_RESERVATION_STATE && !now.isBefore(reservedUntil);
+        startAgain(expired ? StatusReason.RESERVATION_EXPIRED : code.reason(),
+                code != RejectionCode.RESERVATION_NOT_FOUND, maxAttempts, now);
         return true;
     }
 
@@ -276,8 +286,14 @@ public final class DistributionRequest {
         return stepActor == null ? StatusChange.SYSTEM : stepActor;
     }
 
-    /** Back to wait for a turn, with a reservation id that is new each time; FAILED when the attempts ran out. */
+    /**
+     * Back to wait for a turn, with a reservation id that is new each time; FAILED when the attempts ran out. A
+     * reservation that expired is not a failure, so its attempt is given back.
+     */
     private void startAgain(StatusReason reason, boolean release, int maxAttempts, Instant now) {
+        if (reason == StatusReason.RESERVATION_EXPIRED) {
+            attempts--;
+        }
         if (release) {
             commands.add(new SagaCommand(Type.RELEASE, reservationId));
         }
@@ -375,6 +391,7 @@ public final class DistributionRequest {
         return pendingStep;
     }
 
+    /** Reservations asked for, without the ones that expired. */
     public int attempts() {
         return attempts;
     }
@@ -386,6 +403,12 @@ public final class DistributionRequest {
 
     public Instant reservedUntil() {
         return reservedUntil;
+    }
+
+    /** RESERVED and with less than five minutes left, or none: its units go back to the stock unless they leave now. */
+    public boolean reservationExpiringSoon(Instant now) {
+        return status == RequestStatus.RESERVED && reservedUntil != null
+                && now.isAfter(reservedUntil.minus(EXPIRING_SOON));
     }
 
     public List<ReservedUnit> units() {

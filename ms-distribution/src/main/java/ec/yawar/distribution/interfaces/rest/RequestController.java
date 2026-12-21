@@ -19,6 +19,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
+import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -53,11 +54,13 @@ class RequestController {
     private final RequestService requests;
     private final RequestQueryService queries;
     private final CallerHospital caller;
+    private final Clock clock;
 
-    RequestController(RequestService requests, RequestQueryService queries, CallerHospital caller) {
+    RequestController(RequestService requests, RequestQueryService queries, CallerHospital caller, Clock clock) {
         this.requests = requests;
         this.queries = queries;
         this.caller = caller;
+        this.clock = clock;
     }
 
     @PostMapping
@@ -94,7 +97,8 @@ class RequestController {
         requireValidKey(idempotencyKey);
         DistributionRequest request = requests.create(body.toOrder(), hospital, idempotencyKey);
         return ResponseEntity.accepted().location(URI.create(BASE + "/" + request.id()))
-                .eTag(ETags.of(request.version())).body(RequestResponse.from(request));
+                .eTag(ETags.of(request.version()))
+                .body(RequestResponse.from(request, clock.instant()));
     }
 
     @GetMapping
@@ -119,7 +123,7 @@ class RequestController {
             int page,
             @Parameter(description = "Requests per page, 1 to 50") @RequestParam(defaultValue = "20") @Min(1)
             @Max(RequestQueryService.MAX_PAGE_SIZE) int size) {
-        return RequestPageResponse.from(queries.list(status, priority, page, size));
+        return RequestPageResponse.from(queries.list(status, priority, page, size), clock.instant());
     }
 
     @GetMapping("/{id}")
@@ -140,7 +144,8 @@ class RequestController {
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
     ResponseEntity<RequestResponse> one(@PathVariable UUID id) {
         DistributionRequest request = queries.one(id);
-        return ResponseEntity.ok().eTag(ETags.of(request.version())).body(RequestResponse.from(request));
+        return ResponseEntity.ok().eTag(ETags.of(request.version()))
+                .body(RequestResponse.from(request, clock.instant()));
     }
 
     @GetMapping("/{id}/history")
@@ -181,7 +186,8 @@ class RequestController {
             @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
         HospitalCode hospital = caller.required();
         DistributionRequest request = requests.cancel(id, hospital, version(ifMatch));
-        return ResponseEntity.ok().eTag(ETags.of(request.version())).body(RequestResponse.from(request));
+        return ResponseEntity.ok().eTag(ETags.of(request.version()))
+                .body(RequestResponse.from(request, clock.instant()));
     }
 
     @PostMapping("/{id}/dispatch")
@@ -216,8 +222,9 @@ class RequestController {
         return accepted(requests.deliver(id, version(ifMatch)));
     }
 
-    private static ResponseEntity<RequestResponse> accepted(DistributionRequest request) {
-        return ResponseEntity.accepted().eTag(ETags.of(request.version())).body(RequestResponse.from(request));
+    private ResponseEntity<RequestResponse> accepted(DistributionRequest request) {
+        return ResponseEntity.accepted().eTag(ETags.of(request.version()))
+                .body(RequestResponse.from(request, clock.instant()));
     }
 
     /** 428 without the header; a value that is not {@code "<version>"} can match no version, so 412. */
