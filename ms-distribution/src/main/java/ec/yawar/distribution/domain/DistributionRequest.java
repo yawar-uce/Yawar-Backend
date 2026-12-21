@@ -1,0 +1,276 @@
+package ec.yawar.distribution.domain;
+
+import ec.yawar.distribution.domain.SagaCommand.Type;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * A blood request of a hospital and the state of its saga with ms-inventory. What people ask for (cancel, dispatch,
+ * deliver) is refused with an exception when the status does not allow it; what ms-inventory answers is applied only
+ * when it is about the current reservation and the step that is being waited for, and otherwise changes nothing (the
+ * method returns {@code false}): answers can be repeated, late or out of order.
+ *
+ * <p>Every change leaves its history entry and the commands it needs in the aggregate; the use case stores the first
+ * and hands the second to the outbox, all in one transaction.
+ */
+public final class DistributionRequest {
+
+    private final UUID id;
+    private final HospitalCode hospitalCode;
+    private final UnitsOrder order;
+    private final Instant createdAt;
+    private RequestStatus status;
+    private StatusReason statusReason;
+    private SagaStep pendingStep;
+    private String stepActor;
+    private int attempts;
+    private UUID reservationId;
+    private Instant reservedUntil;
+    private List<ReservedUnit> units;
+    private Instant updatedAt;
+    private long version;
+
+    private final List<StatusChange> changes = new ArrayList<>();
+    private final List<SagaCommand> commands = new ArrayList<>();
+
+    /** Everything that is stored of a request; {@code stepActor} is who asked for the pending step. */
+    public record Snapshot(UUID id, HospitalCode hospitalCode, UnitsOrder order, RequestStatus status,
+            StatusReason statusReason, SagaStep pendingStep, String stepActor, int attempts, UUID reservationId,
+            Instant reservedUntil, List<ReservedUnit> units, Instant createdAt, Instant updatedAt, long version) {
+    }
+
+    private DistributionRequest(Snapshot s) {
+        this.id = Objects.requireNonNull(s.id(), "id");
+        this.hospitalCode = Objects.requireNonNull(s.hospitalCode(), "hospitalCode");
+        this.order = Objects.requireNonNull(s.order(), "order");
+        this.status = Objects.requireNonNull(s.status(), "status");
+        this.createdAt = Objects.requireNonNull(s.createdAt(), "createdAt");
+        this.statusReason = s.statusReason();
+        this.pendingStep = s.pendingStep();
+        this.stepActor = s.stepActor();
+        this.attempts = s.attempts();
+        this.reservationId = s.reservationId();
+        this.reservedUntil = s.reservedUntil();
+        this.units = List.copyOf(s.units());
+        this.updatedAt = s.updatedAt();
+        this.version = s.version();
+    }
+
+    public static DistributionRequest create(UUID id, HospitalCode hospital, UnitsOrder order, String actor,
+            Instant now) {
+        DistributionRequest request = new DistributionRequest(new Snapshot(id, hospital, order,
+                RequestStatus.PENDING, null, null, null, 0, null, null, List.of(), now, now, 0));
+        request.changes.add(new StatusChange(null, RequestStatus.PENDING, null, actor, now));
+        return request;
+    }
+
+    public static DistributionRequest restore(Snapshot stored) {
+        return new DistributionRequest(stored);
+    }
+
+    public Snapshot snapshot() {
+        return new Snapshot(id, hospitalCode, order, status, statusReason, pendingStep, stepActor, attempts,
+                reservationId, reservedUntil, units, createdAt, updatedAt, version);
+    }
+
+    // --- what the service and people ask for ------------------------------------------------------------------------
+
+    /** The turn of a PENDING request came: ask ms-inventory for its units under a reservation id never used before. */
+    public void askReservation(UUID newReservationId, Instant now) {
+        requireStatus(RequestStatus.RESERVED, RequestStatus.PENDING);
+        startStep(SagaStep.RESERVE, StatusChange.SYSTEM, now);
+        attempts++;
+        reservationId = Objects.requireNonNull(newReservationId, "newReservationId");
+        commands.add(new SagaCommand(Type.RESERVE, reservationId));
+    }
+
+    /** Stays RESERVED until ms-inventory confirms that the units left. */
+    public void askDispatch(String actor, Instant now) {
+        requireStatus(RequestStatus.DISPATCHED, RequestStatus.RESERVED);
+        startStep(SagaStep.DISPATCH, actor, now);
+        commands.add(new SagaCommand(Type.DISPATCH, reservationId));
+    }
+
+    /** Stays DISPATCHED until ms-inventory confirms the delivery. */
+    public void askDelivery(String actor, Instant now) {
+        requireStatus(RequestStatus.DELIVERED, RequestStatus.DISPATCHED);
+        startStep(SagaStep.DELIVER, actor, now);
+        commands.add(new SagaCommand(Type.DELIVER, reservationId));
+    }
+
+    /**
+     * The hospital no longer wants the units. A reservation that was asked for is released even when its answer has not
+     * arrived: ms-inventory refuses a reserve that comes after its release.
+     */
+    public void cancel(String actor, Instant now) {
+        requireStatus(RequestStatus.CANCELLED, RequestStatus.PENDING, RequestStatus.RESERVED);
+        if (pendingStep == SagaStep.DISPATCH) {
+            throw new StepInProgressException(pendingStep);
+        }
+        if (status == RequestStatus.RESERVED || pendingStep == SagaStep.RESERVE) {
+            commands.add(new SagaCommand(Type.RELEASE, reservationId));
+        }
+        dropUnits();
+        become(RequestStatus.CANCELLED, StatusReason.CANCELLED_BY_HOSPITAL, actor, now);
+    }
+
+    // --- what ms-inventory answers ----------------------------------------------------------------------------------
+
+    /** PENDING → RESERVED. */
+    public boolean unitsReserved(UUID reservation, List<ReservedUnit> reserved, Instant until, Instant now) {
+        if (!isWaitingFor(SagaStep.RESERVE, reservation)) {
+            return false;
+        }
+        units = List.copyOf(reserved);
+        reservedUntil = until;
+        become(RequestStatus.RESERVED, null, StatusChange.SYSTEM, now);
+        return true;
+    }
+
+    /** PENDING → REJECTED: there is not enough stock. */
+    public boolean stockRejected(UUID reservation, Instant now) {
+        if (!isWaitingFor(SagaStep.RESERVE, reservation)) {
+            return false;
+        }
+        become(RequestStatus.REJECTED, StatusReason.INSUFFICIENT_STOCK, StatusChange.SYSTEM, now);
+        return true;
+    }
+
+    /** RESERVED → DISPATCHED. */
+    public boolean dispatchConfirmed(UUID reservation, Instant now) {
+        if (!isWaitingFor(SagaStep.DISPATCH, reservation)) {
+            return false;
+        }
+        reservedUntil = null;
+        become(RequestStatus.DISPATCHED, null, stepActor, now);
+        return true;
+    }
+
+    /** DISPATCHED → DELIVERED. */
+    public boolean unitsDelivered(UUID reservation, Instant now) {
+        if (!isWaitingFor(SagaStep.DELIVER, reservation)) {
+            return false;
+        }
+        become(RequestStatus.DELIVERED, null, stepActor, now);
+        return true;
+    }
+
+    // --- rules ------------------------------------------------------------------------------------------------------
+
+    private boolean isWaitingFor(SagaStep step, UUID reservation) {
+        return pendingStep == step && reservation.equals(reservationId);
+    }
+
+    private void requireStatus(RequestStatus target, RequestStatus... allowed) {
+        if (!List.of(allowed).contains(status)) {
+            throw new InvalidRequestTransitionException(status, target);
+        }
+    }
+
+    private void startStep(SagaStep step, String actor, Instant now) {
+        if (pendingStep != null) {
+            throw new StepInProgressException(pendingStep);
+        }
+        pendingStep = step;
+        stepActor = actor;
+        updatedAt = now;
+    }
+
+    private void dropUnits() {
+        units = List.of();
+        reservedUntil = null;
+    }
+
+    /** The only place where the status changes: whatever was being waited for is over, and the history knows. */
+    private void become(RequestStatus target, StatusReason reason, String actor, Instant now) {
+        if (!status.canBecome(target)) {
+            throw new InvalidRequestTransitionException(status, target);
+        }
+        changes.add(new StatusChange(status, target, reason, actor, now));
+        status = target;
+        statusReason = reason;
+        pendingStep = null;
+        stepActor = null;
+        updatedAt = now;
+    }
+
+    // --- for the use cases ------------------------------------------------------------------------------------------
+
+    /** The history entries since the last call, oldest first. */
+    public List<StatusChange> pullChanges() {
+        return pull(changes);
+    }
+
+    /** The commands to send since the last call, in order. */
+    public List<SagaCommand> pullCommands() {
+        return pull(commands);
+    }
+
+    private static <T> List<T> pull(List<T> pending) {
+        List<T> pulled = List.copyOf(pending);
+        pending.clear();
+        return pulled;
+    }
+
+    /** The repository stored it under this version. */
+    public void storedAs(long storedVersion) {
+        this.version = storedVersion;
+    }
+
+    public UUID id() {
+        return id;
+    }
+
+    public HospitalCode hospitalCode() {
+        return hospitalCode;
+    }
+
+    public UnitsOrder order() {
+        return order;
+    }
+
+    public RequestStatus status() {
+        return status;
+    }
+
+    public StatusReason statusReason() {
+        return statusReason;
+    }
+
+    /** The step ms-inventory has not answered yet, or null. */
+    public SagaStep pendingStep() {
+        return pendingStep;
+    }
+
+    public int attempts() {
+        return attempts;
+    }
+
+    /** The reservation of the last attempt, or null before the first one. */
+    public UUID reservationId() {
+        return reservationId;
+    }
+
+    public Instant reservedUntil() {
+        return reservedUntil;
+    }
+
+    public List<ReservedUnit> units() {
+        return units;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant updatedAt() {
+        return updatedAt;
+    }
+
+    public long version() {
+        return version;
+    }
+}
