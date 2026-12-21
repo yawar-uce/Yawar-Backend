@@ -32,7 +32,9 @@ info:
 
     `PENDING → RESERVED → DISPATCHED → DELIVERED`, or `REJECTED` (no stock, or no answer in time), `CANCELLED` (by the
     hospital) or `FAILED` (staff must look at it). A request goes back from RESERVED to PENDING when its units were
-    lost (blocked, discarded, expired or the reservation ran out) and new ones are being reserved.
+    lost (blocked, discarded, expired or the reservation ran out) and new ones are being reserved. When the
+    reservations of a request run out several times in a row (4 by default) without anybody dispatching it, it ends
+    FAILED with `RESERVATION_ABANDONED` and its units go back to the stock.
 
     **Priority.** Reservations are asked for by priority (EMERGENCY, URGENT, ROUTINE) and then by age. A request that
     waits goes up one level every few minutes, so a ROUTINE one is never left behind for ever.
@@ -635,6 +637,7 @@ components:
             - UNIT_BLOCKED
             - UNIT_DISCARDED
             - RESERVATION_EXPIRED
+            - RESERVATION_ABANDONED
             - UNIT_NOT_ELIGIBLE
             - RESERVATION_NOT_FOUND
             - INVALID_RESERVATION_STATE
@@ -766,7 +769,8 @@ components:
             Why. INSUFFICIENT_STOCK and SAGA_TIMEOUT (no answer of ms-inventory in time) end in REJECTED;
             CANCELLED_BY_HOSPITAL in CANCELLED. UNIT_BLOCKED, UNIT_DISCARDED, RESERVATION_EXPIRED, UNIT_NOT_ELIGIBLE,
             RESERVATION_NOT_FOUND and INVALID_RESERVATION_STATE send the request back to PENDING for a new reservation,
-            or to FAILED when the attempts ran out or staff must act. UNITS_ALREADY_LEFT: a cancelled request whose
+            or to FAILED when the attempts ran out or staff must act. RESERVATION_ABANDONED ends in FAILED: the
+            reservations ran out several times in a row and nobody dispatched the request. UNITS_ALREADY_LEFT: a cancelled request whose
             units had already been dispatched. Null for the normal steps. New values may be added
           enum:
             - INSUFFICIENT_STOCK
@@ -775,6 +779,7 @@ components:
             - UNIT_BLOCKED
             - UNIT_DISCARDED
             - RESERVATION_EXPIRED
+            - RESERVATION_ABANDONED
             - UNIT_NOT_ELIGIBLE
             - RESERVATION_NOT_FOUND
             - INVALID_RESERVATION_STATE

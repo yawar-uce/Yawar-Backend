@@ -139,6 +139,7 @@ yawar:
       aging-step: ${DISTRIBUTION_AGING_STEP:15m}               # one priority level more for every step of waiting
     saga:
       max-attempts: ${DISTRIBUTION_MAX_ATTEMPTS:3}             # reservations of one request before it is FAILED
+      max-expiries: ${DISTRIBUTION_MAX_EXPIRIES:4}             # reservations in a row that nobody dispatched in time
       # A command without answer is given up. It counts from when the command left the outbox, so a request that waits
       # its turn, or a broker that is down, does not use it up.
       timeout: ${DISTRIBUTION_SAGA_TIMEOUT:5m}

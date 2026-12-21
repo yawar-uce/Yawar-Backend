@@ -10,6 +10,8 @@ public enum StatusReason {
     UNIT_DISCARDED,
     /** The reservation was not dispatched within its time to live. */
     RESERVATION_EXPIRED,
+    /** Several reservations in a row expired: nobody attends the request. */
+    RESERVATION_ABANDONED,
     UNIT_NOT_ELIGIBLE,
     RESERVATION_NOT_FOUND,
     INVALID_RESERVATION_STATE,

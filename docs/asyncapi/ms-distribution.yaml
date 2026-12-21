@@ -9,7 +9,7 @@ info:
 
     **Headers.** AMQP headers `traceparent` (W3C trace context, when a trace is active) and `x-correlation-id`, the same values as the envelope; AMQP properties `message-id` (= `eventId`), `type` (= `eventType`), `app-id` (= `producer`), content type `application/json` and persistent delivery.
 
-    **Idempotency.** Delivery is at least once and unordered. An event is processed once: its `eventId` is stored in the inbox, in the transaction of its effect. The commands carry a fresh `eventId` and the `reservationId`, which makes them idempotent in ms-inventory.
+    **Idempotency.** Delivery is at least once and unordered. An event is processed once: its `eventId` is stored in the inbox, in the transaction of its effect. The commands carry a fresh `eventId` and the `reservationId`, which makes them idempotent in ms-inventory. RequestReserved can come several times for one request: its consumers deduplicate by (`requestId`, `reservationId`).
 
     **Partition key.** The envelope `aggregateId`: the `reservationId` of a command, the `requestId` of an event. `aggregateVersion` of an event is the version of the request, the one of its ETag: drop an event that is older than the last one seen.
 
@@ -46,7 +46,7 @@ channels:
   releaseReservation:
     address: inventory.release
     description: 'Compensation: the hospital cancelled, there was no answer in time, a reserved unit was blocked or discarded,
-      or the dispatch was refused. The units go back to the stock; harmless when nothing is held.'
+      the dispatch was refused, or the request was given up because nobody attended it. The units go back to the stock; harmless when nothing is held.'
     servers:
     - $ref: '#/servers/rabbitmq'
     bindings:
@@ -236,7 +236,7 @@ channels:
         $ref: '#/components/messages/RequestCreated'
   requestReserved:
     address: distribution.request.reserved
-    description: 'PENDING → RESERVED. It can be published again for the same request when its units were lost or the reservation ran out and new ones were reserved; the way back to PENDING is not an event.'
+    description: 'PENDING → RESERVED. It can be published again for the same request when its units were lost or the reservation ran out and new ones were reserved; the way back to PENDING is not an event. Every reservation has its own `reservationId`: consumers deduplicate by (`requestId`, `reservationId`).'
     servers:
     - $ref: '#/servers/rabbitmq'
     bindings:
@@ -311,7 +311,7 @@ channels:
         $ref: '#/components/messages/RequestCancelled'
   requestFailed:
     address: distribution.request.failed
-    description: 'Any open status → FAILED: the attempts ran out, or ms-inventory refused a step that cannot be repeated.'
+    description: 'Any open status → FAILED: the attempts ran out, ms-inventory refused a step that cannot be repeated, or the reservations ran out several times in a row (4 by default) and nobody dispatched the request (RESERVATION_ABANDONED).'
     servers:
     - $ref: '#/servers/rabbitmq'
     bindings:
@@ -1329,7 +1329,7 @@ components:
           - EMERGENCY
     RequestReserved:
       type: object
-      description: Payload of distribution.request.reserved.
+      description: 'Payload of distribution.request.reserved. Its key for a consumer is (`requestId`, `reservationId`): a new `reservationId` is a new reservation that replaces the one before, and a known pair is a repeat.'
       required:
       - requestId
       - hospitalCode
@@ -1520,6 +1520,7 @@ components:
           - UNIT_NOT_ELIGIBLE
           - RESERVATION_NOT_FOUND
           - INVALID_RESERVATION_STATE
+          - RESERVATION_ABANDONED
     ReserveUnits:
       type: object
       description: Payload of the command inventory.reserve. A payload that does not fit is dead-lettered at once (there

@@ -75,6 +75,9 @@ class RequestEntity {
     @Column(nullable = false)
     private int attempts;
 
+    @Column(name = "expiries_in_a_row", nullable = false)
+    private int expiriesInARow;
+
     @Column(name = "reservation_id")
     private UUID reservationId;
 
@@ -106,6 +109,7 @@ class RequestEntity {
         this.stepMessageId = s.stepMessageId();
         this.stepActor = s.stepActor();
         this.attempts = s.attempts();
+        this.expiriesInARow = s.expiriesInARow();
         this.reservationId = s.reservationId();
         this.reservedUntil = s.reservedUntil();
         this.updatedAt = s.updatedAt();
@@ -119,7 +123,7 @@ class RequestEntity {
     DistributionRequest toDomain() {
         return DistributionRequest.restore(new DistributionRequest.Snapshot(id, new HospitalCode(hospitalCode),
                 new UnitsOrder(bloodType, component, quantity, priority), status, statusReason, pendingStep,
-                stepMessageId, stepActor, attempts, reservationId, reservedUntil,
+                stepMessageId, stepActor, attempts, expiriesInARow, reservationId, reservedUntil,
                 units.stream().map(RequestUnitRow::toDomain).toList(), createdAt, updatedAt, version));
     }
 

@@ -147,6 +147,26 @@ class RequestEventsContractIT extends AbstractDistributionIT {
     }
 
     @Test
+    void everyRenewalHasItsOwnReservationAndTheLastOneSaysThatItWasAbandoned() {
+        UUID request = create("quito-hcam", Priority.URGENT);
+        next("distribution.request.created", request, 0);
+        Set<String> reservations = new TreeSet<>();
+        for (int expiry = 1; expiry <= 4; expiry++) {   // max-expiries is 4 by default
+            UUID reservation = askReservation(request);
+            deliver(unitsReserved(request, reservation, 2));
+            Envelope reserved = next("distribution.request.reserved", request, version(request));
+            assertThat(reservations.add(reserved.payload().path("reservationId").asString()))
+                    .as("consumers deduplicate by (requestId, reservationId)").isTrue();
+            deliver(reservationReleased(request, reservation, "EXPIRED"));
+        }
+
+        Envelope failed = next("distribution.request.failed", request, version(request));
+        assertReason(failed, "RESERVATION_ABANDONED");
+        assertThat(reservations).contains(failed.payload().path("reservationId").asString());
+        assertNothingElse();
+    }
+
+    @Test
     void whatChangesNothingPublishesNothing() {
         UnitsOrder order = new UnitsOrder(BloodType.O_NEG, Component.RBC, 1, Priority.ROUTINE);
         HospitalCode hospital = new HospitalCode("quito-hcam");

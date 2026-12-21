@@ -23,7 +23,8 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class SagaCompensationTest {
 
-    private static final int MAX_ATTEMPTS = 3;
+    private static final RetryLimits LIMITS = new RetryLimits(3, 4);
+    private static final RetryLimits ONE_ATTEMPT = new RetryLimits(1, 4);
 
     private static DistributionRequest dispatching() {
         DistributionRequest request = in(RequestStatus.RESERVED);
@@ -77,7 +78,7 @@ class SagaCompensationTest {
         DistributionRequest request = waitingFor(command);
         RequestStatus from = request.status();
 
-        assertThat(request.commandRefused(command, RESERVATION, RejectionCode.of(code).orElseThrow(), MAX_ATTEMPTS,
+        assertThat(request.commandRefused(command, RESERVATION, RejectionCode.of(code).orElseThrow(), LIMITS,
                 LATER)).isTrue();
 
         assertThat(request.status()).isEqualTo(status);
@@ -101,7 +102,7 @@ class SagaCompensationTest {
     void withoutAttemptsLeftTheRequestFailsForTheStaffToSee(Type command, String code) {
         DistributionRequest request = waitingFor(command);
 
-        request.commandRefused(command, RESERVATION, RejectionCode.of(code).orElseThrow(), 1, LATER);
+        request.commandRefused(command, RESERVATION, RejectionCode.of(code).orElseThrow(), ONE_ATTEMPT, LATER);
 
         assertThat(request.status()).isEqualTo(RequestStatus.FAILED);
     }
@@ -113,7 +114,7 @@ class SagaCompensationTest {
         RequestStatus before = request.status();
 
         assertThat(request.commandRefused(command, UUID.randomUUID(), RejectionCode.INVALID_UNIT_TRANSITION,
-                MAX_ATTEMPTS, LATER)).isFalse();
+                LIMITS, LATER)).isFalse();
 
         assertThat(request.status()).isEqualTo(before);
         assertThat(request.pullCommands()).isEmpty();
@@ -126,7 +127,7 @@ class SagaCompensationTest {
         request.pullChanges();
 
         assertThat(request.commandRefused(Type.RESERVE, RESERVATION, RejectionCode.RELEASED_BEFORE_RESERVED,
-                MAX_ATTEMPTS, LATER)).isFalse();
+                LIMITS, LATER)).isFalse();
 
         assertThat(request.status()).isEqualTo(RequestStatus.CANCELLED);
         assertThat(request.statusReason()).isEqualTo(StatusReason.CANCELLED_BY_HOSPITAL);
@@ -141,7 +142,7 @@ class SagaCompensationTest {
     void aBlockedUnitReleasesTheReservationAndWaitsForNewUnits() {
         DistributionRequest request = in(RequestStatus.RESERVED);
 
-        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, true, MAX_ATTEMPTS, LATER)).isTrue();
+        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, true, LIMITS, LATER)).isTrue();
 
         assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
         assertThat(request.units()).isEmpty();
@@ -150,14 +151,14 @@ class SagaCompensationTest {
         assertThat(request.pullChanges()).containsExactly(new StatusChange(RequestStatus.RESERVED,
                 RequestStatus.PENDING, StatusReason.UNIT_BLOCKED, StatusChange.SYSTEM, LATER));
         // ms-inventory announces the same loss twice: the unit and its reservation.
-        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, false, MAX_ATTEMPTS, LATER)).isFalse();
+        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, false, LIMITS, LATER)).isFalse();
     }
 
     @Test
     void theLossMayArriveBeforeTheReservationItself() {
         DistributionRequest request = reserving();
 
-        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_DISCARDED, true, MAX_ATTEMPTS, LATER)).isTrue();
+        assertThat(request.unitsLost(RESERVATION, StatusReason.UNIT_DISCARDED, true, LIMITS, LATER)).isTrue();
         assertThat(request.unitsReserved(RESERVATION, UNITS, UNTIL, LATER)).as("too late").isFalse();
 
         assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
@@ -169,7 +170,7 @@ class SagaCompensationTest {
         DistributionRequest request = in(RequestStatus.RESERVED);
 
         // Even with a single attempt allowed: nothing failed, nobody dispatched it in time.
-        assertThat(request.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, 1, LATER)).isTrue();
+        assertThat(request.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, ONE_ATTEMPT, LATER)).isTrue();
 
         assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
         assertThat(request.statusReason()).isEqualTo(StatusReason.RESERVATION_EXPIRED);
@@ -179,13 +180,59 @@ class SagaCompensationTest {
         assertThat(request.attempts()).isEqualTo(1);
     }
 
+    /** The request, RESERVED again under a new reservation, which is returned. */
+    private static UUID reserveAgain(DistributionRequest request) {
+        UUID reservation = UUID.randomUUID();
+        request.askReservation(reservation, NOW);
+        assertThat(request.unitsReserved(reservation, UNITS, UNTIL, NOW)).isTrue();
+        request.pullCommands();
+        return reservation;
+    }
+
+    @Test
+    void aRequestThatNobodyAttendsIsGivenUpAndItsUnitsReleased() {
+        DistributionRequest request = in(RequestStatus.RESERVED);
+        RetryLimits limits = new RetryLimits(1, 2);
+        request.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
+        UUID second = reserveAgain(request);
+
+        assertThat(request.unitsLost(second, StatusReason.RESERVATION_EXPIRED, false, limits, LATER)).isTrue();
+
+        assertThat(request.status()).isEqualTo(RequestStatus.FAILED);
+        assertThat(request.statusReason()).hasToString("RESERVATION_ABANDONED");
+        assertThat(request.units()).isEmpty();
+        assertThat(request.pullCommands()).containsExactly(new SagaCommand(Type.RELEASE, second));
+        assertThat(request.attempts()).as("an expiry is still no failed attempt").isZero();
+    }
+
+    @Test
+    void onlyExpiriesInARowCount() {
+        RetryLimits limits = new RetryLimits(3, 2);
+
+        DistributionRequest blocked = in(RequestStatus.RESERVED);
+        blocked.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.UNIT_BLOCKED, true, limits, LATER);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(blocked.status()).as("a failure in between").isEqualTo(RequestStatus.PENDING);
+        blocked.unitsLost(reserveAgain(blocked), StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        assertThat(blocked.status()).isEqualTo(RequestStatus.FAILED);
+
+        DistributionRequest attended = in(RequestStatus.RESERVED);
+        attended.unitsLost(RESERVATION, StatusReason.RESERVATION_EXPIRED, false, limits, LATER);
+        UUID second = reserveAgain(attended);
+        attended.askDispatch("driver", NOW);
+        attended.commandRefused(Type.DISPATCH, second, RejectionCode.INVALID_RESERVATION_STATE, limits, UNTIL);
+        assertThat(attended.status()).as("logistics attended it, too late").isEqualTo(RequestStatus.PENDING);
+    }
+
     @Test
     void aDispatchRefusedBecauseTheReservationHadExpiredUsesNoAttemptEither() {
         DistributionRequest request = dispatching();
 
         // The refusal of the dispatch arrived before inventory.reservation.released (EXPIRED).
-        assertThat(request.commandRefused(Type.DISPATCH, RESERVATION, RejectionCode.INVALID_RESERVATION_STATE, 1,
-                UNTIL)).isTrue();
+        assertThat(request.commandRefused(Type.DISPATCH, RESERVATION, RejectionCode.INVALID_RESERVATION_STATE,
+                ONE_ATTEMPT, UNTIL)).isTrue();
 
         assertThat(request.status()).isEqualTo(RequestStatus.PENDING);
         assertThat(request.statusReason()).isEqualTo(StatusReason.RESERVATION_EXPIRED);
@@ -195,7 +242,7 @@ class SagaCompensationTest {
     @ParameterizedTest
     @EnumSource(value = RequestStatus.class, names = {"DISPATCHED", "DELIVERED", "CANCELLED", "REJECTED"})
     void unitsThatAreNoLongerHeldCannotBeLost(RequestStatus status) {
-        assertThat(in(status).unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, true, MAX_ATTEMPTS, LATER)).isFalse();
+        assertThat(in(status).unitsLost(RESERVATION, StatusReason.UNIT_BLOCKED, true, LIMITS, LATER)).isFalse();
     }
 
     @Test

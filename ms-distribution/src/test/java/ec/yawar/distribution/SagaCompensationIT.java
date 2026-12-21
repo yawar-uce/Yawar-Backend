@@ -57,13 +57,6 @@ class SagaCompensationIT extends AbstractDistributionIT {
         return envelope(type, payload.path("unitId").asString(), payload);
     }
 
-    private static Envelope reservationReleased(UUID request, UUID reservation, String reason) {
-        ObjectNode payload = JSON.createObjectNode().put("reservationId", reservation.toString())
-                .put("requestId", request.toString()).put("reason", reason);
-        payload.putArray("unitIds").add(UUID.randomUUID().toString());
-        return envelope("inventory.reservation.released", reservation.toString(), payload);
-    }
-
     @ParameterizedTest(name = "{0} refused with {2}")
     @CsvSource({
             "inventory.reserve,  RELEASED_BEFORE_RESERVED,  released-before-reserved,  CANCELLED,  0",
@@ -167,6 +160,28 @@ class SagaCompensationIT extends AbstractDistributionIT {
             deliver(unitEvent("inventory.unit.blocked", reservation));
             assertThat(statusOf(request)).isEqualTo(status);
         }
+    }
+
+    @Test
+    void aRequestThatNobodyAttendsEndsFailedAndItsUnitsAreReleased() {
+        UUID request = create("quito-hcam", Priority.URGENT);
+        UUID last = null;
+        for (int expiry = 1; expiry <= 4; expiry++) {   // max-expiries is 4 by default
+            assertThat(outbox("inventory.release")).as("before the expiry %d", expiry).isEmpty();
+            last = askReservation(request);
+            deliver(unitsReserved(request, last, 2));
+            deliver(reservationReleased(request, last, "EXPIRED"));
+        }
+
+        assertThat(row(request)).containsEntry("status", "FAILED")
+                .containsEntry("status_reason", "RESERVATION_ABANDONED").containsEntry("pending_step", null)
+                .containsEntry("attempts", 0);
+        assertThat(jdbc.sql("SELECT count(*) FROM request_unit WHERE request_id = ?").param(request)
+                .query(Long.class).single()).isZero();
+        assertThat(outbox("inventory.release")).singleElement()
+                .extracting(release -> release.path("reservationId").asString()).isEqualTo(last.toString());
+        assertThat(history(request)).last().isEqualTo("RESERVED>FAILED:RESERVATION_ABANDONED");
+        assertThat(dispatchJob.run().sent()).as("it does not wait for a turn any more").isZero();
     }
 
     @Test

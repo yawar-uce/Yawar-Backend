@@ -274,6 +274,13 @@ public abstract class AbstractDistributionIT {
         return envelope(type, reservation.toString(), payload);
     }
 
+    protected static Envelope reservationReleased(UUID request, UUID reservation, String reason) {
+        ObjectNode payload = JSON.createObjectNode().put("reservationId", reservation.toString())
+                .put("requestId", request.toString()).put("reason", reason);
+        payload.putArray("unitIds").add(UUID.randomUUID().toString());
+        return envelope("inventory.reservation.released", reservation.toString(), payload);
+    }
+
     private static ObjectNode reservationPayload(UUID request, UUID reservation) {
         return JSON.createObjectNode().put("reservationId", reservation.toString())
                 .put("requestId", request.toString());

@@ -32,6 +32,7 @@ public final class DistributionRequest {
     private UUID stepMessageId;
     private String stepActor;
     private int attempts;
+    private int expiriesInARow;
     private UUID reservationId;
     private Instant reservedUntil;
     private List<ReservedUnit> units;
@@ -45,7 +46,7 @@ public final class DistributionRequest {
      * step and {@code stepActor} who asked for it. */
     public record Snapshot(UUID id, HospitalCode hospitalCode, UnitsOrder order, RequestStatus status,
             StatusReason statusReason, SagaStep pendingStep, UUID stepMessageId, String stepActor, int attempts,
-            UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt,
+            int expiriesInARow, UUID reservationId, Instant reservedUntil, List<ReservedUnit> units, Instant createdAt,
             Instant updatedAt, long version) {
     }
 
@@ -60,6 +61,7 @@ public final class DistributionRequest {
         this.stepMessageId = s.stepMessageId();
         this.stepActor = s.stepActor();
         this.attempts = s.attempts();
+        this.expiriesInARow = s.expiriesInARow();
         this.reservationId = s.reservationId();
         this.reservedUntil = s.reservedUntil();
         this.units = List.copyOf(s.units());
@@ -70,7 +72,7 @@ public final class DistributionRequest {
     public static DistributionRequest create(UUID id, HospitalCode hospital, UnitsOrder order, String actor,
             Instant now) {
         DistributionRequest request = new DistributionRequest(new Snapshot(id, hospital, order,
-                RequestStatus.PENDING, null, null, null, null, 0, null, null, List.of(), now, now, 0));
+                RequestStatus.PENDING, null, null, null, null, 0, 0, null, null, List.of(), now, now, 0));
         request.changes.add(new StatusChange(null, RequestStatus.PENDING, null, actor, now));
         return request;
     }
@@ -81,7 +83,7 @@ public final class DistributionRequest {
 
     public Snapshot snapshot() {
         return new Snapshot(id, hospitalCode, order, status, statusReason, pendingStep, stepMessageId, stepActor,
-                attempts, reservationId, reservedUntil, units, createdAt, updatedAt, version);
+                attempts, expiriesInARow, reservationId, reservedUntil, units, createdAt, updatedAt, version);
     }
 
     // --- what the service and people ask for ------------------------------------------------------------------------
@@ -99,6 +101,7 @@ public final class DistributionRequest {
     public void askDispatch(String actor, Instant now) {
         requireStatus(RequestStatus.DISPATCHED, RequestStatus.RESERVED);
         startStep(SagaStep.DISPATCH, actor, now);
+        expiriesInARow = 0;   // somebody attends it
         commands.add(new SagaCommand(Type.DISPATCH, reservationId));
     }
 
@@ -180,15 +183,15 @@ public final class DistributionRequest {
      * A reserved unit was blocked or discarded, or the reservation ran out: new units are needed. ms-inventory
      * announces one loss with up to two events; the second one finds no reservation to lose.
      *
-     * @param release     whether to send the release (it is harmless when ms-inventory already did it)
-     * @param maxAttempts how many reservations a request may ask for before it fails
+     * @param release whether to send the release (it is harmless when ms-inventory already did it)
+     * @param limits  how often the request may start again before it fails
      */
-    public boolean unitsLost(UUID reservation, StatusReason reason, boolean release, int maxAttempts, Instant now) {
+    public boolean unitsLost(UUID reservation, StatusReason reason, boolean release, RetryLimits limits, Instant now) {
         boolean held = status == RequestStatus.RESERVED && reservation.equals(reservationId);
         if (!held && !isWaitingFor(SagaStep.RESERVE, reservation)) {
             return false;
         }
-        startAgain(reason, release, maxAttempts, now);
+        startAgain(reason, release, limits, now);
         return true;
     }
 
@@ -196,21 +199,21 @@ public final class DistributionRequest {
      * ms-inventory refused a command of this saga. The compensation of each code is the one of its README ("Rejection
      * codes"); a pair of command and code that the table does not have stops the saga, for the staff to see.
      */
-    public boolean commandRefused(Type command, UUID reservation, RejectionCode code, int maxAttempts, Instant now) {
+    public boolean commandRefused(Type command, UUID reservation, RejectionCode code, RetryLimits limits, Instant now) {
         return switch (command) {
-            case RESERVE -> isWaitingFor(SagaStep.RESERVE, reservation) && reserveRefused(code, maxAttempts, now);
-            case DISPATCH -> isWaitingFor(SagaStep.DISPATCH, reservation) && dispatchRefused(code, maxAttempts, now);
-            case DELIVER -> isWaitingFor(SagaStep.DELIVER, reservation) && deliverRefused(code, maxAttempts, now);
+            case RESERVE -> isWaitingFor(SagaStep.RESERVE, reservation) && reserveRefused(code, limits, now);
+            case DISPATCH -> isWaitingFor(SagaStep.DISPATCH, reservation) && dispatchRefused(code, limits, now);
+            case DELIVER -> isWaitingFor(SagaStep.DELIVER, reservation) && deliverRefused(code, limits, now);
             case RELEASE -> reservation.equals(reservationId) && releaseRefused(code, now);
         };
     }
 
     /** Nothing is held, so nothing is released. */
-    private boolean reserveRefused(RejectionCode code, int maxAttempts, Instant now) {
+    private boolean reserveRefused(RejectionCode code, RetryLimits limits, Instant now) {
         switch (code) {
             case RELEASED_BEFORE_RESERVED ->
                     become(RequestStatus.CANCELLED, code.reason(), StatusChange.SYSTEM, now);
-            case UNIT_EXPIRED, INVALID_UNIT_TRANSITION -> startAgain(code.reason(), false, maxAttempts, now);
+            case UNIT_EXPIRED, INVALID_UNIT_TRANSITION -> startAgain(code.reason(), false, limits, now);
             default -> become(RequestStatus.FAILED, code.reason(), StatusChange.SYSTEM, now);
         }
         return true;
@@ -220,10 +223,10 @@ public final class DistributionRequest {
      * The units are still held, except when the reservation does not exist. A reservation that is in another state and
      * whose time is over expired: this refusal came before the event that says so.
      */
-    private boolean dispatchRefused(RejectionCode code, int maxAttempts, Instant now) {
+    private boolean dispatchRefused(RejectionCode code, RetryLimits limits, Instant now) {
         boolean expired = code == RejectionCode.INVALID_RESERVATION_STATE && !now.isBefore(reservedUntil);
         startAgain(expired ? StatusReason.RESERVATION_EXPIRED : code.reason(),
-                code != RejectionCode.RESERVATION_NOT_FOUND, maxAttempts, now);
+                code != RejectionCode.RESERVATION_NOT_FOUND, limits, now);
         return true;
     }
 
@@ -231,9 +234,9 @@ public final class DistributionRequest {
      * Repeating does not help. The table says to send the dispatch first when the reservation is still CONFIRMED; that
      * cannot happen here, because a request is DISPATCHED only after ms-inventory said that its units left.
      */
-    private boolean deliverRefused(RejectionCode code, int maxAttempts, Instant now) {
+    private boolean deliverRefused(RejectionCode code, RetryLimits limits, Instant now) {
         if (code == RejectionCode.RESERVATION_NOT_FOUND) {
-            startAgain(code.reason(), false, maxAttempts, now);
+            startAgain(code.reason(), false, limits, now);
         } else {
             become(RequestStatus.FAILED, code.reason(), StatusChange.SYSTEM, now);
         }
@@ -288,18 +291,28 @@ public final class DistributionRequest {
 
     /**
      * Back to wait for a turn, with a reservation id that is new each time; FAILED when the attempts ran out. A
-     * reservation that expired is not a failure, so its attempt is given back.
+     * reservation that expired is not a failure, so its attempt is given back; but after several in a row nobody attends
+     * the request, and it must not hold units for ever: it is FAILED and released (harmless when ms-inventory already
+     * did it).
      */
-    private void startAgain(StatusReason reason, boolean release, int maxAttempts, Instant now) {
+    private void startAgain(StatusReason reason, boolean release, RetryLimits limits, Instant now) {
         if (reason == StatusReason.RESERVATION_EXPIRED) {
             attempts--;
+            expiriesInARow++;
+        } else {
+            expiriesInARow = 0;
         }
-        if (release) {
+        boolean abandoned = expiriesInARow >= limits.maxExpiries();
+        if (release || abandoned) {
             commands.add(new SagaCommand(Type.RELEASE, reservationId));
         }
         dropUnits();
-        become(attempts < maxAttempts ? RequestStatus.PENDING : RequestStatus.FAILED, reason, StatusChange.SYSTEM,
-                now);
+        if (abandoned) {
+            become(RequestStatus.FAILED, StatusReason.RESERVATION_ABANDONED, StatusChange.SYSTEM, now);
+        } else {
+            become(attempts < limits.maxAttempts() ? RequestStatus.PENDING : RequestStatus.FAILED, reason,
+                    StatusChange.SYSTEM, now);
+        }
     }
 
     private void requireStatus(RequestStatus target, RequestStatus... allowed) {
