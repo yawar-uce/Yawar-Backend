@@ -73,6 +73,14 @@ load-appointments-clean: $(ENV_FILE) ## Delete the load-appt-* users, the tempor
 load-inventory: $(ENV_FILE) ## k6 load test of the ms-inventory read API: 100 logistics users read stock, units and thresholds (SHORT=true, VUS, DURATION)
 	$(call k6_appointments,inventory-load.js)
 
+##@ Load tests of ms-distribution (need the stack with the compose profiles inventory and distribution, and the realm)
+
+# Writes: hospital users create, read and cancel requests. It shares the temporary client and users of the cold-chain
+# scripts, like load-inventory. Report: load-tests/results/distribution-load.md and .json.
+.PHONY: load-distribution
+load-distribution: $(ENV_FILE) ## k6 load test of the ms-distribution API: 50 hospital users create, read and cancel requests (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,distribution-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go
