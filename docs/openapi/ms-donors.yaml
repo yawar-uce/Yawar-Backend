@@ -433,7 +433,7 @@ components:
           - "null"
         phone:
           description: "Phone, digits with an optional leading +"
-          example: +593990000000
+          example: "+593990000000"
           pattern: "\\+?[0-9]{7,15}"
           type:
           - string

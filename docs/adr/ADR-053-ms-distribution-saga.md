@@ -19,10 +19,13 @@ rejection codes with the compensation it expects. Three questions were open:
 `DistributionRequest` holds the status, the step that waits for an answer, the attempts and the current `reservationId`.
 Each command goes to the outbox in the transaction of the change. An answer counts only when it names the current
 reservation; every attempt uses a new one. The compensations follow the table of ms-inventory code by code. Units that are
-lost are reserved again up to a configurable number of attempts (3); then the request is FAILED, visible to logistics.
+lost are reserved again up to a configurable number of attempts (3); then the request is FAILED, visible to logistics. A
+reservation that ran out (30 minutes, ms-inventory) is nobody's failure: it is asked again and gives its attempt back. The
+answers of the API mark the reservations with less than 5 minutes left.
 
-YAW-DOC-07 calls the saga orchestrated and keeps it in a table `saga`. There is no separate orchestrator and that table is
-folded into `distribution_request`: there is exactly one saga per request.
+The saga is orchestrated by ms-distribution, as in YAW-DOC-07: it keeps the state and sends every command, and ms-inventory
+only answers. The table `saga` of that document is folded into `distribution_request`, because there is exactly one saga per
+request.
 
 ### 2. Priority is applied before the outbox
 A job sends the reserves by effective priority: EMERGENCY, URGENT, ROUTINE, then age, and one level more for every 15
@@ -40,6 +43,14 @@ Keycloak fills `site` from the attribute `physicalDeliveryOfficeName` of the Act
 `hospital-site-missing`; in another format: 403 `hospital-site-invalid`. A request of another hospital is a 404. YAW-257
 will use the same criterion.
 
+Logistics can register a request on behalf of a hospital (RF-25): only that role names `hospitalCode` in the body, in the
+format of `site`, and the history keeps who did it. A hospital that names another one gets 403 `hospital-not-allowed`.
+
+### 5. Every status change is an event
+`distribution.request.created`, `.reserved`, `.dispatched`, `.delivered`, `.rejected`, `.cancelled` and `.failed` go to
+`yawar.events` through the outbox, in the transaction of the change. They carry the hospital (an institution) and the
+reason, never the person who acted. Going back to PENDING is internal to the saga and is not published.
+
 ## Alternatives
 - **Priority queue of RabbitMQ (`x-max-priority`)**: discarded. The queue belongs to ms-inventory, which needs a quorum queue
   with a single active consumer; the change would be its decision, and it has no aging.
@@ -56,8 +67,11 @@ will use the same criterion.
 - (+) No unit stays held by a request that was given up, also when ms-inventory was down meanwhile (`DispatchSagaIT`).
 - (−) At most 5 reservations in flight limits the throughput. It is configurable.
 - (−) Up to 500 ms are added to every request.
-- (−) A RESERVED request that is not dispatched in 30 minutes uses an attempt; with the defaults it fails after three.
+- (−) A RESERVED request that nobody dispatches or cancels is reserved again every 30 minutes without end, and its units are
+  not free for others. The mark of the last 5 minutes makes it visible; nothing closes it.
+- (−) There is no catalogue of hospitals yet (RF-24): a wrong code typed by logistics in a valid format is accepted.
 - (−) Hospital accounts that do not come from the Active Directory have no `site` and cannot work until an administrator adds
   it. Renaming a site separates the hospital from its earlier requests.
-- Open: YAW-DOC-07 lists events published by ms-distribution (for example the creation of a request). None is published yet,
-  because no consumer exists; ms-traceability and ms-analytics will need them.
+- Open: YAW-DOC-07 (§7.3.4, §8.4) lists RequestCreated, RequestDispatched and RequestUnfulfilled. RequestRejected,
+  RequestCancelled and RequestFailed replace the last one; the document has to be updated. No service consumes these events
+  yet: until one does, the relay logs them as sent without a subscriber.

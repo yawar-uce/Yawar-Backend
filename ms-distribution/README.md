@@ -29,8 +29,8 @@ transaction. The allowed changes live in `RequestStatus.next()`.
 
 No service calls another (C-02): ms-distribution writes a command to its outbox in the transaction of the change, and
 reacts to the events of ms-inventory. Only the current `reservationId` of a request is listened to; an answer about an
-older one, or one that is no longer expected, changes nothing. The documentation calls this saga orchestrated because
-ms-distribution keeps its state and sends the commands; there is no separate orchestrator.
+older one, or one that is no longer expected, changes nothing. The saga is **orchestrated by ms-distribution**: it keeps
+the state, decides the next step and sends the commands; ms-inventory only answers.
 
 | Received | Transition | Command sent |
 |---|---|---|
@@ -49,10 +49,18 @@ ms-distribution keeps its state and sends the commands; there is no separate orc
 | no answer to RESERVE or DISPATCH in time | → REJECTED (`SAGA_TIMEOUT`) | `inventory.release` |
 | no answer to DELIVER in time | stays DISPATCHED; logistics can confirm again | none |
 
-*(1)* FAILED instead when the request already used its attempts (`DISTRIBUTION_MAX_ATTEMPTS`, 3 reservations).
+*(1)* FAILED instead when the request already used its attempts (`DISTRIBUTION_MAX_ATTEMPTS`, 3 reservations). A
+reservation that expired does not count.
 
-ms-inventory holds a reservation for 30 minutes. A RESERVED request that logistics does not dispatch in that time is
-reserved again, and that uses an attempt: with the defaults it ends FAILED after three reservations that ran out.
+### Expiry of a reservation
+
+ms-inventory holds a reservation for 30 minutes. If logistics does not dispatch in that time, the request goes back to
+PENDING (`RESERVATION_EXPIRED`) and is reserved again. Nobody failed, so the attempt is given back: only real failures
+bring a request to FAILED. The same holds when the refusal of a dispatch (`invalid-reservation-state`) arrives before the
+event and `reservedUntil` has passed. So a request that nobody dispatches or cancels is reserved again without end.
+
+`reservationExpiringSoon` in every answer is `true` when the request is RESERVED and has less than 5 minutes left. It is
+computed when the request is read: it does not change the version or the ETag.
 
 ### Compensation of `inventory.command.rejected`
 
@@ -102,27 +110,53 @@ EMERGENCY requests were reserved **714, 467, 501, 506 and 501 ms** after they we
 Discarded: the priority queue of RabbitMQ (`x-max-priority`). The queue belongs to ms-inventory, which needs it as a quorum
 queue with a single active consumer; changing it is not a decision of this service.
 
+## Events it publishes
+
+On `yawar.events`, through the outbox, in the transaction of the change. `aggregateId` is the request and
+`aggregateVersion` its version, the one of the ETag.
+
+| Event | Routing key | When | Besides the request data |
+|---|---|---|---|
+| RequestCreated | `distribution.request.created` | a new request; a repeated create publishes nothing | |
+| RequestReserved | `distribution.request.reserved` | → RESERVED | `reservationId`, `reservedUntil`, `unitIds` |
+| RequestDispatched | `distribution.request.dispatched` | → DISPATCHED | `reservationId`, `unitIds`, `reason` |
+| RequestDelivered | `distribution.request.delivered` | → DELIVERED | `reservationId`, `unitIds` |
+| RequestRejected | `distribution.request.rejected` | → REJECTED | `reservationId`, `reason` |
+| RequestCancelled | `distribution.request.cancelled` | → CANCELLED | `reservationId`, `reason` |
+| RequestFailed | `distribution.request.failed` | → FAILED | `reservationId`, `reason` |
+
+- Request data: `requestId`, `hospitalCode`, `bloodType`, `component`, `quantity`, `priority`. Never the person who acted.
+- Going back to PENDING is not published, so RequestReserved can come more than once for a request.
+- With `reason` `UNITS_ALREADY_LEFT`, `unitIds` can be empty: the units are in the `inventory.dispatch.confirmed` of the
+  same `reservationId`.
+- `RequestEventsContractIT` checks each message, as a subscriber gets it, against the AsyncAPI file.
+
 ## Which hospital
 
 The hospital of a user is the claim **`site`** of the access token, stored and returned as `hospitalCode` (text, e.g.
-`quito-hcam`) exactly as it comes. It is never a member of a body or a parameter. Keycloak fills the claim from the
+`quito-hcam`) exactly as it comes. Keycloak fills the claim from the
 attribute `physicalDeliveryOfficeName` of the Active Directory ([deploy/ad](../deploy/ad/README.md)). YAW-257 will use the
 same criterion.
 
 - It is read only for the role `hospital`. The staff also has a `site`; it does not limit what they see.
 - Without the claim: 403 `hospital-site-missing`. Not lowercase letters, digits and single hyphens: 403
   `hospital-site-invalid`; it is not corrected, so two spellings cannot split a hospital.
+- A hospital cannot choose another one: a `hospitalCode` in the body that is not its own answers 403 `hospital-not-allowed`.
+- **Logistics on behalf of a hospital** (RF-25): the role `logistics` must send `hospitalCode` in the body of the create, in
+  the format of `site` (400 `invalid-request` otherwise). The request belongs to that hospital, and the first entry of its
+  history keeps who registered it (`actor`).
 - A request of another hospital answers 404 `request-not-found`, like one that does not exist.
 
 **Limitation.** Only accounts of the Active Directory have a `site`. A hospital account created by hand in Keycloak gets 403
 `hospital-site-missing` until an administrator gives it that attribute. Renaming a site in the Active Directory separates the
-hospital from its earlier requests.
+hospital from its earlier requests. There is no catalogue of hospitals yet (RF-24): a wrong code that logistics types in a
+valid format is accepted.
 
 ## REST API
 
 | Method and path | Roles | Answer |
 |---|---|---|
-| `POST /api/v1/requests` (`Idempotency-Key`) | hospital | 202 |
+| `POST /api/v1/requests` (`Idempotency-Key`) | hospital (for itself), logistics (with `hospitalCode`) | 202 |
 | `GET /api/v1/requests?status&priority&page&size` | hospital (its own, newest first), logistics, administrator, auditor (all, by priority and age) | 200 |
 | `GET /api/v1/requests/{id}` | hospital (its own), logistics, administrator, auditor | 200 |
 | `GET /api/v1/requests/{id}/history?page&size` | hospital (its own), logistics, administrator, auditor | 200 |
@@ -146,7 +180,7 @@ routes:
     service: ms-distribution
     methods:
       GET: { roles: [hospital, logistics, administrator, auditor] }   # a hospital gets only its own
-      POST: { roles: [hospital] }
+      POST: { roles: [hospital, logistics] }   # logistics names the hospital in the body
   - path: /api/v1/requests/{id}
     service: ms-distribution
     methods:
@@ -192,7 +226,7 @@ Environment variables only; nothing secret has a default and nothing secret is i
 | `DISTRIBUTION_DISPATCHER_ENABLED`, `DISTRIBUTION_DISPATCHER_INTERVAL` | `true`, `500ms` | priority dispatcher |
 | `DISTRIBUTION_MAX_IN_FLIGHT` | `5` | reservations without an answer, at most |
 | `DISTRIBUTION_AGING_STEP` | `15m` | waiting that counts as one priority level |
-| `DISTRIBUTION_MAX_ATTEMPTS` | `3` | reservations of one request before it is FAILED |
+| `DISTRIBUTION_MAX_ATTEMPTS` | `3` | reservations of one request before it is FAILED, without the expired ones |
 | `DISTRIBUTION_SAGA_TIMEOUT`, `DISTRIBUTION_SAGA_SWEEP_CRON` | `5m`, every 30 s | timeout of a step |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `CONFIG_SERVER_*`, `EUREKA_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | local | as in the other services |
 
@@ -212,7 +246,7 @@ make up PROFILE=platform && make up PROFILE=inventory && make up PROFILE=distrib
 
 Tests: domain (`DistributionRequestTest`, `SagaCompensationTest`, `DispatchPolicyTest`), integration with PostgreSQL and
 RabbitMQ (`*IT`), security by role and between hospitals (`DistributionSecurityIT`), the OpenAPI contract
-(`DistributionOpenApiContractIT`), the saga end to end ([`saga-e2e-tests`](../saga-e2e-tests)) and k6
+(`DistributionOpenApiContractIT`), the events against the AsyncAPI file (`RequestEventsContractIT`), the saga end to end ([`saga-e2e-tests`](../saga-e2e-tests)) and k6
 (`make load-distribution`, written and not run yet).
 
 In Kubernetes it is switched off (`ms-distribution.enabled: false`): see
