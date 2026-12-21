@@ -114,18 +114,18 @@ class RequestEventsContractIT extends AbstractDistributionIT {
     @Test
     void aRequestWithoutStockSaysWhyItIsRejected() {
         UUID request = create("quito-hcam", Priority.URGENT);
-        deliver(reservationRejected(request, askReservation(request)));
-
         next("distribution.request.created", request, 0);
+
+        deliver(reservationRejected(request, askReservation(request)));
         assertReason(next("distribution.request.rejected", request, version(request)), "INSUFFICIENT_STOCK");
     }
 
     @Test
     void aRequestCancelledBeforeItsTurnHasNoReservation() {
         UUID request = create("quito-hcam", Priority.URGENT);
-        requests.cancel(request, new HospitalCode("quito-hcam"), 0);
-
         next("distribution.request.created", request, 0);
+
+        requests.cancel(request, new HospitalCode("quito-hcam"), 0);
         Envelope cancelled = next("distribution.request.cancelled", request, 1);
         assertReason(cancelled, "CANCELLED_BY_HOSPITAL");
         assertThat(cancelled.payload().path("reservationId").isNull()).isTrue();
@@ -164,7 +164,10 @@ class RequestEventsContractIT extends AbstractDistributionIT {
 
     // --- the subscriber -----------------------------------------------------------------------------------------
 
-    /** The next event must be that one, about that request, and follow the contract. */
+    /**
+     * The next event must be that one, about that request, and follow the contract. A test reads each event before it
+     * causes the next one: the order of arrival of two pending events is not guaranteed.
+     */
     private Envelope next(String type, UUID request, long version) {
         Message message = rabbit.receive(SUBSCRIBER, PATIENCE.toMillis());
         assertThat(message).as("%s arrives", type).isNotNull();
