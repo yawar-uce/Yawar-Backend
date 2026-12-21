@@ -16,12 +16,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
@@ -32,7 +34,6 @@ import tools.jackson.databind.JsonNode;
  */
 class PriorityDispatcherIT extends AbstractDistributionIT {
 
-    @Autowired PriorityDispatchJob job;
     @Autowired PriorityDispatcher dispatcher;
     @Autowired DistributionSettings settings;
 
@@ -56,11 +57,11 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
         assertThat(outbox("inventory.reserve")).isEmpty();
         assertThat(history(request)).containsExactly("null>PENDING:null");
 
-        assertThat(job.run().sent()).isEqualTo(1);
+        assertThat(dispatchJob.run().sent()).isEqualTo(1);
 
         JsonNode payload = outbox("inventory.reserve").getFirst();
         assertThat(new HashSet<>(payload.propertyNames()))
-                .isEqualTo(java.util.Set.of("reservationId", "requestId", "bloodType", "component", "quantity"));
+                .isEqualTo(Set.of("reservationId", "requestId", "bloodType", "component", "quantity"));
         assertThat(payload.path("requestId").asString()).isEqualTo(request.toString());
         assertThat(payload.path("bloodType").asString()).isEqualTo("O_NEG");
         assertThat(payload.path("component").asString()).isEqualTo("RBC");
@@ -71,7 +72,7 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
         assertThat(jdbc.sql("SELECT exchange, routing_key, aggregate_id FROM outbox").query().singleRow())
                 .containsEntry("exchange", COMMANDS).containsEntry("routing_key", "inventory.reserve")
                 .containsEntry("aggregate_id", payload.path("reservationId").asString());
-        assertThat(job.run().sent()).as("a second run finds nothing new").isZero();
+        assertThat(dispatchJob.run().sent()).as("a second run finds nothing new").isZero();
     }
 
     @Test
@@ -84,11 +85,11 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
         moveClockTo(NOW.plusSeconds(3));
         UUID emergency = create("quito-hcam", Priority.EMERGENCY);
 
-        job.run();
+        dispatchJob.run();
         assertThat(asked()).containsExactly(emergency, urgentOld, urgentNew);
 
         answered(emergency);
-        job.run();
+        dispatchJob.run();
         assertThat(asked()).containsExactly(emergency, urgentOld, urgentNew, routine);
     }
 
@@ -99,7 +100,7 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
         UUID emergency = create("quito-hcam", Priority.EMERGENCY);
         UUID urgent = create("quito-hcam", Priority.URGENT);
 
-        job.run();
+        dispatchJob.run();
 
         assertThat(asked()).containsExactly(routine, emergency, urgent);
     }
@@ -113,10 +114,10 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
             requests.add(create("quito-hcam", Priority.ROUTINE));
         }
 
-        assertThat(job.run().sent()).isEqualTo(3);
-        assertThat(job.run().sent()).as("the queue of ms-inventory is full for us").isZero();
+        assertThat(dispatchJob.run().sent()).isEqualTo(3);
+        assertThat(dispatchJob.run().sent()).as("the queue of ms-inventory is full for us").isZero();
         answered(requests.getFirst());
-        assertThat(job.run().sent()).as("one answer frees one place").isEqualTo(1);
+        assertThat(dispatchJob.run().sent()).as("one answer frees one place").isEqualTo(1);
         assertThat(asked()).containsExactlyElementsOf(requests.subList(0, 4));
     }
 
@@ -128,7 +129,7 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
                 create("quito-hcam", Priority.values()[i % 3]);
             }
             // The job: the advisory lock lets one instance run.
-            List<PriorityDispatchJob.Result> results = atOnce(job::run, job::run);
+            List<PriorityDispatchJob.Result> results = atOnce(dispatchJob::run, dispatchJob::run);
             assertThat(results.stream().mapToInt(PriorityDispatchJob.Result::sent).sum()).isEqualTo(3);
             assertThat(asked()).doesNotHaveDuplicates().hasSize(3);
         }
@@ -174,7 +175,7 @@ class PriorityDispatcherIT extends AbstractDistributionIT {
             }
             List<T> results = new ArrayList<>();
             for (Future<T> future : futures) {
-                results.add(future.get(PATIENCE.toSeconds(), java.util.concurrent.TimeUnit.SECONDS));
+                results.add(future.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
             }
             return results;
         }
