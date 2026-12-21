@@ -26,6 +26,7 @@
         <module>ms-appointments</module>
         <module>ms-cold-chain</module>
         <module>ms-inventory</module>
+        <module>ms-distribution</module>
         <module>coldchain-simulator</module>
     </modules>
 
