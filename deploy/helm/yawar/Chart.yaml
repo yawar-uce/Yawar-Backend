@@ -31,6 +31,11 @@ dependencies:
     repository: file://../yawar-service
     condition: ms-inventory.enabled        # off until its Secret exists in the cluster (README.md)
   - name: yawar-service
+    alias: ms-distribution
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-distribution.enabled     # off until its Secret exists in the cluster (README.md)
+  - name: yawar-service
     alias: ms-cold-chain
     version: 0.1.0
     repository: file://../yawar-service
