@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -142,8 +143,8 @@ class ColdChainExcursionE2E {
             RabbitTap.Event detected = tap.of(fridgeId, "coldchain.excursion.detected").get(0);
             assertEnvelope(started, excursionId, 1);
             assertEnvelope(detected, excursionId, 2);
-            assertThat(started.payload().keySet()).isEqualTo(STARTED_FIELDS);
-            assertThat(detected.payload().keySet()).isEqualTo(DETECTED_FIELDS);
+            assertFields(started, STARTED_FIELDS);
+            assertFields(detected, DETECTED_FIELDS);
             assertThat(started.payload()).containsEntry("label", label).containsEntry("detectedLate", false);
             assertThat(((Number) started.payload().get("temperature")).doubleValue()).isEqualTo(8.5);
             assertThat(((Number) started.payload().get("rangeMin")).doubleValue()).isEqualTo(2.0);
@@ -183,7 +184,7 @@ class ColdChainExcursionE2E {
                     .until(() -> !tap.of(fridgeId, "coldchain.excursion.closed").isEmpty());
             RabbitTap.Event closed = tap.of(fridgeId, "coldchain.excursion.closed").get(0);
             assertEnvelope(closed, excursionId, 3);
-            assertThat(closed.payload().keySet()).isEqualTo(CLOSED_FIELDS);
+            assertFields(closed, CLOSED_FIELDS);
             assertThat(closed.payload()).containsEntry("exceededAllowedTime", true);
             assertThat(instant(closed.payload().get("endedAt"))).isEqualTo(recovered);
             assertThat(((Number) closed.payload().get("maxTemperature")).doubleValue()).isEqualTo(9.0);
@@ -214,6 +215,14 @@ class ColdChainExcursionE2E {
                 mail.delete(resolvedSubject);
             }
         }
+    }
+
+    /** Exactly the documented fields; {@code demo}, the flag of a demonstration fridge (YAW-296), may come with them. */
+    private static void assertFields(RabbitTap.Event event, Set<String> documented) {
+        Set<String> fields = new HashSet<>(event.payload().keySet());
+        fields.remove("demo");
+        assertThat(fields).isEqualTo(documented);
+        assertThat(event.payload().getOrDefault("demo", false)).as("a real fridge").isEqualTo(false);
     }
 
     private static void assertEnvelope(RabbitTap.Event event, String excursionId, int version) {
