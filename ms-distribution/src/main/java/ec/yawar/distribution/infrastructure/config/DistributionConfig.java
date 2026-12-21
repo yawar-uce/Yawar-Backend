@@ -1,6 +1,9 @@
 package ec.yawar.distribution.infrastructure.config;
 
+import ec.yawar.distribution.application.DistributionSettings;
 import java.time.Clock;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -13,5 +16,12 @@ class DistributionConfig {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    DistributionSettings distributionSettings(
+            @Value("${yawar.distribution.dispatcher.max-in-flight:5}") int maxInFlight,
+            @Value("${yawar.distribution.dispatcher.aging-step:15m}") Duration agingStep) {
+        return new DistributionSettings(maxInFlight, agingStep);
     }
 }

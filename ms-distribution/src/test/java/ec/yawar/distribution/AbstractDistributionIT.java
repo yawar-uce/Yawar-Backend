@@ -3,6 +3,13 @@ package ec.yawar.distribution;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import ec.yawar.distribution.application.RequestService;
+import ec.yawar.distribution.domain.BloodType;
+import ec.yawar.distribution.domain.Component;
+import ec.yawar.distribution.domain.HospitalCode;
+import ec.yawar.distribution.domain.Priority;
+import ec.yawar.distribution.domain.SagaCommand;
+import ec.yawar.distribution.domain.UnitsOrder;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import java.time.Clock;
@@ -11,10 +18,17 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.Declarables;
+import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.ExchangeBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -100,6 +114,18 @@ public abstract class AbstractDistributionIT {
         TestClock testClock() {
             return new TestClock();
         }
+
+        /** Stands for the queue of ms-inventory: without it a command cannot leave the outbox. Nobody reads it. */
+        @Bean
+        Declarables commandsOfInventory() {
+            Queue queue = QueueBuilder.durable("inventory.commands").maxLength(1000L).build();
+            DirectExchange exchange = ExchangeBuilder.directExchange(COMMANDS).durable(true).build();
+            Declarables all = new Declarables(queue, exchange);
+            for (SagaCommand.Type type : SagaCommand.Type.values()) {
+                all.getDeclarables().add(BindingBuilder.bind(queue).to(exchange).with(type.routingKey()));
+            }
+            return all;
+        }
     }
 
     protected static final ObjectMapper JSON = JsonMapper.builder().build();
@@ -109,6 +135,7 @@ public abstract class AbstractDistributionIT {
     @Autowired protected JdbcClient jdbc;
     @Autowired protected RabbitTemplate rabbit;
     @Autowired protected EnvelopeCodec codec;
+    @Autowired protected RequestService requests;
     @Autowired TestClock clock;
 
     @BeforeEach
@@ -131,6 +158,30 @@ public abstract class AbstractDistributionIT {
 
     protected static JwtRequestPostProcessor logistics() {
         return role("logistics");
+    }
+
+    // --- data ---------------------------------------------------------------------------------------------------
+
+    /** A new request of two O_NEG red cell units. */
+    protected UUID create(String hospital, Priority priority) {
+        return requests.create(new UnitsOrder(BloodType.O_NEG, Component.RBC, 2, priority),
+                new HospitalCode(hospital), UUID.randomUUID().toString()).id();
+    }
+
+    protected Map<String, Object> row(UUID request) {
+        return jdbc.sql("SELECT status, status_reason, pending_step, attempts, reservation_id, version "
+                + "FROM distribution_request WHERE id = ?").param(request).query().singleRow();
+    }
+
+    protected String statusOf(UUID request) {
+        return (String) row(request).get("status");
+    }
+
+    /** The history as {@code from>to:reason}, oldest first. */
+    protected List<String> history(UUID request) {
+        return jdbc.sql("SELECT coalesce(from_status, 'null') || '>' || to_status || ':' || coalesce(reason, 'null') "
+                + "FROM request_status_history WHERE request_id = ? ORDER BY id").param(request)
+                .query(String.class).list();
     }
 
     // --- outbox -------------------------------------------------------------------------------------------------
