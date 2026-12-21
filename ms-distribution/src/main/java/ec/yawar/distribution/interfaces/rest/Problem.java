@@ -26,6 +26,8 @@ record Problem(
         @Schema(description = "Path of the request", example = "/api/v1/requests") String instance,
         @ArraySchema(arraySchema = @Schema(description = "`invalid-request` only: names of the invalid fields or "
                 + "parameters, sorted"), schema = @Schema(type = "string")) List<String> fields,
+        @Schema(description = "`invalid-request` only, when there is a more precise reason: `unknown-hospital`")
+        String code,
         @Schema(description = "`invalid-request-transition` only: the current status of the request") String from,
         @Schema(description = "`invalid-request-transition` only: the status that was asked for") String to,
         @Schema(description = "`saga-step-in-progress` only: the step that is being waited for")

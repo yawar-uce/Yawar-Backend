@@ -18,7 +18,7 @@ create ──▶ PENDING ──▶ RESERVED ──▶ DISPATCHED ──▶ DELIV
              │  │         │  │          │                               │
              │  │         │  └──────────┼───────────────────────────────┘
              │  └─────────┴──▶ CANCELLED (hospital) · REJECTED (no stock, no answer in time)
-             └────────────────▶ FAILED (attempts used up, or staff must look at it)
+             └────────────────▶ FAILED (attempts used up, nobody attended it, or staff must look at it)
 ```
 
 A request keeps its status while a step is being answered; `pendingStep` (`RESERVE`, `DISPATCH`, `DELIVER`) says which
@@ -57,7 +57,12 @@ reservation that expired does not count.
 ms-inventory holds a reservation for 30 minutes. If logistics does not dispatch in that time, the request goes back to
 PENDING (`RESERVATION_EXPIRED`) and is reserved again. Nobody failed, so the attempt is given back: only real failures
 bring a request to FAILED. The same holds when the refusal of a dispatch (`invalid-reservation-state`) arrives before the
-event and `reservedUntil` has passed. So a request that nobody dispatches or cancels is reserved again without end.
+event and `reservedUntil` has passed.
+
+The renewals have a limit. The expiries **in a row** are counted apart from the attempts; at `DISTRIBUTION_MAX_EXPIRIES` (4,
+about two hours) the request is FAILED with `RESERVATION_ABANDONED`, `inventory.release` is sent and RequestFailed is
+published. A dispatch by logistics, or a failure of another kind, starts the count again. The release is a safeguard:
+ms-inventory already freed the units when the reservation expired, and a release of a released reservation changes nothing.
 
 `reservationExpiringSoon` in every answer is `true` when the request is RESERVED and has less than 5 minutes left. It is
 computed when the request is read: it does not change the version or the ETag.
@@ -126,7 +131,8 @@ On `yawar.events`, through the outbox, in the transaction of the change. `aggreg
 | RequestFailed | `distribution.request.failed` | → FAILED | `reservationId`, `reason` |
 
 - Request data: `requestId`, `hospitalCode`, `bloodType`, `component`, `quantity`, `priority`. Never the person who acted.
-- Going back to PENDING is not published, so RequestReserved can come more than once for a request.
+- Going back to PENDING is not published, so RequestReserved can come more than once for a request, each time with another
+  `reservationId`. Consumers deduplicate it by (`requestId`, `reservationId`).
 - With `reason` `UNITS_ALREADY_LEFT`, `unitIds` can be empty: the units are in the `inventory.dispatch.confirmed` of the
   same `reservationId`.
 - `RequestEventsContractIT` checks each message, as a subscriber gets it, against the AsyncAPI file.
@@ -149,8 +155,13 @@ same criterion.
 
 **Limitation.** Only accounts of the Active Directory have a `site`. A hospital account created by hand in Keycloak gets 403
 `hospital-site-missing` until an administrator gives it that attribute. Renaming a site in the Active Directory separates the
-hospital from its earlier requests. There is no catalogue of hospitals yet (RF-24): a wrong code that logistics types in a
-valid format is accepted.
+hospital from its earlier requests.
+
+**Known hospitals (temporary).** What logistics names must be in `yawar.distribution.hospitals` (`DISTRIBUTION_HOSPITALS`, by
+default `quito-hcam,guayaquil-htmc`, the sites of the hospital users in [deploy/ad](../deploy/ad/README.md)). Another code
+answers 400 `invalid-request` with `fields: ["hospitalCode"]` and `code: "unknown-hospital"`. The `site` of a hospital user is
+not checked against the list: it comes from the directory, nobody types it. **The catalogue of hospitals replaces this list
+when RF-24 exists**: it only has to implement the port `KnownHospitals`.
 
 ## REST API
 
@@ -227,6 +238,8 @@ Environment variables only; nothing secret has a default and nothing secret is i
 | `DISTRIBUTION_MAX_IN_FLIGHT` | `5` | reservations without an answer, at most |
 | `DISTRIBUTION_AGING_STEP` | `15m` | waiting that counts as one priority level |
 | `DISTRIBUTION_MAX_ATTEMPTS` | `3` | reservations of one request before it is FAILED, without the expired ones |
+| `DISTRIBUTION_MAX_EXPIRIES` | `4` | reservations in a row that nobody dispatched, before it is FAILED |
+| `DISTRIBUTION_HOSPITALS` | `quito-hcam,guayaquil-htmc` | hospitals logistics can name, until RF-24 |
 | `DISTRIBUTION_SAGA_TIMEOUT`, `DISTRIBUTION_SAGA_SWEEP_CRON` | `5m`, every 30 s | timeout of a step |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `CONFIG_SERVER_*`, `EUREKA_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | local | as in the other services |
 

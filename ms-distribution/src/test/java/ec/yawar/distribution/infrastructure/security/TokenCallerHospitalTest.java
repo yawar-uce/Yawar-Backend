@@ -20,7 +20,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 /** Whose requests the caller may touch. It fails closed: a caller nobody can place is never treated as staff. */
 class TokenCallerHospitalTest {
 
-    private final TokenCallerHospital caller = new TokenCallerHospital();
+    private final TokenCallerHospital caller = new TokenCallerHospital(hospital -> false);
 
     private static void signIn(String site, String... roles) {
         Jwt.Builder jwt = Jwt.withTokenValue("token").header("alg", "none").subject("someone");

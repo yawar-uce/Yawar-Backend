@@ -129,6 +129,9 @@ yawar:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
       timeout: 1500ms
   distribution:
+    # Hospitals that logistics can register a request for: the sites of the Active Directory that are hospitals
+    # (deploy/ad/users.csv). Until the catalogue of hospitals exists (RF-24).
+    hospitals: ${DISTRIBUTION_HOSPITALS:quito-hcam,guayaquil-htmc}
     dispatcher:
       # Asks ms-inventory for the units of the waiting requests by priority: EMERGENCY, URGENT, ROUTINE, then age.
       enabled: ${DISTRIBUTION_DISPATCHER_ENABLED:true}

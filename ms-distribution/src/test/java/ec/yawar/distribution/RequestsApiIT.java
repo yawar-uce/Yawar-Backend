@@ -112,8 +112,26 @@ class RequestsApiIT extends AbstractDistributionIT {
             "\"hospitalCode\":\"a1234567890123456789012345678901234567890123456789012345678901234\","})
     void logisticsMustNameAHospitalInTheFormatOfItsSite(String hospitalMember) throws Exception {
         expectProblem(createAsLogistics("key-12345678", hospitalMember), 400, "invalid-request")
-                .andExpect(jsonPath("$.fields", contains("hospitalCode")));
+                .andExpect(jsonPath("$.fields", contains("hospitalCode"))).andExpect(jsonPath("$.code").doesNotExist());
         assertThat(jdbc.sql("SELECT count(*) FROM distribution_request").query(Long.class).single()).isZero();
+    }
+
+    /** By default only quito-hcam and guayaquil-htmc; quito-hee is a site of the staff, not a hospital. */
+    @ParameterizedTest
+    @ValueSource(strings = {"quito-hee", "quito-hcan", "nowhere"})
+    void logisticsCanOnlyNameAKnownHospital(String code) throws Exception {
+        expectProblem(createAsLogistics("key-12345678", "\"hospitalCode\":\"" + code + "\","), 400, "invalid-request")
+                .andExpect(jsonPath("$.fields", contains("hospitalCode")))
+                .andExpect(jsonPath("$.code").value("unknown-hospital"))
+                .andExpect(jsonPath("$.detail").value("Ese hospital no está registrado. Revisa el código."));
+        assertThat(jdbc.sql("SELECT count(*) FROM distribution_request").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void theListIsOnlyForWhatLogisticsTypes() throws Exception {
+        mvc.perform(post("/api/v1/requests").with(hospital("loja-hma")).header("Idempotency-Key", "key-12345678")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.hospitalCode").value("loja-hma"));
     }
 
     @Test

@@ -78,7 +78,8 @@ class RequestController {
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                     schema = @Schema(implementation = RequestResponse.class)))
     @ApiResponse(responseCode = "400", description = "`idempotency-key-required`, `idempotency-key-invalid` or "
-            + "`invalid-request` (`fields` names the member)",
+            + "`invalid-request` (`fields` names the member; `code` is `unknown-hospital` when logistics names a "
+            + "hospital that is not registered)",
             content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = Problem.class)))
     @ApiResponse(responseCode = "401", description = "Missing or invalid token; empty body", content = @Content)
     @ApiResponse(responseCode = "403", description = "Without the role (empty body), `hospital-site-missing`, "
