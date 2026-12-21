@@ -47,6 +47,12 @@ class FallbackController {
         return unavailable(exchange, "The inventory service is temporarily unavailable. Try again shortly.");
     }
 
+    /** No stale data: an old status would make a hospital or logistics act on a request that has moved on. */
+    @RequestMapping("/fallback/ms-distribution")
+    Mono<Void> msDistribution(ServerWebExchange exchange) {
+        return unavailable(exchange, "The distribution service is temporarily unavailable. Try again shortly.");
+    }
+
     /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
     @RequestMapping("/fallback/ms-cold-chain")
     Mono<Void> msColdChain(ServerWebExchange exchange) {

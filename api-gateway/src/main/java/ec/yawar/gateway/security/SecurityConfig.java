@@ -69,6 +69,15 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/units/*/state").hasRole("logistics")
                         .pathMatchers(HttpMethod.POST, "/api/v1/units/*/release").hasRole("logistics")
                         .pathMatchers(HttpMethod.PUT, "/api/v1/thresholds").hasRole("administrator")
+                        // ms-distribution: the same rules as its own SecurityConfig and docs/openapi/ms-distribution.yaml.
+                        // A hospital touches only its own requests (checked by the service, T01).
+                        .pathMatchers(HttpMethod.GET, "/api/v1/requests", "/api/v1/requests/*",
+                                "/api/v1/requests/*/history")
+                        .hasAnyRole("hospital", "logistics", "administrator", "auditor")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/requests").hasAnyRole("hospital", "logistics")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/requests/*/cancel").hasRole("hospital")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/requests/*/dispatch", "/api/v1/requests/*/deliver")
+                        .hasRole("logistics")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()
