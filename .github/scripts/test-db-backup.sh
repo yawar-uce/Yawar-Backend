@@ -32,6 +32,21 @@ case "$1 $2" in
   "get secret")
     case "$*" in *ms-donors-secrets*) printf yes ;; *USERNAME*) printf admin ;; *) printf 'keycloak-admin-secret' ;; esac ;;
   "get deployment") printf 1 ;;
+  # The Job of the last deployment, as the cluster returns it: with what only a finished Job has.
+  "get job")
+    [ -n "${NO_REALM_JOB:-}" ] || cat <<'JSON'
+{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"keycloak-config","uid":"11111111-aaaa","resourceVersion":"42",
+"labels":{"app.kubernetes.io/name":"keycloak-config","batch.kubernetes.io/controller-uid":"11111111-aaaa","controller-uid":"11111111-aaaa"}},
+"spec":{"backoffLimit":4,"selector":{"matchLabels":{"batch.kubernetes.io/controller-uid":"11111111-aaaa"}},
+"template":{"metadata":{"labels":{"app.kubernetes.io/name":"keycloak-config","job-name":"keycloak-config","batch.kubernetes.io/job-name":"keycloak-config",
+"batch.kubernetes.io/controller-uid":"11111111-aaaa","controller-uid":"11111111-aaaa"}},
+"spec":{"restartPolicy":"OnFailure","containers":[{"name":"keycloak-config","image":"keycloak-config-cli:test",
+"env":[{"name":"KC_AD_BIND_PASSWORD","valueFrom":{"secretKeyRef":{"name":"samba-ad-secrets","key":"SVC_KEYCLOAK"}}}]}]}}},
+"status":{"succeeded":1,"conditions":[{"type":"Complete","status":"True"}]}}
+JSON
+    ;;
+  "replace --force") cat "${*: -1}" >"$FAKE/realm-job"; echo "replace job" >>"$FAKE/actions" ;;
+  "wait --for=condition=complete") echo "wait $3" >>"$FAKE/actions"; [ -z "${REALM_JOB_FAILS:-}" ] ;;
   "scale deployment") echo "scale $3 $4" >>"$FAKE/actions" ;;
   "rollout status" | "rollout restart") echo "rollout $2 $3" >>"$FAKE/actions" ;;
   "patch secret") cat "${*: -1}" >"$FAKE/patched" ;;
@@ -150,7 +165,7 @@ SQL
 echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
 echo '{"message":"blood type key check: 2 stored values readable"}' >"$work/donors-log"
 restore() { # [VAR=value...]
-  rm -f "$work/actions" "$work/patched" "$work/n8n-imported"
+  rm -f "$work/actions" "$work/patched" "$work/n8n-imported" "$work/realm-job"
   env BACKUP_PASSPHRASE="$passphrase" ENV=qa FILE="$file" CONFIRM=qa SRC_DIR="$root" POLL_S=0 CHECK_ATTEMPTS=1 \
     PATH="$work/bin:$PATH" "$@" "$root/.github/scripts/db-restore.sh" >"$work/log" 2>&1
 }
@@ -176,11 +191,23 @@ check "... restores Keycloak" test "$(echo 'select username from user_entity' | 
 check "... stops the writers and starts them again" bash -c \
   'grep -q "scale ms-donors --replicas=0" "$1" && grep -q "scale keycloak --replicas=1" "$1"' _ "$work/actions"
 check "... puts the Keycloak password of the backup in the Secret" contains keycloak-admin-secret "$work/patched"
+# YAW-355: the restored realm carries the bind password of the directory (and the client secrets) of the backup; the Job
+# of the deployment applies the realm again with the Secrets of this cluster.
+check "... applies the realm again with the Secrets of this cluster" contains '"secretKeyRef"' "$work/realm-job"
+check "... once Keycloak runs with the restored database" bash -c \
+  '[ "$(grep -n "rollout status deployment/keycloak" "$1" | cut -d: -f1)" -lt "$(grep -n "replace job" "$1" | cut -d: -f1)" ]' _ "$work/actions"
+check "... and waits for it" contains "wait job/keycloak-config" "$work/actions"
+check "... as a new Job: nothing of the finished one" bash -c '! grep -q -e controller-uid -e resourceVersion -e succeeded -e matchLabels -e job-name "$1"' _ "$work/realm-job"
+check "... and says so" contains "realm applied again" "$work/log"
 check "... imports the n8n workflows" contains "demo workflow" "$work/n8n-imported"
 check "... reports the blood type key check" contains "2 stored values readable" "$work/log"
 check "... prints no data nor secrets" bash -c '! grep -q -e secret-username -e keycloak-admin-secret -e "$2" "$1"' _ "$work/log" "$passphrase"
 check "... leaves nothing in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
 check "running it again is safe" restore
+check "a realm that cannot be applied again fails the restore" refused REALM_JOB_FAILS=1
+check "... saying where to look" contains "keycloak-config" "$work/log"
+check "a cluster without the Job of the realm restores, with a warning" restore NO_REALM_JOB=1
+check "... that says what to do" contains "deploy the environment again" "$work/log"
 echo 'blood type key check FAILED: 2 of 2 stored values unreadable' >"$work/donors-log"
 check "a key that cannot read the blood types fails the restore" refused
 
