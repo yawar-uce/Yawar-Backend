@@ -117,6 +117,13 @@ pg_exec() {
   esac
 }
 
+# The cold-chain database (coldchain_db) is on the in-cluster TimescaleDB in every DB_MODE (ADR-049: RDS has no
+# TimescaleDB). ts_present: this environment runs it. ts_exec <command using $POSTGRES_USER>: in its pod, stdin passed through.
+TS_POD=timescaledb-0
+export TS_DB=coldchain_db # for the scripts that source this file
+ts_present() { [ -n "$(kubectl -n "$NS" get pod "$TS_POD" --ignore-not-found -o name)" ]; }
+ts_exec() { kubectl -n "$NS" exec -i "$TS_POD" -c timescaledb -- sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"; }
+
 # Workload that writes to the database of a service: n8n is a StatefulSet, the others are Deployments.
 workload_kind() { if [ "$1" = n8n ]; then echo statefulset; else echo deployment; fi; }
 

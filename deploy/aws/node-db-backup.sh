@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Runs on the control-plane node (SSM, root): dumps every database of the PostgreSQL of the environment, the n8n
-# workflows and the Keycloak administrator into one archive, encrypts it with the passphrase of an SSM SecureString and
-# uploads it to the private bucket (YAW-245). Only encrypted data leaves the node; no data is printed.
+# Runs on the control-plane node (SSM, root): dumps every database of the PostgreSQL of the environment, the cold-chain
+# database of TimescaleDB (YAW-357), the n8n workflows and the Keycloak administrator into one archive, encrypts it with
+# the passphrase of an SSM SecureString and uploads it to the private bucket (YAW-245). Only encrypted data leaves the
+# node; no data is printed.
+#
+# Archive: rows.tsv (database, table, rows), db/<database>.dump, timescale/coldchain_db.dump and timescale/version (only
+# where the cold chain runs), n8n-workflows.json, keycloak-admin-user, keycloak-admin-password.
 #
 # Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster: with rds the dumps are made by a Pod inside the cluster against the
@@ -36,6 +40,49 @@ for db in $databases; do
       copying { n++ }' >>"$work/data/rows.tsv"
   echo "database $db: $(awk -F'\t' -v db="$db" '$1 == db { t++; r += $3 } END { printf "%d tables, %d rows", t, r }' "$work/data/rows.tsv")"
 done
+
+# The cold-chain database, with the procedure TimescaleDB documents for pg_dump: one custom-format dump of the whole
+# database (hypertables, chunks, compressed data, continuous aggregates and the catalog of the extension), to be restored
+# into the same TimescaleDB version, which is recorded. ms-cold-chain keeps writing meanwhile, so the dump and the row
+# counts are taken in one snapshot: psql holds the transaction, pg_dump joins it with --snapshot and count(*) runs in it
+# (a hypertable counts as a whole, whatever its chunks are). The dump goes to stdout and the counts to stderr.
+if ts_present; then
+  mkdir -m 700 "$work/data/timescale"
+  # shellcheck disable=SC2016 # expanded inside the container
+  ts_exec 'psql -X -U "$POSTGRES_USER" -d '"$TS_DB"' -tAc "select extversion from pg_extension where extname = '\''timescaledb'\''"' \
+    </dev/null >"$work/data/timescale/version"
+  ts_version=$(cat "$work/data/timescale/version")
+  [[ $ts_version =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || { echo "the TimescaleDB version of $TS_DB could not be read" >&2; exit 1; }
+  # shellcheck disable=SC2016 # expanded inside the container
+  if ! ts_exec 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d '"$TS_DB"' -tA' \
+    >"$work/data/timescale/$TS_DB.dump" 2>"$work/ts-counts" <<'SQL'; then
+begin transaction isolation level repeatable read, read only;
+select pg_export_snapshot() as snapshot, current_database() as database \gset
+\setenv YAWAR_SNAPSHOT :snapshot
+\setenv YAWAR_DATABASE :database
+\! pg_dump -U "$POSTGRES_USER" -Fc --snapshot="$YAWAR_SNAPSHOT" "$YAWAR_DATABASE"
+\if :SHELL_ERROR
+  \warn pg_dump failed
+  select 1 / 0;
+\endif
+\o /dev/stderr
+select format('select %L, count(*) from %I.%I', format('%I.%I', n.nspname, c.relname), n.nspname, c.relname)
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema')
+  and n.nspname !~ '^(_timescaledb_|timescaledb_|pg_toast|pg_temp)'
+order by 1 \gexec
+commit;
+SQL
+    grep -v '|[0-9]*$' "$work/ts-counts" | tail -5 >&2 || true # messages only, never rows
+    echo "the cold-chain database could not be dumped" >&2
+    exit 1
+  fi
+  [ -s "$work/data/timescale/$TS_DB.dump" ] || { echo "the dump of the cold-chain database is empty" >&2; exit 1; }
+  awk -F'|' -v db="$TS_DB" 'NF == 2 && $2 ~ /^[0-9]+$/ { printf "%s\t%s\t%d\n", db, $1, $2 }' "$work/ts-counts" >>"$work/data/rows.tsv"
+  echo "database $TS_DB (TimescaleDB $ts_version): $(awk -F'\t' -v db="$TS_DB" '$1 == db { t++; r += $3 } END { printf "%d tables, %d rows", t, r }' "$work/data/rows.tsv")"
+else
+  echo "cold chain: no TimescaleDB in this environment, nothing to dump"
+fi
 
 # n8n keeps its data in its own volume: the workflows are exported (its credentials come from the deployment).
 if [ -n "$(kubectl -n "$NS" get pod n8n-0 --ignore-not-found -o name)" ]; then

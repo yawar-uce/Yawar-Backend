@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs on the control-plane node (SSM, root): REPLACES the databases of the environment with the ones of a backup of
-# make db-backup (YAW-245). The services that write to them are stopped meanwhile. No data is printed.
+# make db-backup (YAW-245), the cold-chain database of TimescaleDB included when the backup has it (YAW-357). The
+# services that write to them are stopped meanwhile. No data is printed.
 # A wrong passphrase or a damaged file stop it before anything is touched; if it fails later, the services stay
 # stopped and running it again is safe.
 #
@@ -33,6 +34,19 @@ db_tools_start
 
 pg() { pg_exec "$1"; } # <command using $POSTGRES_USER>, stdin passed through
 sql() { pg "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $1 -tA"; } # <database>, statements on stdin
+ts_sql() { ts_exec "psql -X -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $1 -tA"; } # the same on TimescaleDB
+
+# Every table of <database> has exactly the rows it had in the backup; prints "<n> tables, <m> rows".
+check_rows() { # <database> <sql | ts_sql>
+  awk -F'\t' -v db="$1" '$1 == db' "$work/data/rows.tsv" >"$work/expected"
+  awk -F'\t' '{ printf "select \047%s\047, \047%s\047, count(*) from %s;\n", $1, $2, $2 }' "$work/expected" >"$work/count.sql"
+  "$2" "$1" <"$work/count.sql" | tr '|' '\t' >"$work/actual"
+  if ! diff <(sort "$work/expected") <(sort "$work/actual") >/dev/null; then
+    echo "database $1: the row counts differ from the backup" >&2
+    exit 1
+  fi
+  awk -F'\t' '{ t++; r += $3 } END { printf "%d tables, %d rows", t, r }' "$work/expected"
+}
 
 start_writers() {
   local app
@@ -62,6 +76,38 @@ for dump in "$work"/data/db/*.dump; do
   [ -n "${owners[$db]}" ] || { echo "the database $db does not exist here: deploy the environment first" >&2; exit 1; }
 done
 
+# The cold-chain database, if the backup has it. Checked here, before anything is touched: it needs the TimescaleDB of
+# this environment, in the version the dump was taken with (TimescaleDB restores a dump only into the same version).
+ts_dump=$work/data/timescale/$TS_DB.dump
+ts_owner=""
+if [ -f "$ts_dump" ]; then
+  ts_present || {
+    echo "the backup holds the cold-chain database, but this environment has no TimescaleDB (pod $TS_POD): deploy it" \
+      "with the cold chain first; nothing was changed" >&2
+    exit 1
+  }
+  ts_want=$(tr -d '[:space:]' <"$work/data/timescale/version" 2>/dev/null || true)
+  [[ $ts_want =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || { echo "the backup does not say its TimescaleDB version; nothing was changed" >&2; exit 1; }
+  ts_have=$(ts_sql postgres <<<"select default_version from pg_available_extensions where name = 'timescaledb';")
+  if [ "$ts_want" != "$ts_have" ]; then
+    echo "the backup was taken with TimescaleDB $ts_want and this environment runs TimescaleDB ${ts_have:-none}: deploy the" \
+      "commit of the backup (timescaledb.image of the chart) and restore again; nothing was changed" >&2
+    exit 1
+  fi
+  ts_owner=$(ts_sql postgres <<<"select pg_get_userbyid(datdba) from pg_database where datname = '$TS_DB';")
+  [[ $ts_owner =~ ^[a-z0-9_]+$ ]] || { echo "the database $TS_DB does not exist here: deploy the environment first" >&2; exit 1; }
+else
+  echo "this backup has no cold-chain database (made before YAW-357, or where the cold chain does not run): $TS_DB stays as it is"
+fi
+
+stop_writer() { # <workload>
+  local current
+  current=$(kubectl -n "$NS" get "$(workload_kind "$1")" "$1" --ignore-not-found -o 'jsonpath={.spec.replicas}')
+  [ -n "$current" ] || return 0
+  replicas[$1]=$current
+  kubectl -n "$NS" scale "$(workload_kind "$1")" "$1" --replicas=0 >/dev/null
+  echo "stopped $1"
+}
 # keycloak writes to "keycloak"; the service ms-<name> to <name>_db.
 for db in "${!owners[@]}"; do
   app=$db
@@ -69,12 +115,9 @@ for db in "${!owners[@]}"; do
     app=ms-${db%_db}
     app=${app//_/-}
   fi
-  current=$(kubectl -n "$NS" get "$(workload_kind "$app")" "$app" --ignore-not-found -o 'jsonpath={.spec.replicas}')
-  [ -z "$current" ] && continue
-  replicas[$app]=$current
-  kubectl -n "$NS" scale "$(workload_kind "$app")" "$app" --replicas=0 >/dev/null
-  echo "stopped $app"
+  stop_writer "$app"
 done
+if [ -n "$ts_owner" ]; then stop_writer ms-cold-chain; fi
 
 replacing=yes
 for db in "${!owners[@]}"; do
@@ -86,16 +129,28 @@ create database $db owner $owner;
 revoke all on database $db from public;
 SQL
   pg "pg_restore -U \"\$POSTGRES_USER\" -d $db --no-owner --role=$owner --exit-on-error" <"$work/data/db/$db.dump"
-  # Every table has exactly the rows it had in the backup.
-  awk -F'\t' -v db="$db" '$1 == db' "$work/data/rows.tsv" >"$work/expected"
-  awk -F'\t' '{ printf "select \047%s\047, \047%s\047, count(*) from %s;\n", $1, $2, $2 }' "$work/expected" >"$work/count.sql"
-  sql "$db" <"$work/count.sql" | tr '|' '\t' >"$work/actual"
-  if ! diff <(sort "$work/expected") <(sort "$work/actual") >/dev/null; then
-    echo "database $db: the row counts differ from the backup" >&2
-    exit 1
-  fi
-  echo "database $db restored: $(awk -F'\t' '{ t++; r += $3 } END { printf "%d tables, %d rows", t, r }' "$work/expected") (counts match)"
+  counts=$(check_rows "$db" sql)
+  echo "database $db restored: $counts (counts match)"
 done
+
+# The cold-chain database, with the procedure TimescaleDB documents for pg_restore: a new database with the extension,
+# timescaledb_pre_restore(), pg_restore of the custom-format dump, timescaledb_post_restore(). The superuser restores it,
+# so the catalog of the extension and the owner of every table (the role of ms-cold-chain) come back as they were.
+if [ -n "$ts_owner" ]; then
+  ts_sql postgres <<SQL
+drop database $TS_DB with (force);
+create database $TS_DB owner $ts_owner;
+revoke all on database $TS_DB from public;
+SQL
+  ts_sql "$TS_DB" >/dev/null <<'SQL'
+create extension if not exists timescaledb;
+select timescaledb_pre_restore();
+SQL
+  ts_exec "pg_restore -U \"\$POSTGRES_USER\" -d $TS_DB --exit-on-error" <"$ts_dump"
+  ts_sql "$TS_DB" >/dev/null <<<'select timescaledb_post_restore();'
+  counts=$(check_rows "$TS_DB" ts_sql)
+  echo "database $TS_DB restored: $counts (counts match)"
+fi
 
 # The restored Keycloak database keeps the administrator password of the backup: the Secret must say the same.
 python3 -I -c 'import json, sys
