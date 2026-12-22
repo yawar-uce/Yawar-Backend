@@ -48,15 +48,13 @@ run "nothing_is_imported_by_default" {
 
 run "existing_resources_are_imported_from_variables" {
   command = plan
-  # A mocked provider cannot import: the three resources are overridden in this run, which is what terraform test asks.
+  # A mocked provider cannot import: the imported resources are overridden in this run, which is what terraform test
+  # asks. The lifecycle policy is not imported: applying it over the one that exists overwrites it with the same rules.
   override_resource {
     target = aws_eip.this
   }
   override_resource {
     target = aws_ecr_repository.this
-  }
-  override_resource {
-    target = aws_ecr_lifecycle_policy.this
   }
   variables {
     import_eip_allocation_ids = { "public-0" = "eipalloc-0123456789abcdef0", "public-1" = "eipalloc-0123456789abcdef1" }
@@ -68,10 +66,24 @@ run "existing_resources_are_imported_from_variables" {
   }
 }
 
-run "the_bastion_address_is_new_and_cannot_be_imported" {
+run "the_bastion_address_is_adopted_once_it_exists" {
+  command = plan
+  override_resource {
+    target = aws_eip.this
+  }
+  variables {
+    import_eip_allocation_ids = { "public-0" = "eipalloc-0123456789abcdef0", "public-1" = "eipalloc-0123456789abcdef1", "bastion" = "eipalloc-0123456789abcdef2" }
+  }
+  assert {
+    condition     = length(aws_eip.this) == 3
+    error_message = "the pipeline looks every address up on every deployment: the one of the bastion too, after its first apply"
+  }
+}
+
+run "an_import_of_an_unknown_address_is_refused" {
   command = plan
   variables {
-    import_eip_allocation_ids = { "bastion" = "eipalloc-0123456789abcdef0" }
+    import_eip_allocation_ids = { "public-2" = "eipalloc-0123456789abcdef0" }
   }
   expect_failures = [var.import_eip_allocation_ids]
 }
@@ -84,10 +96,13 @@ run "an_import_needs_an_allocation_id" {
   expect_failures = [var.import_eip_allocation_ids]
 }
 
-run "an_import_of_an_unknown_repository_is_refused" {
+run "a_repository_that_is_not_ours_is_not_imported" {
   command = plan
   variables {
     import_ecr_repositories = ["ms-unknown"]
   }
-  expect_failures = [var.import_ecr_repositories]
+  assert {
+    condition     = length(aws_ecr_repository.this) == 11 && !contains(keys(aws_ecr_repository.this), "ms-unknown")
+    error_message = "the pipeline passes every repository yawar/* of the account: the ones this root does not declare are ignored"
+  }
 }
