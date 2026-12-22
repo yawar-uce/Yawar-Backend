@@ -112,8 +112,20 @@ make aws-secrets ENV=qa DEPLOY=0     # fresh credentials (it also reads them fro
 make db-backup ENV=qa                # asks for a passphrase twice (or set BACKUP_PASSPHRASE)
 ```
 It saves `backups/<env>-<UTC time>.tar.gpg` and its `.sha256` (ignored by git). The node dumps every database of the
-environment's PostgreSQL, the n8n workflows and the Keycloak administrator password, and encrypts them with the
-passphrase (gpg, AES-256) before they leave; the file crosses the private downloads bucket and is deleted from it.
+environment's PostgreSQL, the cold-chain database of TimescaleDB, the n8n workflows and the Keycloak administrator
+password, and encrypts them with the passphrase (gpg, AES-256) before they leave; the file crosses the private
+downloads bucket and is deleted from it.
+
+**Cold chain (YAW-357).** Where the cold chain runs, `coldchain_db` is dumped whole with `pg_dump -Fc`, as TimescaleDB
+documents: hypertables, chunks, compressed data, continuous aggregates and the catalog of the extension. ms-cold-chain
+keeps running; the dump and the row counts are taken in one snapshot, and a hypertable counts as one table. The restore
+stops ms-cold-chain, recreates the database and runs `timescaledb_pre_restore()`, `pg_restore` and
+`timescaledb_post_restore()`, then compares the row counts. TimescaleDB restores a dump only into **the same version**
+of the extension: the backup records it (the log says `database coldchain_db (TimescaleDB <version>)`), and a restore
+into another version stops before anything changes and names both. So change `timescaledb.image` of the chart only
+after a backup made with the new image exists, or restore with the commit the backup was taken from. A backup without
+the cold-chain database (made before this, or where the cold chain does not run) still restores and leaves
+`coldchain_db` as it is; a backup with it is refused, before anything changes, where there is no TimescaleDB.
 Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
 also need `DONORS_BLOOD_TYPE_KEY` of the environment.
 
@@ -124,8 +136,8 @@ environment, see [Blood type key](#blood-type-key)). Run it from WSL or Linux, e
 1. **Old account, lab running:** `make db-backup ENV=qa`. Keep the file, its `.sha256` and the passphrase.
 2. **New account:** copy its lab credentials to `~/.aws/credentials`, then `make aws-secrets ENV=qa`: it stores them
    in GitHub and deploys an empty environment with the same key. Wait until the deployment succeeds.
-3. `make db-restore ENV=qa FILE=backups/qa-<time>.tar.gpg` and type `qa` to confirm. It stops `ms-donors` and
-   Keycloak, replaces the databases, checks the row counts, starts them, applies the realm again with the Secrets of
+3. `make db-restore ENV=qa FILE=backups/qa-<time>.tar.gpg` and type `qa` to confirm. It stops `ms-donors`,
+   `ms-cold-chain` and Keycloak, replaces the databases, checks the row counts, starts them, applies the realm again with the Secrets of
    the new cluster and reports whether the key reads the stored blood types.
 4. Deploy again so Keycloak gets the new addresses: `gh workflow run deploy.yml --ref qa`.
 5. With a custom domain, point its DNS records to the new IPs (they are in the job summary); `PUBLIC_HOST` stays.
