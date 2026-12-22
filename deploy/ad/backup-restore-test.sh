@@ -127,8 +127,12 @@ case "$1 $2" in
   "delete pod") docker rm -f "$TOOLS" >/dev/null 2>&1 || true ;;
   "create -f") docker run -d --name "$TOOLS" -v "$VOL:/var/lib/samba" --entrypoint sleep "$IMAGE" 7200 >/dev/null ;;
   "exec -i")
-    container=$SAMBA
-    [ "$3" != yawar-ad-tools ] || container=$TOOLS
+    case $3 in
+      yawar-ad-tools) container=$TOOLS ;;
+      postgres-0) container=$PG ;;
+      deployment/keycloak) container=$KC ;;
+      *) container=$SAMBA ;;
+    esac
     while [ "$1" != -- ]; do shift; done
     shift
     exec docker exec -i "$container" "$@" ;;
@@ -247,6 +251,12 @@ check "a staff user signs in through Keycloak" test -n "$before"
 check "Keycloak binds to the directory over LDAPS" keycloak_binds
 id_a=$(object_id)
 groups_a=$(groups_of)
+# What the restore compares when a backup has no directory: the ids Keycloak stores and the ids of the directory.
+docker exec "$PG" pg_dump -U keycloak -Fc keycloak >"$work/keycloak.dump"
+stores_id() { kc_dump_staff_ids <"$work/keycloak.dump" | grep -qix "$id_a"; }
+lists_id() { ad_live_ids | grep -qix "$id_a"; }
+check "Keycloak stores the object id of the directory for the user (LDAP_ID)" stores_id
+check "... which the running directory lists" lists_id
 ca_a=$(ca_of)
 
 # --- 2. the copy
@@ -301,5 +311,13 @@ if [ -z "${SKIP_CONTROL:-}" ]; then
     differ "${fresh%% *}" "${before%% *}"
   }
   check "control: without the directory of the backup Keycloak does not keep the user" not_kept
+  # RESET_STAFF_ACCOUNTS=1: the users imported from the old directory are removed, the realm is applied and the staff
+  # sign in again, as new Keycloak users.
+  not_listed() { ! ad_live_ids | grep -qix "$id_a"; }
+  check "... whose id the fresh directory does not list" not_listed
+  check "the users imported from the old directory can be removed from Keycloak" kc_remove_imported_users yawar-dev
+  check "... the realm is applied then" realm_import
+  again=$(stored YW_RECRUIT01 | tr -d '\n' | sign_in || true)
+  check "... and the staff user signs in again, as a new Keycloak user" differ "${again%% *}" "${before%% *}"
 fi
 finish

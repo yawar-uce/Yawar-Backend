@@ -27,6 +27,8 @@ cat >"$work/bin/kubectl" <<'EOF'
 case "$1 $2" in
   "exec -i")
     if [ "$3" = n8n-0 ]; then cat >"$FAKE/n8n-imported"; exit 0; fi
+    # Keycloak: the admin CLI that removes the users imported from the directory (its last argument is the realm).
+    if [ "$3" = deployment/keycloak ]; then echo "remove imported users ${*: -1}" >>"$FAKE/actions"; exit 0; fi
     # The tools Pod on the data volume of the directory ($FAKE/ad-volume). FAIL_DIRECTORY=save|restore: the copy fails.
     if [ "$3" = yawar-ad-tools ]; then
       volume=$FAKE/ad-volume
@@ -46,6 +48,7 @@ case "$1 $2" in
     # The pod of Samba AD: a bind as the account of Keycloak (password on stdin) and samba-tool user setpassword.
     if [ "$3" = samba-ad-0 ]; then
       case "$*" in
+        *ldbsearch*) cat "$FAKE/ad-volume/accounts.ldif" ;; # the accounts of the running directory
         *ldapsearch*) [ "$(cat)" = "$(cat "$FAKE/ad-volume/bind-password")" ] ;;
         *setpassword*) head -n1 | tr -d '\n' >"$FAKE/ad-volume/bind-password"; echo "setpassword ${*: -1}" >>"$FAKE/actions" ;;
         *) echo "unexpected in the directory pod: $*" >&2; exit 1 ;;
@@ -64,7 +67,10 @@ case "$1 $2" in
     exec docker exec -i "$container" "$@" ;;
   "exec n8n-0") echo '[{"name":"demo workflow"}]' ;;
   # NO_COLDCHAIN: an environment deployed without the cold chain (no pod timescaledb-0).
-  "get pod") if [ "$3" != timescaledb-0 ]; then echo pod/n8n-0; elif [ -z "${NO_COLDCHAIN:-}" ]; then echo pod/timescaledb-0; fi ;;
+  "get pod")
+    if [ "$3" = yawar-ad-tools ]; then echo "0/1 nodes are available: 1 node(s) had untolerated taint"
+    elif [ "$3" != timescaledb-0 ]; then echo pod/n8n-0
+    elif [ -z "${NO_COLDCHAIN:-}" ]; then echo pod/timescaledb-0; fi ;;
   # The Ingress of the chart and the Secret of its certificate (YAW-358); the Secrets of the cluster are files of $FAKE/cluster.
   "get ingress")
     [ -z "${NO_INGRESS:-}" ] || exit 0
@@ -96,7 +102,10 @@ case "$1 $2" in
       *) echo statefulset.apps/samba-ad ;;
     esac ;;
   "scale statefulset") echo "scale $3 $4" >>"$FAKE/actions" ;;
-  "wait --for=delete" | "wait --for=condition=Ready") echo "wait $3" >>"$FAKE/actions" ;;
+  # FAIL_DIRECTORY=pod: the tools Pod never runs (it cannot be scheduled where the volume is).
+  "wait --for=delete" | "wait --for=condition=Ready")
+    echo "wait $3" >>"$FAKE/actions"
+    [ "${FAIL_DIRECTORY:-}" != pod ] || [ "$3" != pod/yawar-ad-tools ] ;;
   "delete pod") echo "delete pod $3" >>"$FAKE/actions" ;;
   # The Job of the last deployment, as the cluster returns it: with what only a finished Job has.
   "get job")
@@ -186,6 +195,11 @@ create table donor (id int primary key, blood_type bytea);
 insert into donor values (1, '\x0102'), (2, null), (3, '\x0304');
 SQL
 echo "create table user_entity (id int, username text); insert into user_entity values (1, 'secret-username');" | sql keycloak
+# Keycloak knows a staff account by the object id of the directory (the attribute LDAP_ID of the imported user).
+sql keycloak <<'SQL'
+create table user_attribute (name text, value text, user_id int, id text);
+insert into user_attribute values ('LDAP_ID', '11111111-1111-1111-1111-111111111111', 1, 'a1'), ('locale', 'es', 1, 'a2');
+SQL
 
 # The cold-chain database, as ms-cold-chain makes it: a hypertable with compressed chunks and a continuous aggregate.
 ts_image=$(sed -n 's/^  image: \(timescale\/timescaledb:[^ ]*\).*/\1/p' "$root/deploy/helm/yawar/values.yaml")
@@ -386,6 +400,16 @@ check "... uploads nothing" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
 check "... saves no file" bash -c '[ -z "$(find "$1" -type f 2>/dev/null)" ]' _ "$work/failed"
 check "... and starts Samba AD again" in_order "scale samba-ad --replicas=0" "delete pod yawar-ad-tools" "scale samba-ad --replicas=1"
 
+# The tools Pod never runs: no backup, and Samba AD is not left stopped because the copy could not start.
+rm -rf "$work/failed" "$work/actions"
+check "a tools Pod that does not run in time fails the backup" backup_fails FAIL_DIRECTORY=pod BACKUP_DIR="$work/failed"
+check "... saying so" contains "the helper Pod yawar-ad-tools was not running after" "$work/log"
+check "... and why, as the cluster says it" contains "untolerated taint" "$work/log"
+check "... uploads nothing" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
+check "... and starts Samba AD again" in_order "scale samba-ad --replicas=0" "wait pod/yawar-ad-tools" "delete pod yawar-ad-tools" "scale samba-ad --replicas=1"
+check "the tools Pod runs where the volume is: the node selector and tolerations of Samba AD" bash -c \
+  'grep -q "\"nodeSelector\": *{\"yawar.io/pool\": *\"platform\"}" "$1" && grep -q "\"tolerations\": *\[{\"key\": *\"yawar.io/pool\"" "$1"' _ "$work/cluster/pod yawar-ad-tools.json"
+
 check "a short passphrase is refused" bash -c '! "$@" >/dev/null 2>&1' _ env BACKUP_PASSPHRASE=short ENV=qa PATH="$work/bin:$PATH" "$root/.github/scripts/db-backup.sh"
 check "an unknown environment is refused" bash -c '! "$@" >/dev/null 2>&1' _ env ENV=dev "$root/.github/scripts/db-backup.sh"
 
@@ -563,11 +587,31 @@ check "a backup made before this change still restores" restore FILE="$old_file"
 check "... saying that it has no cold-chain database" contains "no cold-chain database" "$work/log"
 check "... leaving the cold chain as it is" test "$(echo 'select count(*) from fridge' | ts_sql)" = 3
 check "... and ms-cold-chain running" lacks "ms-cold-chain" "$work/actions"
-# A backup made before YAW-359 has no directory: it restores, the directory stays, and the warning says what follows.
+# A backup made before YAW-359 has no directory. In the environment it was taken from, the staff ids Keycloak holds are
+# in the directory: it restores, the directory stays and no account is removed.
+check "a backup without the directory still restores where its staff accounts are" restore FILE="$old_file"
+check "... saying that it has no directory" contains "this backup has no directory" "$work/log"
+check "... leaving the directory of this environment as it is" test "$(directory_db)" = directory-of-the-backup
+check "... and running" lacks "samba-ad" "$work/actions"
+check "... removing no account from Keycloak" lacks "remove imported users" "$work/actions"
+check "... not even when asked to: there is nothing to reset" restore FILE="$old_file" RESET_STAFF_ACCOUNTS=1
+check "... (no account removed)" lacks "remove imported users" "$work/actions"
+# In an environment created again the directory is another one: Keycloak would hold accounts it cannot match. The restore
+# stops before anything changes, unless RESET_STAFF_ACCOUNTS=1 says that those accounts may be removed from Keycloak.
 directory fresh-directory 99999999-9999-9999-9999-999999999999 cluster-bind-password
-check "a backup without the directory still restores" restore FILE="$old_file"
-check "... warning that it has no directory" contains "WARNING: this backup has no directory" "$work/log"
-check "... and that the staff accounts get new ids in Keycloak" contains "new ids in Keycloak" "$work/log"
+echo "delete from donor where id = 3" | sql donors_db
+check "a backup without the directory is refused where its staff accounts are not in the directory" refused FILE="$old_file"
+check "... saying why" contains "are not in the directory of this environment" "$work/log"
+check "... naming the two options" bash -c \
+  'grep -q "RESET_STAFF_ACCOUNTS=1" "$1" && grep -q "a backup that holds the directory" "$1"' _ "$work/log"
+check "... before anything changes: the databases" test "$(donors)" = 2
+check "... the directory" test "$(directory_db)" = fresh-directory
+check "... the certificate and the services" test ! -e "$work/actions"
+check "with RESET_STAFF_ACCOUNTS=1 it restores" restore FILE="$old_file" RESET_STAFF_ACCOUNTS=1
+check "... removing the imported staff accounts from Keycloak before the realm is applied" in_order \
+  "rollout status deployment/keycloak" "remove imported users yawar-qa" "replace job"
+check "... saying how many" contains "staff accounts removed from Keycloak: 1" "$work/log"
+check "... bringing the rows back" test "$(donors)" = 3
 check "... leaving the directory of this environment as it is" test "$(directory_db)" = fresh-directory
 check "... and running" lacks "samba-ad" "$work/actions"
 check "a realm that cannot be applied again fails the restore" refused REALM_JOB_FAILS=1
