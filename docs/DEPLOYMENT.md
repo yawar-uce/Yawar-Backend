@@ -86,11 +86,12 @@ otherwise the SSM parameter; otherwise it is generated and stored in SSM. So the
 - an environment that already runs copies its four values to SSM at its **next deployment** (the log says
   `kept from the cluster, copied to SSM`). **Deploy once before the first destroy**, or they are lost with the cluster;
 - a recreated environment reads them (`read from SSM`);
-- if the cluster and SSM differ, the cluster is kept and SSM follows it; the previous value stays in the history of
-  the parameter (`aws ssm get-parameter-history`).
+- if the cluster and SSM differ, the cluster is kept and SSM follows it; the run shows a warning that names the secret
+  (never its value), also in the job summary, and the previous value stays in the history of the parameter
+  (`aws ssm get-parameter-history`).
 
-If SSM cannot be read or written the deployment stops before any Secret is created: a failed read is never taken as
-"no parameter". Values are never printed. Every other password is generated again with the cluster.
+If SSM cannot be read, or a new value cannot be stored, the deployment stops before any Secret is created: a failed
+read is never taken as "no parameter". If the node can read but not write, see [First deployment](#first-deployment). Values are never printed. Every other password is generated again with the cluster.
 `DONORS_BLOOD_TYPE_KEY` is not in SSM: it stays in the GitHub environment ([Blood type key](#blood-type-key)). kind and
 the local stack do not use SSM.
 
@@ -305,6 +306,22 @@ What to query and how long it is kept: [chart, "Observability"](../deploy/helm/y
   frontend promotion too, and when the backend run is waiting for the web image (15 minutes), re-run the frontend job.
   If the wait ran out, re-run the backend run afterwards.
 - A new node needs about 10 minutes to install Kubernetes.
+- **Stable secrets, first qa deployment with YAW-355.** The node writes the four [stable secrets](#stable-secrets) to
+  SSM with its instance role (`LabInstanceProfile`), the one that already writes the parameters of the deployment. In the
+  log of *Deploy with Helm on the node* each of the four names must say `copied to SSM` (an environment that already
+  runs), `read from SSM` or `generated and stored in SSM`. If that role cannot write parameters, the log shows
+  `An error occurred (AccessDeniedException) when calling the PutParameter operation` and then one of:
+
+  | What the run shows | What it means | Do |
+  |---|---|---|
+  | warning `Stable secret <name> of qa is only in the cluster: it could not be copied to SSM`, four times, also in the job summary; the deployment succeeds | the environment already runs and keeps working, but its four secrets are not in SSM | **do not destroy the environment.** The runner cannot read the values of the cluster, so they can only be kept by fixing the role (lab policy), or accepted as lost: then run the fallback below before the next recreation and expect new staff passwords, a new MQTT password and n8n credentials to enter again |
+  | the step fails with `stable secret <name>: the new value could not be stored in SSM` | a new environment has nowhere to keep its secrets; no Secret was created | the fallback below, then re-run the deployment |
+
+  **Fallback: the runner writes them.** From WSL, with the lab credentials of that account in `~/.aws` (the ones of
+  `make aws-secrets`): `AWS_PROFILE=default AWS_REGION=us-east-1 deploy/helm/yawar/create-secrets.sh qa --ssm-only`. It
+  generates the parameters that are missing, prints no value, needs no cluster and changes nothing that already exists;
+  the node then only reads them. Check with
+  `aws ssm get-parameters-by-path --path /yawar/qa/secrets --query 'Parameters[].Name'` (four names).
 
 ## Custom domain
 Each environment uses `https://yawar-<env>-<ip>.sslip.io` until it gets a domain (YAW-230). One host name per

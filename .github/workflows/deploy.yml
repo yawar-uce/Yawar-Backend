@@ -364,6 +364,8 @@ jobs:
           RDS_ENGINE_MAJOR: ${{ steps.rds.outputs.engine_major_version }}
           RDS_ALLOW_LEAVE_RDS: ${{ vars.RDS_ALLOW_LEAVE_RDS }}
         run: |
+          # The output is kept: the Summary step copies its warnings (stable secrets, YAW-355) to the job summary.
+          set -o pipefail
           deploy/aws/ssm-run.sh "${{ steps.infra.outputs.control_plane_instance_id }}" deploy/aws/node-deploy.sh \
             "ENVIRONMENT=$ENVIRONMENT" "GIT_SHA=$GITHUB_SHA" "PUBLIC_URL=${{ steps.infra.outputs.public_url }}" \
             "REGISTRY=${{ steps.infra.outputs.ecr_registry }}" "IMAGE_TAG=${{ steps.images.outputs.tag }}" \
@@ -372,7 +374,7 @@ jobs:
             "RDS_ADDRESS=$RDS_ADDRESS" "RDS_MASTER_SECRET_ARN=$RDS_MASTER_SECRET_ARN" "RDS_MASTER_USERNAME=$RDS_MASTER_USERNAME" \
             "RDS_MASTER_PASSWORD_PARAMETER=$RDS_MASTER_PASSWORD_PARAMETER" "RDS_ENGINE_MAJOR=$RDS_ENGINE_MAJOR" \
             "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS" \
-            "NODE_ROLES=${{ steps.infra.outputs.node_roles }}"
+            "NODE_ROLES=${{ steps.infra.outputs.node_roles }}" | tee "$RUNNER_TEMP/node-deploy.log"
 
       # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
       # the platform services is what `helm --wait` verifies.
@@ -507,4 +509,10 @@ jobs:
               echo "| DNS for a domain (YAW-230) | ${HOST:-<domain>}: one A record per IP: ${IP} |"
             fi
             echo "| Commit | \`$GITHUB_SHA\` |"
+            # Warnings printed on the node (a stable secret that differs from SSM or is not stored there): names, never values.
+            if [ -f "$RUNNER_TEMP/node-deploy.log" ] && grep -q '^::warning::' "$RUNNER_TEMP/node-deploy.log"; then
+              echo
+              echo "### Warnings of the node deployment"
+              sed -n 's/^::warning::/- /p' "$RUNNER_TEMP/node-deploy.log"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

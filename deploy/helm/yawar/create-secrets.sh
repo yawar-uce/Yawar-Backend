@@ -4,6 +4,9 @@
 # here, travel only on stdin and are never printed.
 #
 # Usage: create-secrets.sh <qa|production> [namespace]          (default namespace: yawar-<environment>)
+#        create-secrets.sh <qa|production> --ssm-only           only makes sure that the stable secrets are in SSM
+#                          (generates the missing ones); no kubectl. The fallback when the node may read SSM but not
+#                          write it: run it from a PC with the credentials of the account (docs/DEPLOYMENT.md).
 # Env:   KUBE_CONTEXT      kubectl context (default: the current one)
 #        CONFIG_GIT_TOKEN  read-only token of the config repository, stored when config-server-secrets is created
 #        SMTP_USER, SMTP_PASSWORD [, SMTP_FROM]   Gmail account: creates or replaces n8n-smtp (the email of n8n,
@@ -24,15 +27,23 @@
 #                          samba-ad-secrets (one JSON object: AD_ADMIN_PASSWORD, SVC_KEYCLOAK, passwords.env),
 #                          MQTT_SENSOR_PASSWORD, MQTT_INGESTOR_PASSWORD, N8N_ENCRYPTION_KEY. A value of the cluster that
 #                          SSM lacks is copied there; one that differs replaces the one of SSM (the data in use was
-#                          written with the cluster's; SSM keeps the previous version). If SSM cannot be read or
-#                          written the script stops before any Secret is created. No other secret touches SSM;
+#                          written with the cluster's; SSM keeps the previous version) and prints a "::warning::" that
+#                          names the secret, which deploy.yml copies to the job summary. If SSM cannot be read, or a
+#                          new value cannot be stored, the script stops before any Secret is created; if only the copy
+#                          of a value of the cluster fails, it warns and goes on. No other secret touches SSM;
 #                          DONORS_BLOOD_TYPE_KEY stays in the GitHub secret.
 set -euo pipefail
 
 env=${1:-}
-case $env in qa | production) ;; *) echo "usage: $0 <qa|production> [namespace]" >&2; exit 2 ;; esac
+case $env in qa | production) ;; *) echo "usage: $0 <qa|production> [namespace | --ssm-only]" >&2; exit 2 ;; esac
+ssm_only=""
+if [ "${2:-}" = --ssm-only ]; then
+  ssm_only=yes
+  set -- "$env"
+fi
 ns=${2:-yawar-$env}
 store=${SECRETS_STORE:-}
+[ -z "$ssm_only" ] || store=ssm
 case $store in "" | ssm) ;; *) echo "SECRETS_STORE must be ssm or empty" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 users_csv=$here/../../ad/users.csv
@@ -108,12 +119,19 @@ stable() { # <name> <value of the cluster, or ""> <generator...>
   case $status in 0 | 3) ;; *) ssm_fail "$name" "SSM could not be read" ;; esac
   if [ -n "$current" ]; then
     value=$current
+    # The cluster works with its own value whatever happens to the copy: a failed write here warns, it does not stop.
     if [ -z "$stored" ]; then
-      printf '%s' "$value" | ssm_put "$name" false || ssm_fail "$name" "the value of the cluster could not be copied to SSM"
-      echo "stable secret $name: kept from the cluster, copied to SSM"
+      if printf '%s' "$value" | ssm_put "$name" false; then
+        echo "stable secret $name: kept from the cluster, copied to SSM"
+      else
+        echo "::warning::Stable secret $name of $env is only in the cluster: it could not be copied to SSM (/yawar/$env/secrets/$name), so it would be lost if the environment is destroyed. See docs/DEPLOYMENT.md, First deployment."
+      fi
     elif [ "$stored" != "$current" ]; then
-      printf '%s' "$value" | ssm_put "$name" true || ssm_fail "$name" "SSM could not be updated"
-      echo "stable secret $name: SSM differs from the cluster; the cluster is kept and SSM now holds its value (the previous one is in the parameter history)"
+      if printf '%s' "$value" | ssm_put "$name" true; then
+        echo "::warning::Stable secret $name: SSM differs from the cluster. The value of the cluster is kept and SSM (/yawar/$env/secrets/$name) now holds it; the previous one is in the parameter history."
+      else
+        echo "::warning::Stable secret $name: SSM differs from the cluster and could not be updated (/yawar/$env/secrets/$name). The value of the cluster is kept; a recreated environment would get the other one."
+      fi
     else
       echo "stable secret $name: kept from the cluster, same as SSM"
     fi
@@ -124,7 +142,8 @@ stable() { # <name> <value of the cluster, or ""> <generator...>
     value=$("$@")
     [ -n "$value" ] || ssm_fail "$name" "it could not be generated"
     # Not an overwrite: if another run stored one meanwhile this fails, and the next run reads that one.
-    printf '%s' "$value" | ssm_put "$name" false || ssm_fail "$name" "the new value could not be stored in SSM"
+    printf '%s' "$value" | ssm_put "$name" false ||
+      ssm_fail "$name" "the new value could not be stored in SSM. If this role may not write parameters, run 'deploy/helm/yawar/create-secrets.sh $env --ssm-only' with the credentials of the account and deploy again"
     echo "stable secret $name: generated and stored in SSM"
   fi
 }
@@ -154,6 +173,37 @@ samba_new() {
   samba_pack "$(ad_password)" "$svc" "$passwords"
 }
 
+# The stable secrets are resolved here, before any Secret is read or created: a failure changes nothing.
+# current <secret> <key>: the value of the cluster, or nothing (also with --ssm-only, which uses no cluster).
+current() { [ -n "$ssm_only" ] || keep "$1" "$2" ""; }
+# The encryption key must never change: n8n could not read its stored credentials any more.
+stable N8N_ENCRYPTION_KEY "$(current n8n-secrets N8N_ENCRYPTION_KEY)" random
+n8n_key=$value
+# The devices outside the cluster keep the password of the sensors, and the ingestor's goes with it.
+stable MQTT_INGESTOR_PASSWORD "$(current mosquitto-secrets MQTT_INGESTOR_PASSWORD)" random
+mqtt_ingestor=$value
+stable MQTT_SENSOR_PASSWORD "$(current mosquitto-secrets MQTT_SENSOR_PASSWORD)" random
+mqtt_sensor=$value
+# Directory (Samba AD): the restored Keycloak realm binds with SVC_KEYCLOAK, and the staff keep their passwords.
+samba="" samba_exists=""
+if [ -z "$ssm_only" ] && exists samba-ad-secrets; then
+  samba_exists=yes
+  samba=$(samba_pack "$(keep samba-ad-secrets AD_ADMIN_PASSWORD "")" "$(keep samba-ad-secrets SVC_KEYCLOAK "")" \
+    "$(keep samba-ad-secrets passwords.env "")")
+fi
+stable samba-ad-secrets "$samba" samba_new
+samba=$value
+if [ -z "$samba_exists" ]; then # a parameter that is not complete stops here
+  ad_admin=$(printf '%s' "$samba" | samba_field AD_ADMIN_PASSWORD) && ad_svc=$(printf '%s' "$samba" | samba_field SVC_KEYCLOAK) &&
+    ad_passwords=$(printf '%s' "$samba" | samba_field passwords.env) ||
+    ssm_fail samba-ad-secrets "the stored value is not the JSON object with AD_ADMIN_PASSWORD, SVC_KEYCLOAK and passwords.env"
+fi
+unset samba value
+if [ -n "$ssm_only" ]; then
+  echo "the stable secrets of $env are in SSM (/yawar/$env/secrets/); no cluster was read or changed"
+  exit 0
+fi
+
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
@@ -171,9 +221,6 @@ config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
 config_admin=$(keep config-server-secrets CONFIG_ADMIN_PASSWORD "$(random)")
 eureka=$(keep discovery-service-secrets EUREKA_PASSWORD "$(random)")
 keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
-# The encryption key must never change: n8n could not read its stored credentials any more.
-stable N8N_ENCRYPTION_KEY "$(keep n8n-secrets N8N_ENCRYPTION_KEY "")" random
-n8n_key=$value
 n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
 # Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more, so a given
 # key that differs from the one of the cluster stops here, before anything is written (YAW-245).
@@ -206,26 +253,7 @@ fi
 # Cold chain (ADR-049): TimescaleDB and the two MQTT accounts.
 timescale_admin=$(keep timescaledb-secrets POSTGRES_PASSWORD "$(random)")
 coldchain_db=$(keep timescaledb-secrets COLDCHAIN_DB_PASSWORD "$(random)")
-# Stable: the devices outside the cluster keep the password of the sensors, and the ingestor's goes with it.
-stable MQTT_INGESTOR_PASSWORD "$(keep mosquitto-secrets MQTT_INGESTOR_PASSWORD "")" random
-mqtt_ingestor=$value
-stable MQTT_SENSOR_PASSWORD "$(keep mosquitto-secrets MQTT_SENSOR_PASSWORD "")" random
-mqtt_sensor=$value
-
-# Directory (Samba AD). Stable: the restored Keycloak realm binds with SVC_KEYCLOAK, and the staff keep their passwords.
-samba=""
-if exists samba-ad-secrets; then
-  samba=$(samba_pack "$(keep samba-ad-secrets AD_ADMIN_PASSWORD "")" "$(keep samba-ad-secrets SVC_KEYCLOAK "")" \
-    "$(keep samba-ad-secrets passwords.env "")")
-fi
-stable samba-ad-secrets "$samba" samba_new
-samba=$value
-if ! exists samba-ad-secrets; then # read here, before the first Secret is created: a parameter that is not complete stops
-  ad_admin=$(printf '%s' "$samba" | samba_field AD_ADMIN_PASSWORD) && ad_svc=$(printf '%s' "$samba" | samba_field SVC_KEYCLOAK) &&
-    ad_passwords=$(printf '%s' "$samba" | samba_field passwords.env) ||
-    ssm_fail samba-ad-secrets "the stored value is not the JSON object with AD_ADMIN_PASSWORD, SVC_KEYCLOAK and passwords.env"
-fi
-unset samba value
+# The two MQTT passwords and the directory are stable secrets: resolved above.
 
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
