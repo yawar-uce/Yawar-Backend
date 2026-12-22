@@ -68,6 +68,41 @@ different one. Set it once per environment, **before the first deployment that n
 Neither command replaces an existing secret, and a GitHub secret cannot be read back. Losing the key means losing the
 stored blood types.
 
+## Stable secrets
+An environment is destroyed and recreated between lab sessions, and its cluster generates its passwords. Four secrets
+must come back the same, because data that is restored or lives outside the cluster depends on them (YAW-355):
+
+| SSM SecureString | Kubernetes Secret | Why it must not change |
+|---|---|---|
+| `/yawar/<env>/secrets/samba-ad-secrets` (JSON: `AD_ADMIN_PASSWORD`, `SVC_KEYCLOAK`, `passwords.env`) | `samba-ad-secrets` | Keycloak binds to the directory with `SVC_KEYCLOAK`; the ten staff users keep their passwords |
+| `/yawar/<env>/secrets/MQTT_SENSOR_PASSWORD` | `mosquitto-secrets` | the simulator on the PC connects with it |
+| `/yawar/<env>/secrets/MQTT_INGESTOR_PASSWORD` | `mosquitto-secrets`, `ms-cold-chain-secrets` | account of ms-cold-chain on the broker |
+| `/yawar/<env>/secrets/N8N_ENCRYPTION_KEY` | `n8n-secrets` | n8n cannot read its stored credentials with another key |
+
+At every deployment the node resolves each one in this order
+([create-secrets.sh](../deploy/helm/yawar/create-secrets.sh), `SECRETS_STORE=ssm`): the Kubernetes Secret if it exists;
+otherwise the SSM parameter; otherwise it is generated and stored in SSM. So there is nothing to run by hand:
+
+- an environment that already runs copies its four values to SSM at its **next deployment** (the log says
+  `kept from the cluster, copied to SSM`). **Deploy once before the first destroy**, or they are lost with the cluster;
+- a recreated environment reads them (`read from SSM`);
+- if the cluster and SSM differ, the cluster is kept and SSM follows it; the previous value stays in the history of
+  the parameter (`aws ssm get-parameter-history`).
+
+If SSM cannot be read or written the deployment stops before any Secret is created: a failed read is never taken as
+"no parameter". Values are never printed. Every other password is generated again with the cluster.
+`DONORS_BLOOD_TYPE_KEY` is not in SSM: it stays in the GitHub environment ([Blood type key](#blood-type-key)). kind and
+the local stack do not use SSM.
+
+The parameters belong to the AWS account, so they outlive `terraform destroy` (Terraform does not manage them) but not
+a [change of AWS account](#change-of-aws-account). To read one on purpose:
+`aws ssm get-parameter --with-decryption --name /yawar/qa/secrets/MQTT_SENSOR_PASSWORD --query Parameter.Value --output text`.
+
+**After a restore**, the Keycloak database is the realm of the backup, with the bind password and the client secrets
+it had. `make db-restore` runs the Job `keycloak-config` again once Keycloak is back, so the realm takes the ones of the
+cluster; it fails if that import fails (`kubectl -n yawar-<env> logs job/keycloak-config`) and is safe to run again. The
+directory itself is not in the backup: it is created again from `deploy/ad/users.csv` with the stored passwords.
+
 ## Database backup
 With the lab of the environment running, from WSL or Linux:
 
@@ -89,14 +124,15 @@ environment, see [Blood type key](#blood-type-key)). Run it from WSL or Linux, e
 2. **New account:** copy its lab credentials to `~/.aws/credentials`, then `make aws-secrets ENV=qa`: it stores them
    in GitHub and deploys an empty environment with the same key. Wait until the deployment succeeds.
 3. `make db-restore ENV=qa FILE=backups/qa-<time>.tar.gpg` and type `qa` to confirm. It stops `ms-donors` and
-   Keycloak, replaces the databases, checks the row counts, starts them and reports whether the key reads the stored
-   blood types.
+   Keycloak, replaces the databases, checks the row counts, starts them, applies the realm again with the Secrets of
+   the new cluster and reports whether the key reads the stored blood types.
 4. Deploy again so Keycloak gets the new addresses: `gh workflow run deploy.yml --ref qa`.
 5. With a custom domain, point its DNS records to the new IPs (they are in the job summary); `PUBLIC_HOST` stays.
 6. Check: sign in as a donor that had a blood type and open the profile; the value is the same.
 
-What does not move: Active Directory users are recreated by the new environment (staff sign in with the new
-passwords), n8n execution history, logs and metrics, and messages waiting in RabbitMQ (the unsent ones of the outbox
+What does not move: the [stable secrets](#stable-secrets) (SSM belongs to the account: the new environment generates
+new ones, so Active Directory users are recreated and staff sign in with the new passwords, the simulator needs the new
+MQTT password, and n8n credentials are entered again), n8n execution history, logs and metrics, and messages waiting in RabbitMQ (the unsent ones of the outbox
 are in the database and are sent again).
 
 ## Persistent stack

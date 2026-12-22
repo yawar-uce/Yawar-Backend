@@ -43,7 +43,11 @@ scripts, AD seed and users): edit the originals. Check out the repository with s
 The chart reads these Secrets and creates only `samba-ad-tls` (lab CA of the directory, generated on the first install
 and kept; Keycloak trusts it). [`create-secrets.sh <qa|production> [namespace]`](create-secrets.sh) generates the
 missing ones with random passwords and never changes an existing one (except `n8n-smtp`, `keycloak-smtp` and the n8n
-login when it is given).
+login when it is given). On the node of an AWS environment (`SECRETS_STORE=ssm`, set by `node-deploy.sh`) four of them
+are stable: `samba-ad-secrets`, `MQTT_SENSOR_PASSWORD`, `MQTT_INGESTOR_PASSWORD` and `N8N_ENCRYPTION_KEY` are taken
+from the Secret if it exists, otherwise from the SSM SecureString `/yawar/<env>/secrets/<name>`, otherwise generated and
+stored there, so a recreated environment gets the same ones
+([docs/DEPLOYMENT.md](../../../docs/DEPLOYMENT.md#stable-secrets)). kind uses no AWS.
 
 | Secret | Content |
 |---|---|
