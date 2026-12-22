@@ -20,7 +20,38 @@ Merging into `qa` or `production` deploys that environment from GitHub Actions
    Yawar-Backend: the merge deploys. If you refresh the credentials just before a merge, use
    `make aws-secrets ENV=qa DEPLOY=0` so the environment is not deployed twice.
 
+4. At the end of the session, to stop paying for the environment: `make env-down ENV=qa`
+   ([Shutdown and startup between lab sessions](#shutdown-and-startup-between-lab-sessions)). Step 2 of the next
+   session brings it back with its data.
+
 The URL and the public IP are in the summary of the run. They stay the same between sessions.
+
+**One named profile per AWS account.** qa and production are two lab accounts, and the lab gives new credentials every
+session. Keep them apart in `~/.aws/credentials`, one profile named like each environment, and paste each account's
+*AWS Details* under its own name (never under `default`):
+
+```ini
+[qa]
+aws_access_key_id = <AWS Details of account A>
+aws_secret_access_key = <AWS Details of account A>
+aws_session_token = <AWS Details of account A>
+
+[production]
+aws_access_key_id = <AWS Details of account B>
+aws_secret_access_key = <AWS Details of account B>
+aws_session_token = <AWS Details of account B>
+```
+
+`make aws-secrets` and `make env-down` take `AWS_PROFILE` if you give it, otherwise the profile named like `ENV` if the
+file has one, otherwise `default` (YAW-365). Before anything is written or started they compare the AWS account of that
+profile with the variable `AWS_ACCOUNT_ID` of the GitHub environment, and stop if it is another account: the credentials
+of one environment never reach the other. The first time, the variable does not exist: the command prints the account
+and the line that sets it, and goes on. Set it once per environment, yourself (no script does it):
+
+```bash
+gh variable set AWS_ACCOUNT_ID --env qa --repo yawar-uce/Yawar-Backend --body <account id the command printed>
+```
+A new lab account ([Change of AWS account](#change-of-aws-account)) needs the variable set again.
 
 ## One-time setup
 GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
@@ -38,6 +69,9 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
 | `IMPORT_EIP_ALLOCATION_IDS`, `IMPORT_ECR_REPOSITORIES` | variables | both (normally unset) | override of what the deployment finds by itself for the [persistent stack](#persistent-stack), as JSON: `{"public-0":"eipalloc-…"}` and `["ms-donors","web"]` |
+| `BACKUP_PASSPHRASE` | secret | both | passphrase of the [backups kept in the bucket](#backups-kept-in-the-bucket-yaw-360), 12 characters or more; the shutdown and the startup need it. Keep a copy outside GitHub |
+| `AWS_ACCOUNT_ID` | variable | both | the AWS account of the environment; `make aws-secrets` and `make env-down` refuse the profile of another account ([What you do each session](#what-you-do-each-session)) |
+| `DRAIN_TIMEOUT_S` | variable | optional | how long the shutdown waits for the brokers to drain, default `600` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
 ```bash
@@ -102,7 +136,8 @@ a [change of AWS account](#change-of-aws-account). To read one on purpose:
 **After a restore**, the Keycloak database is the realm of the backup, with the bind password and the client secrets
 it had. `make db-restore` runs the Job `keycloak-config` again once Keycloak is back, so the realm takes the ones of the
 cluster; it fails if that import fails (`kubectl -n yawar-<env> logs job/keycloak-config`) and is safe to run again. The
-directory itself is not in the backup: it is created again from `deploy/ad/users.csv` with the stored passwords.
+directory comes back from the backup too (YAW-359, [Database backup](#database-backup)); only with a backup that does
+not hold it, or with the seed data, it is created again from `deploy/ad/users.csv` with the stored passwords.
 
 ## Database backup
 With the lab of the environment running, from WSL or Linux:
@@ -145,8 +180,8 @@ installed** makes its Certificate ready with it and asks Let's Encrypt for nothi
 limits how many certificates a host gets per week. `make kind-tls-test` proves it with a real cert-manager.
 
 - Alone, before the chart: `make db-restore ENV=qa FILE=backups/<file> ONLY=tls PUBLIC_URL=https://<host>`. It touches no
-  database, stops nothing and creates the namespace if it is missing. The deployment with `data: backup` runs this
-  step by itself (YAW-361).
+  database, stops nothing and creates the namespace if it is missing. The deployment of a cluster that was just created
+  runs this step by itself, with the latest backup of the bucket (YAW-364).
 - The full restore also puts it back, before any service is stopped, taking the host from the Ingress.
 - It is restored only if it is for the same host and has more than 15 days left. Otherwise the log says why
   (`not for the host …`, `15 days or less left`, `the public host is not known`, `no certificate in this backup`) and
@@ -374,6 +409,223 @@ new state rm aws_eip.this aws_ecr_repository.this aws_ecr_lifecycle_policy.this
 Then revert the promotion in the branch and let it deploy. In production the Elastic IP of the bastion stays
 allocated and associated, owned by no state; the next migration finds it by its tag and imports it.
 
+## Shutdown and startup between lab sessions
+An environment costs lab credit while it exists, so between sessions it is destroyed and created again with its data
+(YAW-361). Two commands, from WSL or Linux:
+
+```bash
+make env-down ENV=qa        # end of a session: verified backup, then the environment is destroyed
+make aws-secrets ENV=qa     # next session: creates it again and restores that backup
+```
+
+### What is kept, what comes back and what is made again
+
+| | What | Where it lives |
+|---|---|---|
+| **Kept** | the Elastic IPs (so the URL and the DNS) and the ECR images | the [persistent stack](#persistent-stack), never destroyed |
+| **Kept** | the backups, the latest 5 of each environment | the downloads bucket of the account (`backups/<env>/`), not managed by Terraform |
+| **Kept** | the four [stable secrets](#stable-secrets) and the name of the last backup (`/yawar/<env>/backups/latest`) | SSM Parameter Store of the account |
+| **Kept** | `BACKUP_PASSPHRASE`, `DONORS_BLOOD_TYPE_KEY` and every other secret and variable of [One-time setup](#one-time-setup) | the GitHub environment |
+| **Kept** | a copy of the last backup with its `.sha256` | `backups/` on the PC (`make env-down`) |
+| **Comes back from the backup** | the PostgreSQL databases, the cold-chain database, the directory (staff accounts with their ids and passwords), the TLS certificate, the n8n workflows and the Keycloak administrator password | [Database backup](#database-backup) |
+| **Made again** | network, instances, cluster, load balancer, Edge API; every password that is not a stable secret (Grafana, the databases, the brokers); the CA of the directory (LDAPS) | Terraform and the deployment |
+| **Lost** | logs, metrics and traces; the n8n execution history; what is in Redis; the contents of RabbitMQ and Kafka (both are drained before the backup, so nothing unprocessed is lost, but the history topics start empty); messages in dead-letter queues (the shutdown warns how many) | nowhere |
+
+### Shutdown
+1. Lab of that account running. If the credentials of the GitHub environment are from another session:
+   `make aws-secrets ENV=qa DEPLOY=0`.
+2. `make env-down ENV=qa` (YAW-365). It checks the profile and its account, asks you to type the name of the
+   environment (`CONFIRM=qa` answers it), starts the workflow `environment-down` on the branch of the environment and
+   follows the run. production waits for the approval of its environment
+   ([The approval of production](#the-approval-of-production)).
+3. The run ([environment-down.yml](../.github/workflows/environment-down.yml), YAW-363 and YAW-364), each step only
+   after the one before:
+   1. prints how long the last shutdown took; stops, with nothing touched, if the credentials are expired,
+      `BACKUP_PASSPHRASE` is missing or one of the four stable secrets is not in SSM;
+   2. closes the ways in (API gateway, web, simulator, MQTT broker) and waits until the RabbitMQ queues are empty and no
+      Kafka consumer group is behind (`DRAIN_TIMEOUT_S`);
+   3. stops the microservices and n8n (its workflows are exported first) and asks the brokers once more;
+   4. makes the backup kept in the bucket;
+   5. verifies it there: it is the latest object and has the SHA-256 the node computed, also in its `.sha256`;
+   6. only then destroys the Terraform root of the environment, with a plan that was checked first: one that would touch
+      an Elastic IP or an ECR repository is not applied.
+
+   A failure in 1 to 5 destroys nothing and starts everything again with the replicas it had. No step names the
+   persistent root.
+4. When the run succeeds, `make env-down` prints the data the environment had (`backup:<object>`, `seed` or `existing`)
+   and the name of the new backup, downloads it with its `.sha256` to `backups/` and checks both against the SHA-256 the
+   run verified. Only then it says that the environment is shut down. `DOWNLOAD=0` skips the download; the backup stays
+   in the bucket either way.
+
+**Before the first shutdown of an environment:** deploy it once with these changes (so its stable secrets are copied
+to SSM; the shutdown refuses to go on without them) and set `BACKUP_PASSPHRASE`.
+
+### Startup
+`make aws-secrets ENV=qa` in the next session (or a merge to the branch). The deployment
+([deploy.yml](../.github/workflows/deploy.yml), YAW-364) runs in this order:
+
+1. the persistent root, then the root of the environment (a new cluster);
+2. *Restore the certificate of the latest backup*, before the chart exists, so that cert-manager asks Let's Encrypt
+   for nothing;
+3. *Deploy with Helm on the node*;
+4. *Restore the data of the latest backup*: databases, cold chain, directory, n8n workflows; the Keycloak realm is
+   applied again with the Secrets of the new cluster;
+5. the smoke test and, in qa, the verification.
+
+Rules of the data (the input `data` of the workflow, `DATA=` of `make aws-secrets`):
+
+- **`backup`** (the default, and what a merge uses): a cluster that was **just created** gets the latest backup of the
+  bucket. **A cluster that already has its data is never replaced by a deployment**: a push to a running environment
+  would otherwise take its data back to the last backup. `make db-restore ENV=<env> FILE=latest` replaces it on
+  purpose.
+- **`seed`** (`make aws-secrets ENV=qa DATA=seed`, qa only, refused in production): no restore; the new cluster keeps
+  the seed data and a fresh directory.
+- **No backup in the bucket:** the very first deployment of an environment behaves as `seed` and says so. If the
+  environment had a backup before (SSM records it, or a shutdown finished), the deployment stops instead of starting
+  with empty data.
+- A restore that fails fails the deployment and names the services it left stopped; running the deployment again
+  starts the restore over.
+
+### How long each direction takes
+Not measured yet: fill these in after the first real runs. The lab session must outlast the shutdown, and the run
+itself prints the time of the previous one in its first step.
+
+| Direction | qa | production |
+|---|---|---|
+| Shutdown (`make env-down`, from the confirmation to "is shut down") | ___ min | ___ min (plus the wait for the approval) |
+| Startup (`make aws-secrets`, until the smoke test passes) | ___ min | ___ min (plus the wait for the approval) |
+
+### The approval of production
+The `production` GitHub environment has a required reviewer (the professor). Two ways to live with that for the
+shutdown and the startup; **(a) is what the workflows do today**, (b) is described and not implemented.
+
+**(a) As it is today.** `environment-down` and every deployment of production run in the `production` environment, so
+each shutdown and each restart waits for his approval.
+
+- Nothing changes in GitHub, and every action on production is still seen and approved by him.
+- The cost: while a shutdown waits, the account keeps spending credit; while a restart waits, the lab session keeps
+  running, and it can expire before the run is approved or finishes. An expired session during a shutdown fails before
+  the backup is verified, so nothing is destroyed, but the environment stays up and the credit is spent. Shutdowns and
+  restarts have to be agreed with him in advance.
+
+**(b) A second environment without reviewers**, for example `production-session`, used only to shut production down
+and to start again exactly what he already approved. What it would change:
+
+- `environment-down.yml` and a restart path of `deploy.yml` would run in `production-session`, which needs its own copy
+  of the secrets and variables. `make aws-secrets ENV=production` would write the lab credentials to **both**
+  environments.
+- A check of the commit, before anything is applied: the restart is accepted only for the commit of the last
+  deployment that succeeded in `production` (the one he approved, read from the deployments of that environment), and
+  refused for any other. The shutdown runs the scripts of that same commit.
+- New code still goes through `production` and his approval, as today: a merge to the branch never uses
+  `production-session`.
+- What it costs: a second place that holds the credentials of the production account, the same branch rule on it
+  (only `production`), and a rule that must be tested as carefully as the plan check, because it is what replaces his
+  approval for those two actions. It needs his agreement before it is built.
+
+### First real run in qa
+Everything above is tested with fakes, a mocked Terraform provider, kind and Docker. This is what no test could show,
+to check **once, in qa, before production**. Do it in this order, with the lab of account A running, and write down
+each result. `<account>` is the account id of qa, `<host>` its public host.
+
+**A. Before the shutdown**
+
+1. **The profile and the account check** (`gh variable list --env`, the profile headers of the real
+   `~/.aws/credentials`). Run `make aws-secrets ENV=qa DEPLOY=0`.
+   Pass: `AWS profile 'qa': account <account>, the one the environment 'qa' expects.` (the first time: the account and
+   the `gh variable set` line; set it and run it again). Then `AWS_PROFILE=production make aws-secrets ENV=qa DEPLOY=0`
+   must stop with `Nothing was written.`
+2. **The Terraform imports of the Elastic IP and the ECR repositories.** The deployment that carries YAW-351 to
+   YAW-354: steps 2 to 5 of [One-time migration](#one-time-migration), qa.
+   Pass: `12 imported`, `0 destroyed` in both applies, the same allocation id and the same image count as before.
+3. **The node role writes the SSM parameters.** After that deployment:
+   `aws ssm get-parameters-by-path --path /yawar/qa/secrets --query 'Parameters[].Name' --output text`.
+   Pass: four names, and in the log of *Deploy with Helm on the node* each one says `copied to SSM`. Otherwise:
+   [First deployment](#first-deployment).
+4. **The certificate that is served**, to compare later:
+   `echo | openssl s_client -connect <host>:443 -servername <host> 2>/dev/null | openssl x509 -noout -serial -issuer -enddate`.
+   Write the serial down. It must have more than 15 days left, or the restore will skip it on purpose.
+5. **Something to recognize afterwards:** a donor with a blood type, a staff user whose password you know, and the
+   number of fridge readings shown in the cold-chain screen.
+
+**B. The shutdown: `make env-down ENV=qa`**
+
+6. **`make env-down` against the real GitHub** (the run it finds, `gh run watch`, the format of the run log).
+   Pass: `Shutdown of qa started: https://github.com/yawar-uce/Yawar-Backend/actions/runs/<id>` with the id of the run
+   that just started, progress until it ends, then `Data the environment had:` and `Backup: qa-<time>.tar.gpg`.
+   Fail: `its run did not appear`, or `names no verified backup`.
+7. **`gh run list` from the workflow token** (`actions: read`). Step *Time of the last shutdown*.
+   Pass: `No earlier shutdown of qa: …` the first time and `The last shutdown of qa took <n> min` the second time.
+   Fail: `could not be read from GitHub`.
+8. **The line `data-state` on a real node.** Step *Close the ways in and wait for the brokers to drain*.
+   Pass: `data-state: existing` for an environment that ran before these changes; after a startup,
+   `data-state: backup:backups/qa/qa-<time>.tar.gpg`. `not recorded` means the ConfigMap `yawar-data` could not be read.
+9. **The drain commands inside the real pods.** Same step, then *Stop the services*.
+   Pass: `drained: the RabbitMQ queues are empty and no Kafka consumer group is behind`, then
+   `stopped: the microservices and n8n; the brokers are still empty`.
+   Fail: `RabbitMQ could not be asked for its queues` or `Kafka could not be asked for its consumer groups` (everything
+   is started again). By hand, on the node:
+   `kubectl -n yawar-qa exec statefulset/rabbitmq -- rabbitmqctl -q list_queues -p yawar-qa name messages --no-table-headers`
+   and `kubectl -n yawar-qa exec statefulset/kafka -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --all-groups`
+   must print queues and groups.
+10. **The n8n export before it stops.** Step *Stop the services*: `n8n: workflows exported for the backup`; step
+    *Back up*: `n8n: workflows exported before it was stopped`.
+11. **The helper Pod that copies the directory volume, on a real node.** Step *Back up*.
+    Pass: `directory: <n> accounts saved (Samba AD was stopped for the copy and runs again)`.
+    Fail: `directory: the helper Pod yawar-ad-tools was not running after 5m` (no backup; Samba AD runs again).
+12. **Real S3: read-back, `.sha256`, listing.** Step *Back up*: `Backup kept: s3://yawar-qa-downloads-<account>/backups/qa/qa-<time>.tar.gpg (SHA-256 verified in the bucket)`
+    and `Backups of qa in the bucket: <n> (the latest 5 are kept, <m> older removed)`; step *Verify the backup in the
+    bucket*: `Verified: …`. Then `aws s3 ls s3://yawar-qa-downloads-<account>/backups/qa/`.
+    Pass: one `.tar.gpg` and one `.sha256` per backup. **Pruning** shows only at the sixth kept backup: then `5` in the
+    log and five pairs in the listing, the oldest gone.
+13. **The `plan -destroy` of the root of the environment.** Step *Destroy the root of the environment*.
+    Pass: the plan is accepted by the check and ends with `Destroy complete!`. Then
+    `aws ec2 describe-addresses --filters "Name=tag:Name,Values=yawar-qa" --query 'Addresses[].[AllocationId,PublicIp,AssociationId]' --output text`
+    gives the same allocation id and address as before, with no association, and
+    `aws ecr describe-images --repository-name yawar/ms-donors --query 'length(imageDetails)'` the same count.
+    Fail: `The plan of the root of the environment would change resources it must not own` (nothing destroyed).
+14. **The download to the PC.** Last lines of `make env-down`:
+    `Backup saved: …/backups/qa-<time>.tar.gpg (and qa-<time>.tar.gpg.sha256), SHA-256 verified.` Then
+    `cd backups && sha256sum -c qa-<time>.tar.gpg.sha256` answers `OK`.
+15. Write down how long the shutdown took ([How long each direction takes](#how-long-each-direction-takes)).
+
+**C. The startup: `make aws-secrets ENV=qa`** (a new lab session is the real case)
+
+16. **`ONLY=tls` through `db-restore.sh` and SSM on a node with no chart installed.** Step *Restore the certificate
+    of the latest backup*, which runs before *Deploy with Helm on the node*.
+    Pass: `tls: certificate of <host> restored into the Secret yawar-tls (it expires on …)`.
+    Fail: `The latest backup of qa could not be read for its certificate` (the chart is not installed).
+17. **Let's Encrypt and cert-manager accept the restored certificate** (the tests use a private CA). After the run,
+    the command of item 4 again.
+    Pass: the same serial and an issuer of Let's Encrypt. On the node,
+    `kubectl -n yawar-qa get certificate` says `READY True` and `kubectl -n yawar-qa get certificaterequest` lists no
+    request made by this startup.
+18. **The data.** Step *Restore the data of the latest backup*.
+    Pass: `database <name> restored: … (counts match)` for every database, `database coldchain_db restored: …`,
+    `directory restored: <n> accounts (ids match)`, `n8n: workflows imported`, and
+    `The data of qa is the one of s3://…/qa-<time>.tar.gpg`, the backup of item 12. The donor of item 5 still has the
+    blood type and the cold-chain screen the same readings.
+19. **Whether the realm re-import overwrites the LDAP bind credential.** Same step.
+    Pass: `keycloak: realm applied again with the Secrets of this cluster (directory bind password, client secrets)`
+    and one of the two lines `directory: the bind account of Keycloak …`; the step *Active Directory federation* is
+    green; the staff user of item 5 signs in with the same password.
+    Fail: staff cannot sign in, or that step fails with a bind error.
+20. **The n8n import.** The step *Check the donor notifications* is green and `<URL>/n8n/` shows the workflow active.
+21. **A second deployment does not replace the data.** Run `make aws-secrets ENV=qa` once more.
+    Pass: *Restore the data of the latest backup* says
+    `The data of the cluster of qa is in use: a deployment does not replace it.`
+22. Write down how long the startup took.
+
+**D. Only if you have a backup made before YAW-359** (one without the directory)
+
+23. **`RESET_STAFF_ACCOUNTS` through `kubectl exec`, with the `/auth` path of the chart.** In the recreated
+    environment: `make db-restore ENV=qa FILE=backups/<that file>` must stop with nothing changed and name the two
+    options; then `make db-restore ENV=qa FILE=backups/<that file> RESET_STAFF_ACCOUNTS=1`.
+    Pass: `staff accounts removed from Keycloak: <n> (RESET_STAFF_ACCOUNTS=1)`, then the realm line of item 19, and a
+    staff user signs in again. Without such a backup this stays unverified, and it is not needed for the cycle.
+
+If an item fails, stop there: do not shut production down until the same item passes in qa.
+
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.
@@ -458,6 +710,12 @@ To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 | Message | Do |
 |---|---|
 | credentials are expired | Start Lab, `make aws-secrets ENV=<environment>`, re-run |
+| `The AWS credentials are expired.` from `make aws-secrets` or `make env-down` | the profile of the PC is old: Start Lab, paste *AWS Details* under the profile the message names, run it again. Nothing was written or started |
+| `The profile '…' is of the AWS account …, but the environment '…' expects …` | the profile belongs to the other lab account: use `AWS_PROFILE=<name>` or name the profiles `qa` and `production` ([What you do each session](#what-you-do-each-session)). Nothing was written or started |
+| shutdown: `Stable secrets of … that are not in SSM` | deploy the environment once more (it copies them), then shut it down. Nothing was touched |
+| shutdown: `the brokers did not drain in … s` | everything was started again and nothing was destroyed. The log names the queue or the consumer group: let it finish, or raise `DRAIN_TIMEOUT_S`, and run it again |
+| startup: `There is no backup of … in the bucket, but … had backups before` | the environment is not started with empty data: `make db-restore ENV=<env> FILE=backups/<file>` with the copy of the PC, then run the deployment again |
+| startup: `The data of … was not restored` | the message names the services left stopped; fix the cause and run the deployment again: the restore starts over |
 | `ci` did not succeed | fix or re-run `ci`, then re-run the deployment |
 | web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
 | node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
@@ -472,5 +730,7 @@ To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 SSH (through the bastion): `ssh -i labsuser.pem -J ubuntu@<bastion> ubuntu@10.0.1.10` (qa) and `ubuntu@10.20.11.10` (production).
 Pods: `sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get pods`.
 
-To save lab credit, stop the instances (or end the lab) after the session; the next deployment starts them. In
-production the load balancer, its address and the disks keep costing while the instances are stopped.
+To save lab credit, shut the environment down after the session (`make env-down ENV=<environment>`,
+[Shutdown and startup between lab sessions](#shutdown-and-startup-between-lab-sessions)): nothing of it keeps costing
+except the Elastic IPs, the images and the buckets. Only stopping the instances (or ending the lab) is cheaper to come
+back from, but in production the load balancer and the disks keep costing while the instances are stopped.
