@@ -2,7 +2,8 @@
 # Tests of make db-backup and make db-restore (YAW-245): a real PostgreSQL 16 in Docker plays the cluster; aws and kubectl are fakes that
 # run the node script here and keep the "bucket" and the "parameters" in a temporary directory. A real TimescaleDB (the
 # image of the chart) plays the pod timescaledb-0 with the cold-chain database: hypertable, compressed chunks and a
-# continuous aggregate (YAW-357).
+# continuous aggregate (YAW-357). The directory (YAW-359) is a folder that plays the data volume of Samba AD: this test
+# covers when it is stopped, copied, put back and checked; deploy/ad/backup-restore-test.sh does it with a real Samba AD.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,6 +27,31 @@ cat >"$work/bin/kubectl" <<'EOF'
 case "$1 $2" in
   "exec -i")
     if [ "$3" = n8n-0 ]; then cat >"$FAKE/n8n-imported"; exit 0; fi
+    # The tools Pod on the data volume of the directory ($FAKE/ad-volume). FAIL_DIRECTORY=save|restore: the copy fails.
+    if [ "$3" = yawar-ad-tools ]; then
+      volume=$FAKE/ad-volume
+      case "$*" in
+        *ldbsearch*) cat "$volume/accounts.ldif" ;;
+        *"-xpf -"*)
+          [ "${FAIL_DIRECTORY:-}" != restore ] || { echo "tar: short read" >&2; exit 2; }
+          find "$volume" -mindepth 1 ! -path "$volume/tls" ! -path "$volume/tls/*" -delete
+          tar -C "$volume" -xf - ;;
+        *"-cpf -"*)
+          [ "${FAIL_DIRECTORY:-}" != save ] || { echo PARTIAL-COPY; exit 2; }
+          tar -C "$volume" --exclude=./tls -cf - . ;;
+        *) echo "unexpected in the tools pod: $*" >&2; exit 1 ;;
+      esac
+      exit
+    fi
+    # The pod of Samba AD: a bind as the account of Keycloak (password on stdin) and samba-tool user setpassword.
+    if [ "$3" = samba-ad-0 ]; then
+      case "$*" in
+        *ldapsearch*) [ "$(cat)" = "$(cat "$FAKE/ad-volume/bind-password")" ] ;;
+        *setpassword*) head -n1 | tr -d '\n' >"$FAKE/ad-volume/bind-password"; echo "setpassword ${*: -1}" >>"$FAKE/actions" ;;
+        *) echo "unexpected in the directory pod: $*" >&2; exit 1 ;;
+      esac
+      exit
+    fi
     container=$PG_CONTAINER
     if [ "$3" = timescaledb-0 ]; then container=$TS_CONTAINER; fi
     while [ "$1" != -- ]; do shift; done
@@ -52,6 +78,7 @@ case "$1 $2" in
           *"-o json") cat "$FAKE/cluster/yawar-tls.json" ;; # the whole object; otherwise the jsonpath of tls.crt
           *) python3 -I -c 'import json, sys; sys.stdout.write(json.load(open(sys.argv[1]))["data"]["tls.crt"])' "$FAKE/cluster/yawar-tls.json" ;;
         esac ;;
+      *SVC_KEYCLOAK*) printf '%s' "${SVC_SECRET:-cluster-bind-password}" ;;
       *ms-donors-secrets*) printf yes ;;
       *USERNAME*) printf admin ;;
       *) printf 'keycloak-admin-secret' ;;
@@ -61,6 +88,16 @@ case "$1 $2" in
     echo "$1 $name" >>"$FAKE/actions"
     cp "$3" "$FAKE/cluster/${name#secret }.json" ;;
   "get deployment") printf 1 ;;
+  # NO_DIRECTORY: an environment without Samba AD. Its StatefulSet, as far as the tools Pod copies it.
+  "get statefulset")
+    [ "$3" = samba-ad ] && [ -z "${NO_DIRECTORY:-}" ] || exit 0
+    case "$*" in
+      *"-o json"*) echo '{"spec":{"template":{"spec":{"containers":[{"name":"samba-ad","image":"registry.test/yawar/samba-ad:abc123"}],"imagePullSecrets":[{"name":"regcred"}],"nodeSelector":{"yawar.io/pool":"platform"},"tolerations":[{"key":"yawar.io/pool","operator":"Exists"}]}}}}' ;;
+      *) echo statefulset.apps/samba-ad ;;
+    esac ;;
+  "scale statefulset") echo "scale $3 $4" >>"$FAKE/actions" ;;
+  "wait --for=delete" | "wait --for=condition=Ready") echo "wait $3" >>"$FAKE/actions" ;;
+  "delete pod") echo "delete pod $3" >>"$FAKE/actions" ;;
   # The Job of the last deployment, as the cluster returns it: with what only a finished Job has.
   "get job")
     [ -n "${NO_REALM_JOB:-}" ] || cat <<'JSON'
@@ -220,6 +257,37 @@ for container in "$PG_CONTAINER" "$TS_CONTAINER"; do # the pg_dump that fails, u
 done
 readings_at_backup=$(readings)
 
+# The data volume of the directory: its database, the accounts ldbsearch lists (name and object id), the password of the
+# bind account of Keycloak, and the mount point of the LDAPS certificate, which belongs to the cluster and not to the copy.
+directory() { # <marker of the database> <object id of the first user> <password of the bind account>
+  mkdir -p "$work/ad-volume/private" "$work/ad-volume/tls"
+  echo "$1" >"$work/ad-volume/private/sam.ldb"
+  printf '%s' "$3" >"$work/ad-volume/bind-password"
+  cat >"$work/ad-volume/accounts.ldif" <<LDIF
+# record 1
+dn: CN=yw.recruit01,OU=Personal,OU=Yawar,DC=yawar,DC=lab
+sAMAccountName: yw.recruit01
+objectGUID: $2
+
+# record 2
+dn: CN=svc.keycloak,OU=Servicios,OU=Yawar,DC=yawar,DC=lab
+objectGUID: 22222222-2222-2222-2222-222222222222
+sAMAccountName: svc.keycloak
+
+# returned 2 records
+LDIF
+}
+directory directory-of-the-backup 11111111-1111-1111-1111-111111111111 bind-password-at-backup
+echo certificate-of-this-cluster >"$work/ad-volume/tls/cert.pem"
+in_order() { # <action>...: every one is among the actions, each after the one before
+  local last=0 line action
+  for action in "$@"; do
+    line=$(grep -n -- "$action" "$work/actions" 2>/dev/null | cut -d: -f1 | awk -v last="$last" '$1 > last { print; exit }')
+    [ -n "$line" ] || return 1
+    last=$line
+  done
+}
+
 passphrase="test-passphrase-$(openssl rand -hex 6)"
 backup() { # [extra env]
   env BACKUP_PASSPHRASE="$passphrase" BACKUP_DIR="$work/out" ENV=qa SRC_DIR="$root" POLL_S=0 PATH="$work/bin:$PATH" \
@@ -227,9 +295,11 @@ backup() { # [extra env]
 }
 
 # A backup as it was before YAW-357 (and as an environment without the cold chain still makes it): no cold-chain database.
-check "an environment without the cold chain backs up as before" backup NO_COLDCHAIN=1 NO_INGRESS=1 BACKUP_DIR="$work/old"
+check "an environment without the cold chain backs up as before" backup NO_COLDCHAIN=1 NO_INGRESS=1 NO_DIRECTORY=1 BACKUP_DIR="$work/old"
 old_file=$(find "$work/old" -name 'qa-*.tar.gpg')
+check "... saying that it has no directory to copy" contains "directory: no Samba AD in this environment" "$work/log"
 
+rm -f "$work/actions"
 check "make db-backup succeeds" backup
 file=$(find "$work/out" -name 'qa-*.tar.gpg')
 check "... saves one file named after the environment and the time" test -f "$file"
@@ -248,6 +318,17 @@ check "... without its data" lacks secret-fridge "$work/log"
 check "... says that the certificate was saved" contains "tls: certificate Secret yawar-tls saved" "$work/log"
 check "... without printing its key" lacks "$tls_key_part" "$work/log"
 check "... which is encrypted too" bash -c '! grep -qa secret-fridge "$1"' _ "$file"
+check "... says how many accounts of the directory were saved" contains "directory: 2 accounts saved" "$work/log"
+check "... without listing them" bash -c '! grep -q -e yw.recruit01 -e 11111111-1111 "$1"' _ "$work/log"
+check "... the directory is encrypted too" bash -c '! grep -qa directory-of-the-backup "$1"' _ "$file"
+# Samba AD is stopped for the copy (a consistent database) and started again; a tools Pod reads its volume meanwhile.
+check "... stops Samba AD for the copy and starts it again" in_order "scale samba-ad --replicas=0" "wait pod/samba-ad-0" \
+  "create pod yawar-ad-tools" "delete pod yawar-ad-tools" "scale samba-ad --replicas=1" "rollout status statefulset/samba-ad"
+tools=$work/cluster/pod\ yawar-ad-tools.json
+check "... the tools Pod runs the image of Samba AD on its volume claim" bash -c \
+  'grep -q "registry.test/yawar/samba-ad:abc123" "$1" && grep -q "data-samba-ad-0" "$1"' _ "$tools"
+check "... where Samba AD runs: same node selector, tolerations and pull secrets" bash -c \
+  'grep -q "yawar.io/pool" "$1" && grep -q tolerations "$1" && grep -q regcred "$1"' _ "$tools"
 
 mkdir -p "$work/opened" "$work/gnupg" && chmod 700 "$work/gnupg"
 GNUPGHOME=$work/gnupg gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" |
@@ -267,6 +348,10 @@ check "... the annotations by which cert-manager knows its issuer" test \
   "letsencrypt-prod ClusterIssuer cert-manager.io yawar-tls"
 check "... and its labels" test "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["metadata"]["labels"]["controller.cert-manager.io/fao"])' "$work/opened/tls/yawar-tls.json" 2>/dev/null)" = true
 check "... without what only the live object has" bash -c 'test -s "$1" && ! grep -q -e resourceVersion -e uid -e managedFields -e creationTimestamp -e last-applied -e "\"namespace\"" "$1"' _ "$work/opened/tls/yawar-tls.json"
+check "... the directory: the data volume of Samba AD" bash -c \
+  'tar -xOf "$1" ./private/sam.ldb | grep -qx directory-of-the-backup' _ "$work/opened/directory/samba.tar"
+check "... without the LDAPS certificate, which belongs to the cluster" bash -c '! tar -tf "$1" | grep -q "^\./tls/."' _ "$work/opened/directory/samba.tar"
+check "... and the number of its accounts with a digest of their ids" grep -Eqx '2 [0-9a-f]{64}' "$work/opened/directory/accounts"
 check "... the n8n workflows" contains "demo workflow" "$work/opened/n8n-workflows.json"
 check "... and the Keycloak administrator" contains keycloak-admin-secret "$work/opened/keycloak-admin-password"
 echo "create database restored;" | sql postgres
@@ -293,6 +378,14 @@ for failing in postgres coldchain; do
   check "... and saves no file" bash -c '[ -z "$(find "$1" -type f 2>/dev/null)" ]' _ "$work/failed"
   check "... nor leaves the passphrase in the parameter store" test ! -e "$work/ssm/value"
 done
+# The copy of the directory fails: no backup, nothing uploaded, and Samba AD is not left stopped.
+rm -rf "$work/failed" "$work/actions"
+check "a copy of the directory that fails fails the backup" backup_fails FAIL_DIRECTORY=save BACKUP_DIR="$work/failed"
+check "... saying so" contains "the directory could not be copied" "$work/log"
+check "... uploads nothing" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
+check "... saves no file" bash -c '[ -z "$(find "$1" -type f 2>/dev/null)" ]' _ "$work/failed"
+check "... and starts Samba AD again" in_order "scale samba-ad --replicas=0" "delete pod yawar-ad-tools" "scale samba-ad --replicas=1"
+
 check "a short passphrase is refused" bash -c '! "$@" >/dev/null 2>&1' _ env BACKUP_PASSPHRASE=short ENV=qa PATH="$work/bin:$PATH" "$root/.github/scripts/db-backup.sh"
 check "an unknown environment is refused" bash -c '! "$@" >/dev/null 2>&1' _ env ENV=dev "$root/.github/scripts/db-backup.sh"
 
@@ -311,6 +404,10 @@ insert into fridge values ('f3', 'added-later');
 create table newer_coldchain_migration (id int);
 SQL
 readings_changed=$(readings)
+# The environment was created again: a fresh directory, where the same user has another object id, and something more.
+directory fresh-directory 99999999-9999-9999-9999-999999999999 cluster-bind-password
+echo made-later >"$work/ad-volume/private/newer.ldb"
+directory_db() { cat "$work/ad-volume/private/sam.ldb"; }
 echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
 echo '{"message":"blood type key check: 2 stored values readable"}' >"$work/donors-log"
 restore() { # [VAR=value...]
@@ -331,6 +428,7 @@ cp "$file" "$work/damaged" && cp "$file.sha256" "$work/damaged.sha256" && echo x
 check "... or with a damaged file" refused FILE="$work/damaged"
 check "... and nothing changed" test "$(donors)" = 1
 check "... in the cold chain either" test "$(readings)" = "$readings_changed"
+check "... nor in the directory" test "$(directory_db)" = fresh-directory
 # --- only the certificate (ONLY=tls): what a deployment runs before the chart is installed, so that the Ingress finds
 # the certificate and cert-manager does not ask Let's Encrypt for another one (YAW-358). No database is touched.
 tls_only() { restore ONLY=tls "$@"; }
@@ -385,8 +483,24 @@ check "... and nothing changed" bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ]' _ "$(d
 check "a backup with the cold chain is refused where there is no TimescaleDB" refused NO_COLDCHAIN=1
 check "... saying so" contains "no TimescaleDB" "$work/log"
 check "... and nothing changed" test "$(donors)" = 1
+check "a backup with the directory is refused where there is no Samba AD" refused NO_DIRECTORY=1
+check "... saying so" contains "no Samba AD" "$work/log"
+check "... and nothing changed" bash -c '[ "$1" = 1 ] && [ "$2" = fresh-directory ]' _ "$(donors)" "$(directory_db)"
 
 check "make db-restore succeeds" restore
+check "... puts the directory of the backup back" test "$(directory_db)" = directory-of-the-backup
+check "... removes what the backup did not have" test ! -e "$work/ad-volume/private/newer.ldb"
+check "... keeps the LDAPS certificate of this cluster" grep -qx certificate-of-this-cluster "$work/ad-volume/tls/cert.pem"
+check "... checks that every account has the object id of the backup" contains "directory restored: 2 accounts (ids match)" "$work/log"
+check "... with Samba AD stopped meanwhile" in_order "scale samba-ad --replicas=0" "create pod yawar-ad-tools" \
+  "delete pod yawar-ad-tools" "scale samba-ad --replicas=1" "rollout status statefulset/samba-ad"
+check "... after Keycloak is stopped and before it starts, so that it finds the same ids" in_order \
+  "scale keycloak --replicas=0" "scale samba-ad --replicas=0" "rollout status statefulset/samba-ad" "scale keycloak --replicas=1"
+# The directory of the backup holds the bind password it had then; Keycloak binds with SVC_KEYCLOAK of this cluster.
+check "... sets the bind account of Keycloak to the password of this cluster" bash -c \
+  'grep -q "setpassword svc.keycloak" "$1" && [ "$(cat "$2")" = cluster-bind-password ]' _ "$work/actions" "$work/ad-volume/bind-password"
+check "... and says so" contains "set to the one of this cluster" "$work/log"
+check "... printing neither password" bash -c '! grep -q -e cluster-bind-password -e bind-password-at-backup "$1"' _ "$work/log"
 check "... brings the rows back" test "$(donors)" = 3
 check "... removes what the backup did not have" test "$(echo "select to_regclass('newer_migration') is null" | sql donors_db)" = t
 check "... leaves the tables to the owner of the database" test \
@@ -423,6 +537,25 @@ check "... reports the blood type key check" contains "2 stored values readable"
 check "... prints no data nor secrets" bash -c '! grep -q -e secret-username -e keycloak-admin-secret -e "$2" "$1"' _ "$work/log" "$passphrase"
 check "... leaves nothing in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
 check "running it again is safe" restore
+check "... for the directory too" test "$(directory_db)" = directory-of-the-backup
+check "a bind account that already has the password of the cluster is left alone" restore SVC_SECRET=bind-password-at-backup
+check "... no password is set" lacks setpassword "$work/actions"
+# The copy cannot be put back: the restore fails, Keycloak stays stopped (it must not see a half directory) and running it
+# again finishes the work.
+check "a directory that cannot be put back fails the restore" refused FAIL_DIRECTORY=restore
+check "... saying so" contains "could not be put back" "$work/log"
+check "... and that the services stay stopped, the directory too" contains "stay stopped" "$work/log"
+check "... Keycloak is not started" lacks "scale keycloak --replicas=1" "$work/actions"
+check "... and running it again is safe" restore
+check "... the directory is back" test "$(directory_db)" = directory-of-the-backup
+# Accounts whose ids are not the ones the backup lists: the same.
+cp -r "$work/opened" "$work/wrong-accounts"
+echo "2 $(printf '0%.0s' $(seq 64))" >"$work/wrong-accounts/directory/accounts"
+repack "$work/wrong-accounts" wrong-accounts
+check "a directory whose accounts are not the ones of the backup fails the restore" refused FILE="$work/wrong-accounts.tar.gpg"
+check "... saying so" contains "are not the ones of the backup" "$work/log"
+check "... Keycloak is not started" lacks "scale keycloak --replicas=1" "$work/actions"
+check "... and the good backup restores afterwards" restore
 check "... for the cold chain too" test "$(readings)" = "$readings_at_backup"
 # A backup made before YAW-357 has no cold-chain database: it still restores and leaves that database alone.
 echo "insert into fridge values ('f9', 'kept')" | ts_sql
@@ -430,6 +563,13 @@ check "a backup made before this change still restores" restore FILE="$old_file"
 check "... saying that it has no cold-chain database" contains "no cold-chain database" "$work/log"
 check "... leaving the cold chain as it is" test "$(echo 'select count(*) from fridge' | ts_sql)" = 3
 check "... and ms-cold-chain running" lacks "ms-cold-chain" "$work/actions"
+# A backup made before YAW-359 has no directory: it restores, the directory stays, and the warning says what follows.
+directory fresh-directory 99999999-9999-9999-9999-999999999999 cluster-bind-password
+check "a backup without the directory still restores" restore FILE="$old_file"
+check "... warning that it has no directory" contains "WARNING: this backup has no directory" "$work/log"
+check "... and that the staff accounts get new ids in Keycloak" contains "new ids in Keycloak" "$work/log"
+check "... leaving the directory of this environment as it is" test "$(directory_db)" = fresh-directory
+check "... and running" lacks "samba-ad" "$work/actions"
 check "a realm that cannot be applied again fails the restore" refused REALM_JOB_FAILS=1
 check "... saying where to look" contains "keycloak-config" "$work/log"
 check "a cluster without the Job of the realm restores, with a warning" restore NO_REALM_JOB=1
