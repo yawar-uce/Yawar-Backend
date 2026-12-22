@@ -1,0 +1,113 @@
+# Persistent stack of qa (YAW-350): what must survive "terraform destroy" of ../qa between lab sessions. That root is
+# the ephemeral one: it reads the addresses declared here by their Name tag and only associates them.
+#   - the Elastic IP of the node: the public host name and the DNS records point to it;
+#   - the ECR repositories yawar/*: the images CI published.
+# Nothing here costs while the environment is down, except the address (about 0.005 USD per hour).
+
+variable "region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "ecr_repositories" {
+  type    = set(string)
+  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
+}
+
+# One-time migration (docs/DEPLOYMENT.md): the resources that ../qa created are adopted, not created again, so the
+# address and the images stay. Empty in a new account: everything is created.
+variable "import_eip_allocation_ids" {
+  type        = map(string)
+  default     = {}
+  description = "Existing Elastic IPs to adopt: key of local.elastic_ips => allocation id, e.g. { \"public-0\" = \"eipalloc-0abc...\" }."
+  validation {
+    condition     = alltrue([for key, id in var.import_eip_allocation_ids : contains(["public-0"], key)])
+    error_message = "qa has one Elastic IP to adopt: public-0 (the node)."
+  }
+  validation {
+    condition     = alltrue([for key, id in var.import_eip_allocation_ids : can(regex("^eipalloc-[0-9a-f]+$", id))])
+    error_message = "An Elastic IP is imported by its allocation id (eipalloc-...), not by its address."
+  }
+}
+
+variable "import_ecr_repositories" {
+  type        = set(string)
+  default     = []
+  description = "Names (without yawar/) of the repositories that already exist in the account, to adopt with their lifecycle policy."
+  validation {
+    condition     = length(setsubtract(var.import_ecr_repositories, var.ecr_repositories)) == 0
+    error_message = "import_ecr_repositories may only name repositories of ecr_repositories."
+  }
+}
+
+locals {
+  name = "yawar-qa"
+  # key => Name tag. The tags are the ones ../../modules/yawar-k8s gave them: it looks the addresses up by them.
+  elastic_ips = {
+    "public-0" = local.name # the node
+  }
+}
+
+resource "aws_eip" "this" {
+  for_each = local.elastic_ips
+  domain   = "vpc"
+  tags     = { Name = each.value }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Images are published by CI with the commit SHA as tag.
+resource "aws_ecr_repository" "this" {
+  for_each             = var.ecr_repositories
+  name                 = "yawar/${each.value}"
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "this" {
+  for_each   = aws_ecr_repository.this
+  repository = each.value.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "keep the last 20 images"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 20 }
+      action       = { type = "expire" }
+    }]
+  })
+}
+
+import {
+  for_each = var.import_eip_allocation_ids
+  to       = aws_eip.this[each.key]
+  id       = each.value
+}
+
+import {
+  for_each = var.import_ecr_repositories
+  to       = aws_ecr_repository.this[each.value]
+  id       = "yawar/${each.value}"
+}
+
+import {
+  for_each = var.import_ecr_repositories
+  to       = aws_ecr_lifecycle_policy.this[each.value]
+  id       = "yawar/${each.value}"
+}
+
+output "elastic_ips" {
+  description = "key => allocation id and address of every Elastic IP of the environment."
+  value       = { for key, address in aws_eip.this : key => { allocation_id = address.id, public_ip = address.public_ip } }
+}
+
+output "ecr_repositories" {
+  value = sort([for r in aws_ecr_repository.this : r.name])
+}

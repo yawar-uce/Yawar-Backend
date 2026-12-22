@@ -48,6 +48,16 @@ run "nothing_is_imported_by_default" {
 
 run "existing_resources_are_imported_from_variables" {
   command = plan
+  # A mocked provider cannot import: the three resources are overridden in this run, which is what terraform test asks.
+  override_resource {
+    target = aws_eip.this
+  }
+  override_resource {
+    target = aws_ecr_repository.this
+  }
+  override_resource {
+    target = aws_ecr_lifecycle_policy.this
+  }
   variables {
     import_eip_allocation_ids = { "public-0" = "eipalloc-0123456789abcdef0" }
     import_ecr_repositories   = ["ms-donors", "web"]
