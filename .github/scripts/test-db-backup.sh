@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 export FAKE=$work PG_CONTAINER=yawar-db-test-$$ TS_CONTAINER=yawar-ts-test-$$
 trap 'docker rm -f "$PG_CONTAINER" "$TS_CONTAINER" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-mkdir -p "$work/bin" "$work/s3" "$work/ssm" "$work/out"
+mkdir -p "$work/bin" "$work/s3" "$work/ssm" "$work/out" "$work/cluster"
 failures=0
 
 check() { # <description> <command...>
@@ -39,8 +39,27 @@ case "$1 $2" in
   "exec n8n-0") echo '[{"name":"demo workflow"}]' ;;
   # NO_COLDCHAIN: an environment deployed without the cold chain (no pod timescaledb-0).
   "get pod") if [ "$3" != timescaledb-0 ]; then echo pod/n8n-0; elif [ -z "${NO_COLDCHAIN:-}" ]; then echo pod/timescaledb-0; fi ;;
+  # The Ingress of the chart and the Secret of its certificate (YAW-358); the Secrets of the cluster are files of $FAKE/cluster.
+  "get ingress")
+    [ -z "${NO_INGRESS:-}" ] || exit 0
+    case "$*" in *secretName*) echo yawar-tls ;; *hosts*) echo qa.yawar.example ;; esac ;;
+  "get namespace") : ;;
   "get secret")
-    case "$*" in *ms-donors-secrets*) printf yes ;; *USERNAME*) printf admin ;; *) printf 'keycloak-admin-secret' ;; esac ;;
+    case "$*" in
+      *yawar-tls*)
+        [ -f "$FAKE/cluster/yawar-tls.json" ] || exit 0
+        case "$*" in
+          *"-o json"*) cat "$FAKE/cluster/yawar-tls.json" ;;
+          *) python3 -I -c 'import json, sys; sys.stdout.write(json.load(open(sys.argv[1]))["data"]["tls.crt"])' "$FAKE/cluster/yawar-tls.json" ;;
+        esac ;;
+      *ms-donors-secrets*) printf yes ;;
+      *USERNAME*) printf admin ;;
+      *) printf 'keycloak-admin-secret' ;;
+    esac ;;
+  "create -f" | "replace -f")
+    name=$(python3 -I -c 'import json, sys; o = json.load(open(sys.argv[1])); print(o["kind"].lower() + " " + o["metadata"]["name"])' "$3")
+    echo "$1 $name" >>"$FAKE/actions"
+    cp "$3" "$FAKE/cluster/${name#secret }.json" ;;
   "get deployment") printf 1 ;;
   # The Job of the last deployment, as the cluster returns it: with what only a finished Job has.
   "get job")
@@ -161,6 +180,41 @@ create materialized view reading_5min with (timescaledb.continuous) as
 call refresh_continuous_aggregate('reading_5min', null, null);
 SQL
 readings() { echo 'select count(*) from reading' | ts_sql; }
+
+# The certificate of the public host, as cert-manager keeps it: a Secret with its annotations and labels, and with what
+# only a live object has. tls_secret <file> <host> <days left>
+tls_secret() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days "$3" -subj "/CN=$2" -addext "subjectAltName=DNS:$2" \
+    -keyout "$work/tls.key" -out "$work/tls.crt" 2>/dev/null
+  python3 -I -c 'import base64, json, sys
+b64 = lambda path: base64.b64encode(open(path, "rb").read()).decode()
+json.dump({"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls",
+           "metadata": {"name": "yawar-tls", "namespace": "yawar-qa", "uid": "22222222-bbbb", "resourceVersion": "4711",
+                        "creationTimestamp": "2026-12-01T00:00:00Z", "managedFields": [{"manager": "cert-manager-certificates-issuing"}],
+                        "labels": {"controller.cert-manager.io/fao": "true"},
+                        "annotations": {"cert-manager.io/issuer-name": "letsencrypt-prod", "cert-manager.io/issuer-kind": "ClusterIssuer",
+                                        "cert-manager.io/issuer-group": "cert-manager.io", "cert-manager.io/certificate-name": "yawar-tls",
+                                        "cert-manager.io/alt-names": sys.argv[4], "cert-manager.io/common-name": sys.argv[4],
+                                        "kubectl.kubernetes.io/last-applied-configuration": "{}"}},
+           "data": {"tls.crt": b64(sys.argv[2]), "tls.key": b64(sys.argv[3])}}, open(sys.argv[1], "w"))' "$1" "$work/tls.crt" "$work/tls.key" "$2"
+}
+tls_field() { python3 -I -c 'import json, sys
+o = json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("/"):
+    o = o[key]
+sys.stdout.write(o)' "$1" "$2" 2>/dev/null; } # <file> <path with />
+tls_secret "$work/cluster/yawar-tls.json" qa.yawar.example 60
+cp "$work/cluster/yawar-tls.json" "$work/tls-at-backup.json"
+tls_key_part=$(tls_field "$work/tls-at-backup.json" data/tls.key | cut -c200-260)
+# repack <directory> <name>: an archive like the ones of the backup, from an opened and changed one
+repack() {
+  local gnupg
+  gnupg=$(mktemp -d)
+  tar -C "$1" -cf - . | GNUPGHOME=$gnupg gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+    --symmetric --cipher-algo AES256 --output "$work/$2.tar.gpg" 3<<<"$passphrase"
+  rm -rf "$gnupg"
+  (cd "$work" && sha256sum "$2.tar.gpg" >"$2.tar.gpg.sha256")
+}
 for container in "$PG_CONTAINER" "$TS_CONTAINER"; do # the pg_dump that fails, used with FAIL_DUMP
   docker exec "$container" sh -c 'mkdir -p /tmp/yawar-fail && printf "#!/bin/sh\necho PARTIAL-DUMP\nexit 1\n" >/tmp/yawar-fail/pg_dump && chmod 755 /tmp/yawar-fail/pg_dump'
 done
@@ -173,7 +227,7 @@ backup() { # [extra env]
 }
 
 # A backup as it was before YAW-357 (and as an environment without the cold chain still makes it): no cold-chain database.
-check "an environment without the cold chain backs up as before" backup NO_COLDCHAIN=1 BACKUP_DIR="$work/old"
+check "an environment without the cold chain backs up as before" backup NO_COLDCHAIN=1 NO_INGRESS=1 BACKUP_DIR="$work/old"
 old_file=$(find "$work/old" -name 'qa-*.tar.gpg')
 
 check "make db-backup succeeds" backup
@@ -191,6 +245,8 @@ check "... and reports the rows of each database" contains "database donors_db: 
 check "... the cold-chain one too, with its TimescaleDB version" bash -c \
   'grep -q "^database coldchain_db (TimescaleDB [0-9.]*): 2 tables, $2 rows$" "$1"' _ "$work/log" "$((readings_at_backup + 2))"
 check "... without its data" lacks secret-fridge "$work/log"
+check "... says that the certificate was saved" contains "tls: certificate Secret yawar-tls saved" "$work/log"
+check "... without printing its key" lacks "$tls_key_part" "$work/log"
 check "... which is encrypted too" bash -c '! grep -qa secret-fridge "$1"' _ "$file"
 
 mkdir -p "$work/opened" "$work/gnupg" && chmod 700 "$work/gnupg"
@@ -202,6 +258,15 @@ check "... the cold-chain database" test -s "$work/opened/timescale/coldchain_db
 check "... the TimescaleDB version it needs" grep -qx "$(echo "select extversion from pg_extension where extname = 'timescaledb'" | ts_sql)" "$work/opened/timescale/version"
 check "... the rows of the hypertable as a whole, not of its chunks" grep -qP "coldchain_db\tpublic.reading\t$readings_at_backup\$" "$work/opened/rows.tsv"
 check "... and no internal table of TimescaleDB" bash -c '! grep -q "_timescaledb_" "$1"' _ "$work/opened/rows.tsv"
+check "... the Secret of the certificate of the public host" test -s "$work/opened/tls/yawar-tls.json"
+check "... with its certificate and key" test "$(tls_field "$work/opened/tls/yawar-tls.json" data/tls.crt)$(tls_field "$work/opened/tls/yawar-tls.json" data/tls.key)" = \
+  "$(tls_field "$work/tls-at-backup.json" data/tls.crt)$(tls_field "$work/tls-at-backup.json" data/tls.key)"
+check "... its type" test "$(tls_field "$work/opened/tls/yawar-tls.json" type)" = kubernetes.io/tls
+check "... the annotations by which cert-manager knows its issuer" test \
+  "$(python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1]))["metadata"]["annotations"]; print(a["cert-manager.io/issuer-name"], a["cert-manager.io/issuer-kind"], a["cert-manager.io/issuer-group"], a["cert-manager.io/certificate-name"])' "$work/opened/tls/yawar-tls.json" 2>/dev/null)" = \
+  "letsencrypt-prod ClusterIssuer cert-manager.io yawar-tls"
+check "... and its labels" test "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["metadata"]["labels"]["controller.cert-manager.io/fao"])' "$work/opened/tls/yawar-tls.json" 2>/dev/null)" = true
+check "... without what only the live object has" bash -c 'test -s "$1" && ! grep -q -e resourceVersion -e uid -e managedFields -e creationTimestamp -e last-applied -e "\"namespace\"" "$1"' _ "$work/opened/tls/yawar-tls.json"
 check "... the n8n workflows" contains "demo workflow" "$work/opened/n8n-workflows.json"
 check "... and the Keycloak administrator" contains keycloak-admin-secret "$work/opened/keycloak-admin-password"
 echo "create database restored;" | sql postgres
@@ -266,14 +331,54 @@ cp "$file" "$work/damaged" && cp "$file.sha256" "$work/damaged.sha256" && echo x
 check "... or with a damaged file" refused FILE="$work/damaged"
 check "... and nothing changed" test "$(donors)" = 1
 check "... in the cold chain either" test "$(readings)" = "$readings_changed"
-# A backup of another TimescaleDB version cannot be restored here: it stops before anything changes.
-mkdir -p "$work/tampered/timescale" "$work/gnupg2" && chmod 700 "$work/gnupg2"
+# --- only the certificate (ONLY=tls): what a deployment runs before the chart is installed, so that the Ingress finds
+# the certificate and cert-manager does not ask Let's Encrypt for another one (YAW-358). No database is touched.
+tls_only() { restore ONLY=tls "$@"; }
+restored_crt() { tls_field "$work/cluster/yawar-tls.json" data/tls.crt; }
+rm -f "$work/cluster/yawar-tls.json" # a recreated environment has no certificate yet
+check "the certificate alone can be restored" tls_only PUBLIC_URL=https://qa.yawar.example
+check "... it is the one of the backup" test "$(restored_crt)" = "$(tls_field "$work/tls-at-backup.json" data/tls.crt)"
+check "... with the issuer annotations" grep -q '"cert-manager.io/issuer-name": *"letsencrypt-prod"' "$work/cluster/yawar-tls.json"
+check "... says so, with the host" contains "tls: certificate of qa.yawar.example restored" "$work/log"
+check "... touches no database and stops no service" bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ] && ! grep -q scale "$4"' _ "$(donors)" "$(readings)" "$readings_changed" "$work/actions"
+check "... prints no key" lacks "$tls_key_part" "$work/log"
+check "restoring it again keeps the certificate of the cluster" tls_only PUBLIC_URL=https://qa.yawar.example
+check "... saying so" contains "is kept" "$work/log"
+check "... without writing the Secret again" bash -c '! grep -q "secret yawar-tls" "$1" 2>/dev/null' _ "$work/actions"
+rm -f "$work/cluster/yawar-tls.json"
+check "a certificate for another host is skipped, not an error" tls_only PUBLIC_URL=https://other.yawar.example
+check "... saying why" contains "not for the host other.yawar.example" "$work/log"
+check "... and that cert-manager will request a new one" contains "cert-manager will request a new one" "$work/log"
+check "... and it is not created" test ! -e "$work/cluster/yawar-tls.json"
+# A certificate with 15 days or less left is not worth restoring: cert-manager is about to renew it anyway.
+mkdir -p "$work/expiring" "$work/gnupg2" && chmod 700 "$work/gnupg2"
 GNUPGHOME=$work/gnupg2 gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" |
-  tar -C "$work/tampered" -xf -
+  tar -C "$work/expiring" -xf -
+cp -r "$work/expiring" "$work/tampered"
+tls_secret "$work/expiring-live.json" qa.yawar.example 10
+python3 -I -c 'import json, sys
+saved = json.load(open(sys.argv[1])); saved["data"] = json.load(open(sys.argv[2]))["data"]; json.dump(saved, open(sys.argv[1], "w"))' \
+  "$work/expiring/tls/yawar-tls.json" "$work/expiring-live.json" 2>/dev/null || true
+repack "$work/expiring" expiring
+check "a certificate with 15 days or less left is skipped" tls_only FILE="$work/expiring.tar.gpg" PUBLIC_URL=https://qa.yawar.example
+check "... saying why" contains "15 days or less left" "$work/log"
+check "... and it is not created" test ! -e "$work/cluster/yawar-tls.json"
+# The cluster holds one that is about to expire, the backup a good one: the good one replaces it.
+cp "$work/expiring-live.json" "$work/cluster/yawar-tls.json"
+check "a certificate of the cluster that is about to expire is replaced by the one of the backup" tls_only PUBLIC_URL=https://qa.yawar.example
+check "... with a replace" contains "replace secret yawar-tls" "$work/actions"
+check "... it is the one of the backup" test "$(restored_crt)" = "$(tls_field "$work/tls-at-backup.json" data/tls.crt)"
+rm -f "$work/cluster/yawar-tls.json"
+check "without a public host the certificate is skipped" tls_only NO_INGRESS=1
+check "... saying why" contains "public host is not known" "$work/log"
+check "a backup made before this change has no certificate: it is skipped" tls_only FILE="$old_file" PUBLIC_URL=https://qa.yawar.example
+check "... saying that cert-manager will request one" contains "no certificate in this backup" "$work/log"
+check "an unknown part is refused" refused ONLY=databases
+
+# A backup of another TimescaleDB version cannot be restored here: it stops before anything changes.
+mkdir -p "$work/tampered/timescale"
 echo 9.9.9 >"$work/tampered/timescale/version"
-tar -C "$work/tampered" -cf - . | GNUPGHOME=$work/gnupg2 gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
-  --symmetric --cipher-algo AES256 --output "$work/other-version.tar.gpg" 3<<<"$passphrase"
-(cd "$work" && sha256sum other-version.tar.gpg >other-version.tar.gpg.sha256)
+repack "$work/tampered" other-version
 check "a backup of another TimescaleDB version is refused" refused FILE="$work/other-version.tar.gpg"
 check "... saying which one it needs" contains "TimescaleDB 9.9.9" "$work/log"
 check "... and nothing changed" bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ]' _ "$(donors)" "$(readings)" "$readings_changed"
@@ -287,6 +392,9 @@ check "... removes what the backup did not have" test "$(echo "select to_regclas
 check "... leaves the tables to the owner of the database" test \
   "$(echo "select tableowner from pg_tables where tablename = 'donor'" | sql donors_db)" = donors_app
 check "... restores Keycloak" test "$(echo 'select username from user_entity' | sql keycloak)" = secret-username
+check "... puts the certificate back too, taking the host from the Ingress" test "$(restored_crt)" = "$(tls_field "$work/tls-at-backup.json" data/tls.crt)"
+check "... before any service is stopped" bash -c \
+  '[ "$(grep -n "secret yawar-tls" "$1" | head -1 | cut -d: -f1)" -lt "$(grep -n "replicas=0" "$1" | head -1 | cut -d: -f1)" ]' _ "$work/actions"
 check "... brings the readings of the cold chain back" test "$(readings)" = "$readings_at_backup"
 check "... and its other tables" test "$(echo 'select count(*) from fridge' | ts_sql)" = 2
 check "... removes what the backup did not have" test "$(echo "select to_regclass('newer_coldchain_migration') is null" | ts_sql)" = t
