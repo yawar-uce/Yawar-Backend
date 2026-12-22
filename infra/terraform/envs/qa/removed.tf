@@ -20,3 +20,19 @@ removed {
     destroy = false
   }
 }
+
+# The ECR repositories moved to ../qa-persistent (YAW-350): this root is destroyed between lab sessions and the images
+# must stay. These blocks make this state forget them without deleting them; the persistent root imports them.
+removed {
+  from = module.cluster.aws_ecr_repository.this
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = module.cluster.aws_ecr_lifecycle_policy.this
+  lifecycle {
+    destroy = false
+  }
+}

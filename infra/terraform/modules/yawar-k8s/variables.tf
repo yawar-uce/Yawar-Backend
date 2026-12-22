@@ -66,11 +66,6 @@ variable "root_volume_gb" {
   default = 40
 }
 
-variable "ecr_repositories" {
-  type    = set(string)
-  default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
-}
-
 variable "downloads_bucket" {
   type        = string
   description = "Existing private S3 bucket of the downloads, created by ../../bootstrap-downloads.sh (not by Terraform)."

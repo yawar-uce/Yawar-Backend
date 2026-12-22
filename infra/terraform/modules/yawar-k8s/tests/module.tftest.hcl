@@ -70,8 +70,8 @@ run "single_node" {
     error_message = "a qa node declares its public address"
   }
   assert {
-    condition     = length(aws_ecr_repository.this) == 11 && contains(keys(aws_ecr_repository.this), "ms-appointments") && contains(keys(aws_ecr_repository.this), "ms-distribution") && contains(keys(aws_ecr_repository.this), "ms-cold-chain") && contains(keys(aws_ecr_repository.this), "coldchain-simulator") && alltrue([for r in aws_ecr_repository.this : r.image_tag_mutability == "IMMUTABLE" && startswith(r.name, "yawar/")])
-    error_message = "eleven immutable repositories yawar/*, ms-appointments, ms-inventory, ms-distribution, ms-cold-chain and coldchain-simulator among them"
+    condition     = output.ecr_registry == "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+    error_message = "the registry of the account is still published: the repositories live in the persistent root"
   }
   assert {
     condition     = output.downloads_bucket == "yawar-qa-downloads-123456789012"
