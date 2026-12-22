@@ -138,6 +138,25 @@ and in the integration tests of ms-cold-chain; `test-db-backup.sh` fails if they
 4. Take a new backup at once (`make db-backup`): its log must name the new version. From here on the older backups
    restore only with the old image.
 
+**TLS certificate (YAW-358).** The backup holds the Secret of the certificate of the public host (`yawar-tls`, the one
+the Ingress names), with its labels and annotations untouched: cert-manager compares the issuer annotations with the
+Certificate, and issues again when they differ. A recreated environment that gets the Secret back **before the chart is
+installed** makes its Certificate ready with it and asks Let's Encrypt for nothing, which matters because Let's Encrypt
+limits how many certificates a host gets per week. `make kind-tls-test` proves it with a real cert-manager.
+
+- Alone, before the chart: `make db-restore ENV=qa FILE=backups/<file> ONLY=tls PUBLIC_URL=https://<host>`. It touches no
+  database, stops nothing and creates the namespace if it is missing. The deployment with `data: backup` runs this
+  step by itself (YAW-361).
+- The full restore also puts it back, before any service is stopped, taking the host from the Ingress.
+- It is restored only if it is for the same host and has more than 15 days left. Otherwise the log says why
+  (`not for the host …`, `15 days or less left`, `the public host is not known`, `no certificate in this backup`) and
+  cert-manager requests a new one, as it would have done anyway: it is never an error.
+- A certificate of the cluster that is still good is kept; one that is about to expire is replaced by a good one of
+  the backup.
+
+The host stays the same across recreations because the Elastic IP does ([Persistent stack](#persistent-stack)); with
+another IP and no custom domain the `sslip.io` host changes and the certificate is skipped.
+
 A dump that fails (any database of PostgreSQL, or the cold chain) fails the whole backup: it says which database,
 uploads nothing and leaves no partial object in the bucket. A backup without
 the cold-chain database (made before this, or where the cold chain does not run) still restores and leaves
