@@ -30,6 +30,11 @@ case "$1 $2" in
     if [ "$3" = timescaledb-0 ]; then container=$TS_CONTAINER; fi
     while [ "$1" != -- ]; do shift; done
     shift
+    # FAIL_DUMP=postgres|coldchain: pg_dump of that server writes a part of a dump and fails (a stub first in the PATH).
+    if { [ "${FAIL_DUMP:-}" = postgres ] && [ "$container" = "$PG_CONTAINER" ]; } ||
+      { [ "${FAIL_DUMP:-}" = coldchain ] && [ "$container" = "$TS_CONTAINER" ]; }; then
+      exec docker exec -i "$container" sh -c 'PATH=/tmp/yawar-fail:$PATH; export PATH; exec "$@"' sh "$@"
+    fi
     exec docker exec -i "$container" "$@" ;;
   "exec n8n-0") echo '[{"name":"demo workflow"}]' ;;
   # NO_COLDCHAIN: an environment deployed without the cold chain (no pod timescaledb-0).
@@ -156,6 +161,9 @@ create materialized view reading_5min with (timescaledb.continuous) as
 call refresh_continuous_aggregate('reading_5min', null, null);
 SQL
 readings() { echo 'select count(*) from reading' | ts_sql; }
+for container in "$PG_CONTAINER" "$TS_CONTAINER"; do # the pg_dump that fails, used with FAIL_DUMP
+  docker exec "$container" sh -c 'mkdir -p /tmp/yawar-fail && printf "#!/bin/sh\necho PARTIAL-DUMP\nexit 1\n" >/tmp/yawar-fail/pg_dump && chmod 755 /tmp/yawar-fail/pg_dump'
+done
 readings_at_backup=$(readings)
 
 passphrase="test-passphrase-$(openssl rand -hex 6)"
@@ -200,6 +208,26 @@ echo "create database restored;" | sql postgres
 docker exec -i "$PG_CONTAINER" pg_restore -U yawar_admin -d restored <"$work/opened/db/donors_db.dump"
 check "the dump restores with its rows" test "$(echo 'select count(*) from donor' | sql restored)" = 3
 
+# The version of TimescaleDB is pinned: a dump only restores into the version it was taken with (docs/DEPLOYMENT.md).
+ts_pinned=$(sed -n 's/^timescale\/timescaledb:\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-pg[0-9][0-9]*$/\1/p' <<<"$ts_image")
+check "the chart pins an exact TimescaleDB version (no tag that can move)" test -n "$ts_pinned"
+check "... which is the version the backup records" grep -qx "$ts_pinned" "$work/opened/timescale/version"
+check "... and the one of the local stack" grep -q "image: $ts_image\$" "$root/deploy/local/compose.yaml"
+check "... and of the integration tests of ms-cold-chain" bash -c \
+  '! grep -rhoE "timescale/timescaledb:[^\"]*" "$1/ms-cold-chain/src/test" | grep -vqx "$2"' _ "$root" "$ts_image"
+
+backup_fails() { ! backup "$@"; }
+# A dump that fails: the backup fails, uploads nothing and leaves no partial object or file.
+for failing in postgres coldchain; do
+  rm -rf "$work/failed"
+  check "a pg_dump that fails ($failing) fails the backup" backup_fails FAIL_DUMP="$failing" BACKUP_DIR="$work/failed"
+  check "... because of that pg_dump" contains "ended on the node as Failed" "$work/log"
+  check "... saying which database could not be dumped" grep -q "could not be dumped" "$work/log"
+  check "... uploads nothing: no object, whole or partial, is left in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
+  check "... reports no checksum" lacks "SHA256" "$work/log"
+  check "... and saves no file" bash -c '[ -z "$(find "$1" -type f 2>/dev/null)" ]' _ "$work/failed"
+  check "... nor leaves the passphrase in the parameter store" test ! -e "$work/ssm/value"
+done
 check "a short passphrase is refused" bash -c '! "$@" >/dev/null 2>&1' _ env BACKUP_PASSPHRASE=short ENV=qa PATH="$work/bin:$PATH" "$root/.github/scripts/db-backup.sh"
 check "an unknown environment is refused" bash -c '! "$@" >/dev/null 2>&1' _ env ENV=dev "$root/.github/scripts/db-backup.sh"
 
