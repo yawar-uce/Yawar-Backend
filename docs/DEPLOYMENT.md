@@ -176,11 +176,18 @@ environment needs the same directory, not a new one with the same user names.
   Secret `samba-ad-tls`, which the chart generates on the first install, mounts into Samba AD (over `tls/`) and into
   Keycloak (`KC_TRUSTSTORE_PATHS`). A recreated environment gets a new CA and both sides use it, so Keycloak trusts the
   restored directory with no manual step.
-- **A backup without the directory** (made before this change) still restores and leaves the directory alone, with a
-  warning. In the environment it was taken from, nothing changes. In an environment created again since, Keycloak holds
-  the staff accounts with the ids of the old directory and cannot list them next to the new ones, so the realm cannot
-  be applied: remove them in Keycloak (User federation > `yawar-ad` > Remove imported users) and deploy again; the staff
-  then get new ids at their next sign-in.
+- **A backup without the directory** (made before this change) leaves the directory alone. The restore compares the
+  staff ids that the Keycloak of the backup holds (`LDAP_ID`) with the accounts of the directory, before anything changes:
+  - they are there (the environment the backup was taken from): it restores and no account changes;
+  - they are not (the environment was created again): it **stops, with nothing changed**. Keycloak would hold accounts
+    it cannot match, fail to list its users, and the realm could not be applied. The two options: restore a backup that
+    holds the directory, or run it again with `make db-restore ... RESET_STAFF_ACCOUNTS=1`, which removes the staff
+    accounts imported from the old directory from Keycloak before the realm is applied and says how many. They are
+    created again at their next sign-in, with new Keycloak ids, so what refers to the old ids no longer matches them.
+  Without `RESET_STAFF_ACCOUNTS=1` nothing is ever removed from Keycloak.
+- **The helper Pod** gets the node selector, tolerations, affinity and pull secrets of Samba AD, so it runs where the
+  volume is. If it is not running after 5 minutes (`AD_TOOLS_TIMEOUT`) the backup fails, says what the cluster reports
+  and starts Samba AD again: the directory never stays stopped because the copy could not start.
 - **Seed data** (`data: seed`, YAW-361): no restore runs, so the directory is created fresh, as today.
 
 `make ad-backup-test` proves it with a real Samba AD and a real Keycloak in Docker: after the copy, the destruction of
