@@ -14,10 +14,14 @@
 #                                                     mvnw, .mvn/, yawar-platform/), Makefile and build.mk, the local stack,
 #                                                     n8n, the Grafana files, Keycloak, the e2e and load tests, the CI scripts
 #                                                     and ci.yml
+#        changed-modules.sh --tls-restore <base> [head] "true" when the kind test of the restored TLS certificate
+#                                                     (make kind-tls-test, YAW-358) must run: deploy/aws/, deploy/helm/,
+#                                                     deploy/kind/, the backup and restore scripts and their test, the
+#                                                     retry helper and the file that pins the cert-manager version
 # An empty, all-zero or unknown <base> (first push, force push, new branch) means "everything changed".
 set -euo pipefail
 
-mode=${1:?usage: $0 --maven|--images|--stack|--coldchain <base> [head]}
+mode=${1:?usage: $0 --maven|--images|--stack|--coldchain|--tls-restore <base> [head]}
 base=${2:-}
 head=${3:-HEAD}
 cd "$(git rev-parse --show-toplevel)"
@@ -95,6 +99,14 @@ case $mode in
       echo false
     fi
     ;;
-  *) echo "usage: $0 --maven|--images|--stack|--coldchain <base> [head]" >&2; exit 2 ;;
+  --tls-restore)
+    # The test starts a kind cluster with cert-manager: only worth its minutes when the code it exercises changed.
+    if touched '^(deploy/aws/|deploy/helm/|deploy/kind/|\.github/scripts/(db-(backup|restore|common)|test-db-backup|retry)\.sh$|infra/terraform/modules/yawar-k8s/main\.tf$)'; then
+      echo true
+    else
+      echo false
+    fi
+    ;;
+  *) echo "usage: $0 --maven|--images|--stack|--coldchain|--tls-restore <base> [head]" >&2; exit 2 ;;
 esac
 exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"
