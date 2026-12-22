@@ -36,6 +36,8 @@ set -euo pipefail
 [ "$1" = -n ] && shift 2
 case "$1" in
   get)
+    # Where the data of the cluster comes from (ConfigMap yawar-data, YAW-364): the file configmap.yawar-data.
+    if [ "$2" = configmap ]; then cat "$FAKE/k8s/configmap.$3" 2>/dev/null || true; exit 0; fi
     if [ "$3" = -o ]; then # the list of a kind
       for file in "$FAKE/k8s/$2".*; do
         case $file in *.saved | *'*') ;; *) echo "$2.apps/${file##*/"$2".}" ;; esac
@@ -116,6 +118,15 @@ check "... two of the gateway, one of the others" bash -c '[ "$1$2$3" = 211 ]' _
   "$(replicas deployment.api-gateway)" "$(replicas deployment.web)" "$(replicas statefulset.mosquitto)"
 check "... and starting again twice changes nothing" quiesce start
 check "... (two of the gateway)" test "$(replicas deployment.api-gateway)" = 2
+
+# Whoever shuts the environment down is told what data it had (make env-down prints it, YAW-365).
+cluster
+echo "backup:backups/qa/qa-20261220T031000Z.tar.gpg" >"$work/k8s/configmap.yawar-data"
+check "closing the ways in says where the data of the cluster came from" quiesce stop
+check "... the backup it was restored from" contains "data-state: backup:backups/qa/qa-20261220T031000Z.tar.gpg" "$work/log"
+cluster
+check "a cluster that does not remember it is still shut down" quiesce stop
+check "... saying that it is not recorded" contains "data-state: not recorded" "$work/log"
 
 # Messages still in a queue: it waits until they are consumed.
 cluster
