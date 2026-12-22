@@ -62,10 +62,15 @@ _verify:
 
 ##@ CD (YAW-16)
 
-# ENV=qa|production (default qa) is the GitHub environment; AWS_PROFILE (default "default") the lab credentials.
+# ENV=qa|production (default qa) is the GitHub environment; AWS_PROFILE the lab credentials (without it: the profile
+# named like ENV if the PC has one, otherwise "default"). Both commands check the AWS account of the profile first.
 .PHONY: aws-secrets
-aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only)
+aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only; DATA=backup|seed: the data of a new cluster, seed only in qa)
 	@.github/scripts/aws-secrets.sh
+
+.PHONY: env-down
+env-down: ## Shut ENV down between lab sessions: verified backup, then its nodes and cluster are destroyed; the backup is downloaded to backups/ (DOWNLOAD=0: not downloaded)
+	@ENV=$(ENV) .github/scripts/env-down.sh
 
 .PHONY: quiesce-test
 quiesce-test: ## The drain before a shutdown against a real RabbitMQ and a real Kafka (Docker)

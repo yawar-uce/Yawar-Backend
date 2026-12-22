@@ -6,6 +6,7 @@
 #                   so that they finish what is on its way: it waits until every RabbitMQ queue of the environment is
 #                   empty and no Kafka consumer group is behind. If that does not happen in DRAIN_TIMEOUT_S, or a broker
 #                   cannot be asked, it starts everything again and fails: nothing may be backed up or destroyed then.
+#                   It prints "data-state: <origin>" first: where the data of the cluster came from (YAW-365).
 #   stop-services   after the drain and before the backup: the microservices (the Deployments ms-*) and n8n get no
 #                   replicas, so nothing writes while the databases are dumped. The workflows of n8n are exported first,
 #                   to a file of the node that the backup takes (n8n cannot export once it is stopped). Then the brokers
@@ -124,6 +125,11 @@ if [ "$ACTION" = stop-services ]; then
   echo "stopped: the microservices and n8n; the brokers are still empty"
   exit 0
 fi
+
+# Where the data of this cluster came from (the ConfigMap yawar-data, YAW-364), for whoever shuts it down: make env-down
+# prints this line.
+origin=$(data_origin 2>/dev/null || true)
+echo "data-state: ${origin:-not recorded}"
 
 each close_one "${entries[@]}"
 deadline=$((SECONDS + timeout))

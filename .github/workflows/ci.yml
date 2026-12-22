@@ -235,6 +235,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-environment-down.sh
 
+      - name: make aws-secrets and make env-down check the AWS account first; env-down downloads a verified backup (fake aws and gh)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-env-commands.sh
+
       - name: Secret scan with gitleaks
         if: ${{ env.RUN == 'true' }}
         env:
