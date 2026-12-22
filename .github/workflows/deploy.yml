@@ -175,6 +175,8 @@ jobs:
       # already exists in the account is found and imported, so the addresses and the images are adopted, never created
       # twice (an import of what the state holds does nothing). IMPORT_EIP_ALLOCATION_IDS and IMPORT_ECR_REPOSITORIES
       # (variables of the GitHub environment, JSON) are only an override of that lookup.
+      # Stop condition: the plan is saved, checked and that same plan is applied. A plan of this root that destroys
+      # anything is never applied (persistent-stack.sh check-plan).
       - name: Apply the persistent stack
         env:
           TF_VAR_region: ${{ env.AWS_REGION }}
@@ -182,16 +184,23 @@ jobs:
           TF_VAR_import_ecr_repositories: ${{ vars.IMPORT_ECR_REPOSITORIES }}
           TF_IN_AUTOMATION: "true"
         run: |
+          set -o pipefail
           bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
           imports=$(.github/scripts/persistent-stack.sh imports "$ENVIRONMENT")
           echo "$imports"
           while IFS= read -r line; do export "${line?}"; done <<<"$imports"
           persistent() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT-persistent" "$@"; }
           persistent init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
-          persistent apply -input=false -auto-approve
+          plan=$RUNNER_TEMP/persistent.tfplan
+          persistent plan -input=false -out="$plan"
+          persistent show -json "$plan" | .github/scripts/persistent-stack.sh check-plan persistent
+          persistent apply -input=false "$plan"
+          rm -f "$plan"
 
       # Creates what is missing and starts instances that the lab (or the nightly stop) stopped. This root is the
       # ephemeral one: it reads the Elastic IPs of the persistent root, so it is never applied before that one has a state.
+      # Stop condition: a plan that creates, changes or destroys an Elastic IP or an ECR repository is never applied; this
+      # root may only forget the ones it had. The plan holds secrets: it stays in the runner and is removed.
       - name: Apply the infrastructure
         id: infra
         env:
@@ -201,13 +210,18 @@ jobs:
           TF_VAR_public_host: ${{ vars.PUBLIC_HOST }}
           TF_IN_AUTOMATION: "true"
         run: |
+          set -o pipefail
           bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
           TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh "$ENVIRONMENT")
           export TF_VAR_downloads_bucket
           tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
           .github/scripts/persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"
           tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
-          tf apply -input=false -auto-approve
+          plan=$RUNNER_TEMP/environment.tfplan
+          tf plan -input=false -out="$plan"
+          tf show -json "$plan" | .github/scripts/persistent-stack.sh check-plan environment
+          tf apply -input=false "$plan"
+          rm -f "$plan"
           for name in public_url public_ip public_ips control_plane_instance_id ecr_registry node_roles; do
             echo "$name=$(tf output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
@@ -471,7 +485,7 @@ jobs:
       - name: Remove the secrets
         if: ${{ always() }}
         run: |
-          rm -f deploy/local/qa.env "$RUNNER_TEMP/input.json"
+          rm -f deploy/local/qa.env "$RUNNER_TEMP/input.json" "$RUNNER_TEMP"/*.tfplan
           for name in "$INPUT_PARAMETER" "$OUTPUT_PARAMETER"; do aws ssm delete-parameter --name "$name" >/dev/null 2>&1 || true; done
 
       - name: Summary

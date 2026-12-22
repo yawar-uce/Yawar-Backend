@@ -144,7 +144,7 @@ plan() {
   printf '{"format_version":"1.2","resource_changes":[' >"$file"
   for change in "$@"; do
     read -r address type mode actions <<<"$change"
-    printf '%s{"address":"%s","type":"%s","mode":"%s","change":{"actions":["%s"]}}' "$sep" "$address" "$type" "$mode" "${actions//,/\",\"}" >>"$file"
+    printf '%s{"address":"%s","type":"%s","mode":"%s","change":{"actions":["%s"]}}' "$sep" "${address//\"/\\\"}" "$type" "$mode" "${actions//,/\",\"}" >>"$file"
     sep=,
   done
   printf ']}\n' >>"$file"

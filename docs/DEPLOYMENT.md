@@ -122,6 +122,16 @@ The first deployment with these changes moves the resources from one state to th
 deleted or recreated: the persistent root imports them and the environment root forgets them (`removed` blocks with
 `destroy = false`). **Order: qa first, verify, and only then production.** qa is the rehearsal.
 
+**Stop condition.** A deployment must not go on if the plan of the persistent root shows any resource to destroy,
+or if the plan of the environment root shows a creation, a change or a destruction of an `aws_eip`, an
+`aws_ecr_repository` or an `aws_ecr_lifecycle_policy` (forgetting them, *will no longer be managed*, is the
+migration). The pipeline enforces it: each root is planned to a file, the plan is checked
+(`persistent-stack.sh check-plan`) and only that plan is applied, so a refused plan changes nothing. The run then
+fails with `The plan of the persistent root would destroy …` or `The plan of the root of the environment would change
+resources it must not own …`, naming them. **Do not work around that error** (no manual apply, no `-target`): read
+[If the migration fails](#if-the-migration-fails). The approval of the `production` environment is given before the
+job starts, so it cannot depend on the plan: this check is what stops the run.
+
 Before each environment, with the lab credentials of its account, write down what exists (read-only):
 
 ```bash
@@ -182,9 +192,10 @@ only commands that lose an address or the images.
 | 2 | *Apply the persistent stack*, half way (expired credentials, an import error) | owns part of the resources | still owns all of them | re-run the deployment: what is already imported is skipped. Both states naming the same resource is harmless: neither destroys it |
 | 3 | the check of the persistent state | has no state | unchanged | re-run the whole deployment, not only the failed step |
 | 4 | *Apply the infrastructure*, half way | owns everything | forgot some or all of them; in production the bastion may or may not have its address yet | re-run. If Terraform says `no matching EIP found` or `multiple EIPs matched`, compare the `Name` tags with the table above (first command of [One-time migration](#one-time-migration)) and fix the tags, never the addresses |
-| 5 | you want the previous code back | owns everything | forgot everything | give the resources back to the previous owner **before** deploying the previous code, as below. Deploying it first would create new addresses |
+| 5 | `The plan of … would destroy …` or `… would change resources it must not own …` (the stop condition) | unchanged by this run | unchanged by this run | nothing was applied. A resource is in a state whose code no longer declares it, or a `removed` block is missing: compare the branch with `dev` (all of YAW-351 to YAW-354 must be there) and re-run. Never apply by hand to get past it |
+| 6 | you want the previous code back | owns everything | forgot everything | give the resources back to the previous owner **before** deploying the previous code, as below. Deploying it first would create new addresses |
 
-Returning the resources to the environment root (row 5). This is the only time Terraform runs from a laptop; lab
+Returning the resources to the environment root (row 6). This is the only time Terraform runs from a laptop; lab
 credentials of the account, example for qa:
 
 ```bash
@@ -287,6 +298,7 @@ To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 | web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
 | node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
 | no qa deployment has the same files | promote through `qa` first; the artifact lasts 30 days |
+| `The plan of … would destroy …`, `… would change resources it must not own …` | the stop condition of the [persistent stack](#persistent-stack); nothing was applied: [If the migration fails](#if-the-migration-fails), row 5 |
 | `Elastic IPs carry the Name tag …` | two addresses have the tag of the environment; nothing was applied: [If the migration fails](#if-the-migration-fails), row 1 |
 | `The persistent Terraform root of … has no state` | nothing was applied: re-run the whole deployment, so that the step *Apply the persistent stack* runs first |
 | `no matching EIP found` or `multiple EIPs matched` (Terraform) | the Name tags of the addresses changed: [If the migration fails](#if-the-migration-fails), row 4 |

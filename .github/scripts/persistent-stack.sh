@@ -12,16 +12,23 @@
 #   persistent-stack.sh require-state <qa|production> <state bucket>
 #       Fails unless that root has a state: the root of the environment no longer owns those resources, so it must
 #       never be applied first.
+#   persistent-stack.sh check-plan <persistent|environment>   < "terraform show -json <plan file>"
+#       Fails if applying the plan could lose an address or the images. persistent: the plan destroys something (a
+#       replacement included). environment: the plan creates, changes or destroys an Elastic IP, a repository or a
+#       lifecycle policy; that root owns none, it may only forget the ones it had (the migration).
 #
-# Env: the AWS credentials and region.
+# Env: the AWS credentials and region (not for check-plan).
 set -euo pipefail
 
-usage() { echo "usage: $0 imports <qa|production> | require-state <qa|production> <state bucket>" >&2; exit 2; }
+usage() {
+  echo "usage: $0 imports <qa|production> | require-state <qa|production> <state bucket> | check-plan <persistent|environment>" >&2
+  exit 2
+}
 fail() { echo "::error::$*" >&2; exit 1; }
 
 command=${1:-}
 env=${2:-}
-case $env in qa | production) ;; *) usage ;; esac
+environment() { case $env in qa | production) ;; *) usage ;; esac; }
 
 # "<key> <Name tag>" of every Elastic IP of the environment: local.elastic_ips of the persistent root.
 elastic_ips() {
@@ -61,6 +68,7 @@ ecr_imports() {
 case $command in
   imports)
     [ $# -eq 2 ] || usage
+    environment
     # Each value is computed before anything is printed: a refusal prints no variable.
     addresses=${TF_VAR_import_eip_allocation_ids:-}
     [ -n "$addresses" ] || addresses=$(eip_imports)
@@ -72,9 +80,30 @@ case $command in
   require-state)
     bucket=${3:-}
     [ $# -eq 3 ] && [ -n "$bucket" ] || usage
+    environment
     key=yawar/$env-persistent/terraform.tfstate
     aws s3api head-object --bucket "$bucket" --key "$key" >/dev/null 2>&1 ||
       fail "The persistent Terraform root of $env has no state (s3://$bucket/$key). The root of the environment no longer owns the Elastic IPs or the ECR repositories (YAW-350): apply infra/terraform/envs/$env-persistent first, as deploy.yml does (docs/DEPLOYMENT.md, Persistent stack). Nothing was applied."
+    ;;
+  check-plan)
+    [ $# -eq 2 ] || usage
+    case $env in # here the second argument is the kind of root
+      persistent)
+        what="The plan of the persistent root would destroy"
+        filter='select(.mode == "managed" and (.change.actions | index("delete")))'
+        ;;
+      environment)
+        what="The plan of the root of the environment would change resources it must not own"
+        filter='select(.mode == "managed" and (.type == "aws_eip" or .type == "aws_ecr_repository" or .type == "aws_ecr_lifecycle_policy")
+          and ((.change.actions - ["no-op", "forget"]) | length > 0))'
+        ;;
+      *) usage ;;
+    esac
+    # -e: no input at all (terraform show failed) is an error, not an empty plan.
+    refused=$(jq -er "if type == \"object\" then [.resource_changes[]? | $filter | \"\(.address) (\(.change.actions | join(\",\")))\"] | join(\", \") else error(\"not a plan\") end") ||
+      fail "The Terraform plan could not be read, so it was not checked. Nothing was applied."
+    [ -z "$refused" ] ||
+      fail "$what: $refused. An Elastic IP or an ECR repository could be lost (YAW-350; docs/DEPLOYMENT.md, Persistent stack). Nothing was applied."
     ;;
   *) usage ;;
 esac
