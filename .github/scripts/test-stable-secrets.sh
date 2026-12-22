@@ -58,6 +58,10 @@ arg() { local want=$1; shift; while [ $# -gt 1 ]; do [ "$1" = "$want" ] && { ech
 mkdir -p "$SSM/store"
 printf '%s\n' "$*" >>"$SSM/calls"
 [ -z "${SSM_DOWN:-}" ] || { echo "An error occurred (AccessDeniedException) when calling the operation" >&2; exit 254; }
+if [ -n "${SSM_READ_ONLY:-}" ] && [ "$2" = put-parameter ]; then
+  echo "An error occurred (AccessDeniedException) when calling the PutParameter operation" >&2
+  exit 254
+fi
 case "$1 $2" in
   "ssm get-parameters")
     [[ " $* " == *" --with-decryption "* ]] || { echo "read without --with-decryption" >&2; exit 1; }
@@ -186,6 +190,8 @@ check "the cluster wins over a different value in SSM" deploy old ssm
 check "... it keeps its own" eq "$(stable_of old)" "$old"
 check "... SSM follows the cluster (the data in use was written with it)" eq "$(parameter ssm N8N_ENCRYPTION_KEY)" "$(in_cluster old n8n-secrets N8N_ENCRYPTION_KEY)"
 check "... and the deployment says so" contains "differs from the cluster" "$work/out"
+check "... as a warning that GitHub shows, naming the secret" contains "::warning::Stable secret N8N_ENCRYPTION_KEY:" "$work/out"
+check "... one for each of the four" eq "$(grep -c '^::warning::Stable secret ' "$work/out")" 4
 check "... without printing a value" hides old "$work/out"
 
 # --- SSM cannot be read: nothing is generated in its place ---
@@ -197,6 +203,49 @@ echo '{"SVC_KEYCLOAK":"only-one-field"}' >"$work/ssm-bad/store/%yawar%qa%secrets
 check "a directory parameter without its three fields stops the deployment" refused bad ssm-bad
 check "... before any Secret is created" eq "$(find "$work/bad" -type f | wc -l | tr -d ' ')" 0
 check "an unknown store is refused" refused other ssm-other SECRETS_STORE=vault
+
+# --- the node may read SSM but not write it (docs/DEPLOYMENT.md, First deployment) ---
+local_run readonly-old
+readonly_old=$(stable_of readonly-old)
+check "a running environment whose node cannot write to SSM still deploys" deploy readonly-old ssm-readonly SSM_READ_ONLY=1
+check "... keeps its stable secrets" eq "$(stable_of readonly-old)" "$readonly_old"
+check "... and warns that they are not in SSM yet, naming each" eq "$(grep -c '^::warning::Stable secret .* could not be copied to SSM' "$work/out")" 4
+check "... without printing a value" hides readonly-old "$work/out"
+check "a new environment whose node cannot write to SSM stops" refused readonly-new ssm-readonly SSM_READ_ONLY=1
+check "... before any Secret is created" eq "$(find "$work/readonly-new" -type f | wc -l | tr -d ' ')" 0
+check "... and names the fallback" contains "--ssm-only" "$work/out"
+# The fallback: someone with the credentials of the account (the runner, the PC) writes them; no cluster is needed.
+mkdir -p "$work/only-bin"
+cat >"$work/only-bin/kubectl" <<'FAKE'
+#!/usr/bin/env bash
+echo "kubectl must not be called: $*" >&2
+exit 1
+FAKE
+cp "$work/bin/aws" "$work/only-bin/aws"
+chmod +x "$work/only-bin/kubectl" "$work/only-bin/aws"
+ssm_only() { # <ssm>
+  mkdir -p "$work/$1"
+  env SSM="$work/$1" PATH="$work/only-bin:$PATH" "$script" qa --ssm-only >"$work/out" 2>&1
+}
+check "the fallback writes the four parameters without a cluster" ssm_only ssm-fallback
+check "... exactly the four" eq "$(stored_names ssm-fallback 2>/dev/null)" "$names"
+check "... without printing them" lacks "$(parameter ssm-fallback N8N_ENCRYPTION_KEY 2>/dev/null || echo missing)" "$work/out"
+ssm_only ssm-fallback || true
+check "... once: a second run writes nothing" eq "$(puts ssm-fallback)" 4
+check "the new environment then deploys with a node that only reads" deploy readonly-new ssm-fallback SSM_READ_ONLY=1
+check "... with the secrets of the fallback" eq "$(in_cluster readonly-new n8n-secrets N8N_ENCRYPTION_KEY 2>/dev/null)" "$(parameter ssm-fallback N8N_ENCRYPTION_KEY 2>/dev/null || echo missing)"
+check "... and the bind password of the fallback" eq "$(in_cluster readonly-new samba-ad-secrets SVC_KEYCLOAK 2>/dev/null)" "$(samba_field ssm-fallback SVC_KEYCLOAK 2>/dev/null || echo missing)"
+
+# --- the warnings reach the job summary, and the promotion runs these checks ---
+deploy_yml=$root/.github/workflows/deploy.yml
+check "deploy.yml keeps the output of the node deployment" contains 'deploy/aws/node-deploy.sh' "$deploy_yml"
+check "deploy.yml writes the warnings of the node to the job summary" bash -c \
+  'sed -n "/- name: Summary/,\$p" "$1" | grep -qF "::warning::"' _ "$deploy_yml"
+check "... from the log of the node deployment" bash -c \
+  'grep -qF "tee \"\$RUNNER_TEMP/node-deploy.log\"" "$1" && sed -n "/- name: Summary/,\$p" "$1" | grep -qF "node-deploy.log"' _ "$deploy_yml"
+tests_of_promotion=$("$root/.github/scripts/release-parts.sh" scripts-tests unit 2>/dev/null; "$root/.github/scripts/release-parts.sh" scripts-tests functional 2>/dev/null)
+check "the promotion to production runs the stable secrets test" grep -qF "test-stable-secrets.sh" <<<"$tests_of_promotion"
+check "the promotion to production runs the linters" grep -qF "lint-scripts.sh" <<<"$tests_of_promotion"
 
 # --- each environment has its own parameters ---
 ENVIRONMENT_OF_TEST=production deploy production ssm-production SMTP_USER=someone@example.com SMTP_PASSWORD=app-password || true
