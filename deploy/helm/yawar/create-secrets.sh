@@ -16,11 +16,24 @@
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
+#        SECRETS_STORE     "ssm" on the node of an AWS environment (node-deploy.sh), empty in kind and local runs, which
+#                          need no AWS. With ssm the stable secrets (YAW-355) outlive the cluster, which is destroyed and
+#                          recreated between lab sessions: the restored data depends on them. Each one is the value of
+#                          the Kubernetes Secret if it exists, otherwise the SSM SecureString
+#                          /yawar/<environment>/secrets/<name>, otherwise generated here and stored there. The list:
+#                          samba-ad-secrets (one JSON object: AD_ADMIN_PASSWORD, SVC_KEYCLOAK, passwords.env),
+#                          MQTT_SENSOR_PASSWORD, MQTT_INGESTOR_PASSWORD, N8N_ENCRYPTION_KEY. A value of the cluster that
+#                          SSM lacks is copied there; one that differs replaces the one of SSM (the data in use was
+#                          written with the cluster's; SSM keeps the previous version). If SSM cannot be read or
+#                          written the script stops before any Secret is created. No other secret touches SSM;
+#                          DONORS_BLOOD_TYPE_KEY stays in the GitHub secret.
 set -euo pipefail
 
 env=${1:-}
 case $env in qa | production) ;; *) echo "usage: $0 <qa|production> [namespace]" >&2; exit 2 ;; esac
 ns=${2:-yawar-$env}
+store=${SECRETS_STORE:-}
+case $store in "" | ssm) ;; *) echo "SECRETS_STORE must be ssm or empty" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 users_csv=$here/../../ad/users.csv
 
@@ -63,6 +76,84 @@ upsert() { # <name> KEY VALUE ...: creates the Secret or replaces it
   echo "secret $1: ${verb}d"
 }
 
+# --- stable secrets (SECRETS_STORE above). Values go to python and to aws on stdin only, never as arguments.
+ssm_fail() { echo "stable secret $1: $2 (SSM parameter /yawar/$env/secrets/$1). No Secret was created or changed by this run." >&2; exit 1; }
+
+# Prints the parameter. Status 3: it does not exist; 1: SSM could not be read, which is never taken as "it does not exist".
+ssm_get() { # <name>
+  local answer
+  answer=$(aws ssm get-parameters --names "/yawar/$env/secrets/$1" --with-decryption --output json) || return 1
+  printf '%s' "$answer" | python3 -I -c 'import json, sys
+found = json.load(sys.stdin)["Parameters"]
+if not found:
+    sys.exit(3)
+sys.stdout.write(found[0]["Value"])'
+}
+
+ssm_put() { # <name> <overwrite: true|false>, value on stdin
+  python3 -I -c 'import json, sys
+json.dump({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": sys.argv[2] == "true", "Value": sys.stdin.read()}, sys.stdout)' \
+    "/yawar/$env/secrets/$1" "$2" | aws ssm put-parameter --cli-input-json file:///dev/stdin >/dev/null
+}
+
+# Sets $value: the one of the cluster, otherwise the one of SSM, otherwise the output of the generator, stored in SSM.
+stable() { # <name> <value of the cluster, or ""> <generator...>
+  local name=$1 current=$2 stored="" status=0
+  shift 2
+  if [ "$store" != ssm ]; then
+    value=${current:-$("$@")}
+    return
+  fi
+  stored=$(ssm_get "$name") || status=$?
+  case $status in 0 | 3) ;; *) ssm_fail "$name" "SSM could not be read" ;; esac
+  if [ -n "$current" ]; then
+    value=$current
+    if [ -z "$stored" ]; then
+      printf '%s' "$value" | ssm_put "$name" false || ssm_fail "$name" "the value of the cluster could not be copied to SSM"
+      echo "stable secret $name: kept from the cluster, copied to SSM"
+    elif [ "$stored" != "$current" ]; then
+      printf '%s' "$value" | ssm_put "$name" true || ssm_fail "$name" "SSM could not be updated"
+      echo "stable secret $name: SSM differs from the cluster; the cluster is kept and SSM now holds its value (the previous one is in the parameter history)"
+    else
+      echo "stable secret $name: kept from the cluster, same as SSM"
+    fi
+  elif [ -n "$stored" ]; then
+    value=$stored
+    echo "stable secret $name: read from SSM"
+  else
+    value=$("$@")
+    [ -n "$value" ] || ssm_fail "$name" "it could not be generated"
+    # Not an overwrite: if another run stored one meanwhile this fails, and the next run reads that one.
+    printf '%s' "$value" | ssm_put "$name" false || ssm_fail "$name" "the new value could not be stored in SSM"
+    echo "stable secret $name: generated and stored in SSM"
+  fi
+}
+
+# samba-ad-secrets is one parameter, a JSON object with its three keys: they only make sense together.
+samba_pack() { # <administrator password> <bind password> <passwords.env>
+  printf '%s\0%s\0%s' "$1" "$2" "$3" | python3 -I -c 'import json, sys
+fields = sys.stdin.read().split("\0")
+json.dump(dict(zip(("AD_ADMIN_PASSWORD", "SVC_KEYCLOAK", "passwords.env"), fields)), sys.stdout)'
+}
+samba_field() { # <key>, the JSON object on stdin; fails if the key is missing or empty
+  python3 -I -c 'import json, sys
+field = json.load(sys.stdin).get(sys.argv[1])
+if not isinstance(field, str) or not field:
+    sys.exit(1)
+sys.stdout.write(field)' "$1" 2>/dev/null
+}
+samba_new() {
+  local svc passwords user key
+  svc=$(ad_password)
+  passwords="SVC_KEYCLOAK=$svc"
+  while IFS=';' read -r user _; do
+    case $user in '' | \#*) continue ;; esac
+    key=${user//./_}
+    passwords+=$'\n'"${key^^}=$(ad_password)"
+  done <"$users_csv"
+  samba_pack "$(ad_password)" "$svc" "$passwords"
+}
+
 pg_admin=$(keep postgres-secrets POSTGRES_PASSWORD "$(random)")
 donors_db=$(keep postgres-secrets DONORS_DB_PASSWORD "$(random)")
 keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
@@ -81,7 +172,8 @@ config_admin=$(keep config-server-secrets CONFIG_ADMIN_PASSWORD "$(random)")
 eureka=$(keep discovery-service-secrets EUREKA_PASSWORD "$(random)")
 keycloak_admin=$(keep keycloak-secrets KC_BOOTSTRAP_ADMIN_PASSWORD "$(random)")
 # The encryption key must never change: n8n could not read its stored credentials any more.
-n8n_key=$(keep n8n-secrets N8N_ENCRYPTION_KEY "$(random)")
+stable N8N_ENCRYPTION_KEY "$(keep n8n-secrets N8N_ENCRYPTION_KEY "")" random
+n8n_key=$value
 n8n_rabbit=$(keep n8n-secrets N8N_RABBITMQ_PASSWORD "$(random)")
 # Encrypts the blood types in donors_db (YAW-42). It must never change: they could not be read any more, so a given
 # key that differs from the one of the cluster stops here, before anything is written (YAW-245).
@@ -114,8 +206,26 @@ fi
 # Cold chain (ADR-049): TimescaleDB and the two MQTT accounts.
 timescale_admin=$(keep timescaledb-secrets POSTGRES_PASSWORD "$(random)")
 coldchain_db=$(keep timescaledb-secrets COLDCHAIN_DB_PASSWORD "$(random)")
-mqtt_ingestor=$(keep mosquitto-secrets MQTT_INGESTOR_PASSWORD "$(random)")
-mqtt_sensor=$(keep mosquitto-secrets MQTT_SENSOR_PASSWORD "$(random)")
+# Stable: the devices outside the cluster keep the password of the sensors, and the ingestor's goes with it.
+stable MQTT_INGESTOR_PASSWORD "$(keep mosquitto-secrets MQTT_INGESTOR_PASSWORD "")" random
+mqtt_ingestor=$value
+stable MQTT_SENSOR_PASSWORD "$(keep mosquitto-secrets MQTT_SENSOR_PASSWORD "")" random
+mqtt_sensor=$value
+
+# Directory (Samba AD). Stable: the restored Keycloak realm binds with SVC_KEYCLOAK, and the staff keep their passwords.
+samba=""
+if exists samba-ad-secrets; then
+  samba=$(samba_pack "$(keep samba-ad-secrets AD_ADMIN_PASSWORD "")" "$(keep samba-ad-secrets SVC_KEYCLOAK "")" \
+    "$(keep samba-ad-secrets passwords.env "")")
+fi
+stable samba-ad-secrets "$samba" samba_new
+samba=$value
+if ! exists samba-ad-secrets; then # read here, before the first Secret is created: a parameter that is not complete stops
+  ad_admin=$(printf '%s' "$samba" | samba_field AD_ADMIN_PASSWORD) && ad_svc=$(printf '%s' "$samba" | samba_field SVC_KEYCLOAK) &&
+    ad_passwords=$(printf '%s' "$samba" | samba_field passwords.env) ||
+    ssm_fail samba-ad-secrets "the stored value is not the JSON object with AD_ADMIN_PASSWORD, SVC_KEYCLOAK and passwords.env"
+fi
+unset samba value
 
 create postgres-secrets POSTGRES_USER yawar_admin POSTGRES_PASSWORD "$pg_admin" \
   DONORS_DB_NAME donors_db DONORS_DB_USER donors_app DONORS_DB_PASSWORD "$donors_db" \
@@ -132,18 +242,7 @@ create grafana-secrets GF_SECURITY_ADMIN_USER admin GF_SECURITY_ADMIN_PASSWORD "
 # own, because grafana-secrets of an existing cluster is never changed.
 create coldchain-grafana-secrets COLDCHAIN_GRAFANA_DB_PASSWORD "$(random)"
 
-if exists samba-ad-secrets; then
-  echo "secret samba-ad-secrets: kept"
-else
-  svc=$(ad_password)
-  passwords="SVC_KEYCLOAK=$svc"
-  while IFS=';' read -r user _; do
-    case $user in '' | \#*) continue ;; esac
-    key=${user//./_}
-    passwords+=$'\n'"${key^^}=$(ad_password)"
-  done <"$users_csv"
-  create samba-ad-secrets AD_ADMIN_PASSWORD "$(ad_password)" SVC_KEYCLOAK "$svc" passwords.env "$passwords"$'\n'
-fi
+create samba-ad-secrets AD_ADMIN_PASSWORD "${ad_admin:-}" SVC_KEYCLOAK "${ad_svc:-}" passwords.env "${ad_passwords:-}"$'\n'
 
 create config-server-secrets CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" \
   CONFIG_ADMIN_USER config-admin CONFIG_ADMIN_PASSWORD "$config_admin" CONFIG_GIT_TOKEN "${CONFIG_GIT_TOKEN:-}" \

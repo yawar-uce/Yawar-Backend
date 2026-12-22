@@ -48,7 +48,8 @@ for name in CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N
   value=$(printf '%s' "$input" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""), end="")' "$name")
   export "$name=$value"
 done
-"$SRC_DIR/deploy/helm/yawar/create-secrets.sh" "$ENVIRONMENT" "$NS"
+# SECRETS_STORE=ssm (YAW-355): the stable secrets come back from SSM when the environment was destroyed and recreated.
+SECRETS_STORE=ssm "$SRC_DIR/deploy/helm/yawar/create-secrets.sh" "$ENVIRONMENT" "$NS"
 if [ -n "${RDS_ADDRESS:-}" ]; then rds_refresh_master_secret; fi # the master login for the Job rds-bootstrap
 unset input CONFIG_GIT_TOKEN SMTP_USER SMTP_PASSWORD SMTP_FROM N8N_ADMIN_EMAIL N8N_OWNER_EMAIL N8N_OWNER_PASSWORD DONORS_BLOOD_TYPE_KEY DONORS_KEYCLOAK_CLIENT_SECRET
 
