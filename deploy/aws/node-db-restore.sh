@@ -11,9 +11,12 @@
 #
 # The directory of Samba AD comes back too when the backup has it (YAW-359): its data volume is replaced while Keycloak is
 # stopped, so that Keycloak starts on the accounts it knows (same object ids, passwords and groups). A backup without it
-# leaves the directory of the environment alone and warns that the staff get new ids in Keycloak.
+# leaves the directory of the environment alone. If that directory does not hold the staff accounts of the Keycloak of
+# the backup (the environment was created again), the restore stops before anything changes: Keycloak could not list its
+# users. RESET_STAFF_ACCOUNTS=1 restores it anyway and removes those accounts from Keycloak before the realm is applied.
 #
 # Env: ONLY ("" | tls), PUBLIC_URL (the public address; without it the host of the Ingress of the cluster is used),
+#      RESET_STAFF_ACCOUNTS ("" | 1),
 #      ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster). With rds the databases and their owner roles must already exist
 #      (the Job rds-bootstrap of the chart) and the restore runs in a Pod inside the cluster against the RDS endpoint.
@@ -140,6 +143,9 @@ fi
 # The directory, if the backup has it. Checked here, before anything is touched.
 ad_copy=$work/data/directory
 restore_directory=no
+reset_staff=no
+staff_total=0
+staff_missing=0
 if [ -f "$ad_copy/samba.tar" ]; then
   ad_present || {
     echo "the backup holds the directory, but this environment has no Samba AD (StatefulSet $AD_STS): deploy it first;" \
@@ -150,10 +156,33 @@ if [ -f "$ad_copy/samba.tar" ]; then
     { echo "the backup does not list the accounts of its directory; nothing was changed" >&2; exit 1; }
   restore_directory=yes
 elif ad_present; then
-  echo "WARNING: this backup has no directory (made before YAW-359): the directory of this environment stays as it is. If it" \
-    "is the one the backup was taken with, nothing changes. If the environment was created again since, Keycloak holds" \
-    "the staff accounts with the ids of the old directory: remove them from Keycloak (User federation > yawar-ad > Remove" \
-    "imported users) and deploy again; the staff then get new ids in Keycloak at their next sign-in" >&2
+  # Keycloak knows a staff account by its directory object id. The ones its dump holds must be in this directory.
+  if [ -f "$work/data/db/keycloak.dump" ]; then
+    kc_dump_staff_ids <"$work/data/db/keycloak.dump" >"$work/staff-ids" ||
+      { echo "the staff accounts of the Keycloak of the backup could not be read; nothing was changed" >&2; exit 1; }
+    ad_live_ids >"$work/directory-ids" ||
+      { echo "the accounts of the directory of this environment (pod $AD_POD) could not be read; nothing was changed" >&2; exit 1; }
+    staff_total=$(grep -c . "$work/staff-ids" || true)
+    staff_missing=$(grep -cvxFf "$work/directory-ids" "$work/staff-ids" || true)
+  fi
+  if [ "$staff_missing" -gt 0 ] && [ "${RESET_STAFF_ACCOUNTS:-}" != 1 ]; then
+    echo "this backup has no directory (made before YAW-359) and $staff_missing of the $staff_total staff accounts of its" \
+      "Keycloak are not in the directory of this environment (it was created again since): Keycloak could not list its" \
+      "users and the realm could not be applied. Nothing was changed. Either restore a backup that holds the directory" \
+      "(make one, with this version, in the environment those accounts belong to), or run the restore again with" \
+      "RESET_STAFF_ACCOUNTS=1: the $staff_total staff accounts are removed from Keycloak and created again, with new" \
+      "ids, at their next sign-in; what refers to their old ids no longer matches them" >&2
+    exit 1
+  fi
+  if [ "$staff_missing" -gt 0 ]; then
+    reset_staff=yes
+    echo "WARNING: this backup has no directory (made before YAW-359) and $staff_missing of the $staff_total staff accounts" \
+      "of its Keycloak are not in the directory of this environment: RESET_STAFF_ACCOUNTS=1, they are removed from" \
+      "Keycloak before the realm is applied" >&2
+  else
+    echo "this backup has no directory (made before YAW-359): the directory of this environment stays as it is; it holds the" \
+      "$staff_total staff accounts of the Keycloak of the backup, so no account changes"
+  fi
 fi
 
 restore_tls # every check passed; before any service is stopped
@@ -234,6 +263,17 @@ done
 # secrets of the cluster it was taken from. The Job of the deployment applies the realm file again with the Secrets of
 # this cluster (YAW-355), as a new Job: what the finished one carries (selector, controller labels, status) is dropped.
 if [ -n "${owners[keycloak]:-}" ]; then
+  # RESET_STAFF_ACCOUNTS=1, and the directory is not the one of the backup: Keycloak cannot list users until the accounts
+  # it imported from the old directory are gone, so they go before the realm is applied.
+  if [ "$reset_staff" = yes ]; then
+    kc_remove_imported_users "yawar-$ENVIRONMENT" || {
+      echo "the staff accounts of the old directory could not be removed from Keycloak (User federation > yawar-ad > Remove" \
+        "imported users does the same); run the restore again" >&2
+      exit 1
+    }
+    echo "staff accounts removed from Keycloak: $staff_total (RESET_STAFF_ACCOUNTS=1); they are created again, with new ids, at" \
+      "their next sign-in"
+  fi
   kubectl -n "$NS" get job keycloak-config --ignore-not-found -o json >"$work/job.json"
   if [ -s "$work/job.json" ]; then
     python3 -I -c 'import json, sys

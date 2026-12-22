@@ -73,7 +73,7 @@ db-backup: ## Download an encrypted backup of the ENV databases to backups/ (ask
 
 .PHONY: db-restore
 db-restore: ## REPLACE the ENV databases with the backup FILE=backups/<file>
-	@ENV=$(ENV) FILE=$(FILE) DB_MODE=$(DB_MODE) .github/scripts/db-restore.sh
+	@ENV=$(ENV) FILE=$(FILE) DB_MODE=$(DB_MODE) RESET_STAFF_ACCOUNTS=$(RESET_STAFF_ACCOUNTS) .github/scripts/db-restore.sh
 
 .PHONY: blood-key-export
 blood-key-export: ## Copy the blood type key of the ENV cluster into its GitHub secret (once)

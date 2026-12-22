@@ -7,6 +7,8 @@
 # account and the environment already deployed with its DONORS_BLOOD_TYPE_KEY.
 #      ONLY=tls restores only the TLS certificate of the public host (YAW-358; no database is touched) and PUBLIC_URL
 #      tells its host when the environment has no Ingress yet.
+#      RESET_STAFF_ACCOUNTS=1 (YAW-359): only for a backup without the directory restored into an environment created
+#      again; the staff accounts of the old directory are removed from Keycloak. Without it that restore is refused.
 set -euo pipefail
 # shellcheck source=.github/scripts/db-common.sh
 . "$(dirname "$0")/db-common.sh"
@@ -49,7 +51,7 @@ aws s3 cp --only-show-errors "$file" "s3://$bucket/$object"
 put_passphrase "$parameter"
 "$repo_root/deploy/aws/ssm-run.sh" "$instance" "$repo_root/deploy/aws/node-db-restore.sh" \
   "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" "DB_MODE=$DB_MODE" \
-  "ONLY=${ONLY:-}" "PUBLIC_URL=${PUBLIC_URL:-}"
+  "ONLY=${ONLY:-}" "PUBLIC_URL=${PUBLIC_URL:-}" "RESET_STAFF_ACCOUNTS=${RESET_STAFF_ACCOUNTS:-}"
 [ "${ONLY:-}" != tls ] || exit 0
 
 echo "Restore finished. Deploy again so Keycloak gets the addresses of this account:"

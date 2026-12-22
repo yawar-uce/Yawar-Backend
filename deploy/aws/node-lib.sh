@@ -254,7 +254,13 @@ json.dump(pod, sys.stdout)' "$AD_TOOLS_POD" "$AD_DATA" "data-$AD_POD" >"$manifes
   ad_tools_up=yes
   kubectl -n "$NS" create -f "$manifest" >/dev/null || { rm -f "$manifest"; return 1; }
   rm -f "$manifest"
-  kubectl -n "$NS" wait --for=condition=Ready "pod/$AD_TOOLS_POD" --timeout=5m >/dev/null
+  if ! kubectl -n "$NS" wait --for=condition=Ready "pod/$AD_TOOLS_POD" --timeout="${AD_TOOLS_TIMEOUT:-5m}" >/dev/null 2>&1; then
+    # It must run on the node that holds the volume of Samba AD; the cluster says why it does not.
+    echo "directory: the helper Pod $AD_TOOLS_POD was not running after ${AD_TOOLS_TIMEOUT:-5m}:" \
+      "$(kubectl -n "$NS" get pod "$AD_TOOLS_POD" --ignore-not-found \
+        -o 'jsonpath={.status.conditions[?(@.type=="PodScheduled")].message} {.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null | cut -c1-300)" >&2
+    return 1
+  fi
 }
 
 ad_tools_stop() {
@@ -309,6 +315,47 @@ ad_replace() {
   ad_tools_stop
   ad_start || return 1
   echo "directory restored: ${digest%% *} accounts (ids match)"
+}
+
+# The object ids of the accounts of the running directory, one per line in lower case.
+ad_live_ids() {
+  local list
+  list=$(kubectl -n "$NS" exec -i "$AD_POD" -c samba-ad -- bash -c \
+    "ldbsearch -H $AD_DATA/private/sam.ldb '(&(objectCategory=person)(objectClass=user))' objectGUID 2>/dev/null" </dev/null |
+    sed -n 's/^objectGUID: //p' | tr 'A-Z' 'a-z') || return 1
+  [ -n "$list" ] || return 1
+  printf '%s\n' "$list"
+}
+
+# The directory object ids that Keycloak holds, from a dump of its database on stdin: the attribute LDAP_ID of every user
+# imported from the directory, one per line in lower case. Nothing else of the dump is printed.
+kc_dump_staff_ids() {
+  pg_exec 'pg_restore --data-only -t user_attribute -f -' |
+    awk -F'\t' '/^COPY .*user_attribute \(.*\) FROM stdin;$/ {
+        header = $0; sub(/^COPY [^(]*\(/, "", header); sub(/\) FROM stdin;$/, "", header)
+        n = split(header, columns, ", "); name = 0; value = 0
+        for (i = 1; i <= n; i++) { if (columns[i] == "name") name = i; if (columns[i] == "value") value = i }
+        copying = 1; next }
+      copying && $0 == "\\." { copying = 0; next }
+      copying && name && value && $name == "LDAP_ID" { print tolower($value) }'
+}
+
+# kc_remove_imported_users <realm>: removes from Keycloak the users imported from the directory (provider yawar-ad), with
+# its admin CLI inside its pod and the administrator of its Secret. They are imported again at their next sign-in, with
+# new Keycloak ids. Nothing is printed.
+kc_remove_imported_users() {
+  # shellcheck disable=SC2016 # expanded inside the container
+  kubectl -n "$NS" exec -i deployment/keycloak -c keycloak -- bash -c '
+    set -e
+    config=$(mktemp)
+    trap "rm -f \"$config\"" EXIT
+    export KC_CLI_PASSWORD=$KC_BOOTSTRAP_ADMIN_PASSWORD
+    kcadm() { /opt/keycloak/bin/kcadm.sh "$@" --config "$config"; }
+    kcadm config credentials --server "http://localhost:${KC_HTTP_PORT:-8080}${KC_HTTP_RELATIVE_PATH:-}" --realm master \
+      --user "$KC_BOOTSTRAP_ADMIN_USERNAME" >/dev/null 2>&1
+    provider=$(kcadm get components -r "$1" -q name=yawar-ad --fields id --format csv --noquotes 2>/dev/null | head -n1)
+    [ -n "$provider" ]
+    kcadm create "user-storage/$provider/remove-imported-users" -r "$1" >/dev/null 2>&1' _ "$1" </dev/null
 }
 
 # A bind over LDAPS as the account of Keycloak (svc.keycloak), inside the pod of Samba AD; its password on stdin.
