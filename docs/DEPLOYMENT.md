@@ -201,6 +201,33 @@ the cold-chain database (made before this, or where the cold chain does not run)
 Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
 also need `DONORS_BLOOD_TYPE_KEY` of the environment.
 
+### Backups kept in the bucket (YAW-360)
+
+The shutdown of an environment needs a backup that nobody types a passphrase for and nobody downloads:
+
+```bash
+gh secret set BACKUP_PASSPHRASE --env qa --repo yawar-uce/Yawar-Backend   # once per environment; asked, never shown
+BACKUP_PASSPHRASE=... make db-backup ENV=qa STORE=bucket                  # what the workflow runs
+make db-restore ENV=qa FILE=latest                                        # the latest one of the bucket
+```
+
+- **Where.** The private downloads bucket of the account (`yawar-<env>-downloads-<account>`, made by
+  `bootstrap-downloads.sh`, not by Terraform: `terraform destroy` does not touch it), as
+  `backups/<env>/<env>-<UTC time>.tar.gpg` with `<name>.sha256` next to it. Encrypted on the node, as always.
+- **Passphrase.** The GitHub environment secret `BACKUP_PASSPHRASE` (at least 12 characters). Keep a copy outside
+  GitHub: a secret cannot be read back, and without it no kept backup can be opened. With `STORE=bucket` nothing is
+  asked; without the variable it stops.
+- **Verified before it counts.** The object is read back from the bucket and its SHA-256 compared with the one the node
+  computed. If they differ, or it cannot be read, it is removed and the command fails.
+- **The latest 5** (`BACKUP_KEEP`). Older ones are removed only after the new one is in the bucket and verified, never
+  before; a backup that fails removes nothing. Only objects named like a backup of that environment are counted or
+  removed.
+- **`FILE=latest`** takes the backup with the latest UTC time in its name (not the last one uploaded). The node checks
+  its SHA-256 before opening it and stops, with nothing changed, if it does not match or there is no `.sha256`. The
+  backup stays in the bucket. Exit status 3 means that the bucket holds no backup of the environment.
+- **`make db-backup ENV=qa`** without `STORE` works as before: typed passphrase, file in `backups/` on the PC, nothing
+  left in the bucket. Use it before a change of AWS account: the bucket belongs to the account and is lost with it.
+
 ## Change of AWS account
 Everything that must survive: the databases (a backup) and `DONORS_BLOOD_TYPE_KEY` (already in the GitHub
 environment, see [Blood type key](#blood-type-key)). Run it from WSL or Linux, example for qa:
