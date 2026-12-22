@@ -111,6 +111,36 @@ for app in "${!replicas[@]}"; do
   echo "started $app"
 done
 
+# The restored realm is the one of the backup: it carries the bind password of the directory (SVC_KEYCLOAK) and the client
+# secrets of the cluster it was taken from. The Job of the deployment applies the realm file again with the Secrets of
+# this cluster (YAW-355), as a new Job: what the finished one carries (selector, controller labels, status) is dropped.
+if [ -n "${owners[keycloak]:-}" ]; then
+  kubectl -n "$NS" get job keycloak-config --ignore-not-found -o json >"$work/job.json"
+  if [ -s "$work/job.json" ]; then
+    python3 -I -c 'import json, sys
+job = json.load(open(sys.argv[1], encoding="utf-8"))
+generated = lambda key: key in ("controller-uid", "job-name") or key.startswith("batch.kubernetes.io/")
+clean = lambda labels: {key: value for key, value in (labels or {}).items() if not generated(key)}
+spec = job["spec"]
+spec.pop("selector", None)
+template = spec["template"]
+template["metadata"] = {"labels": clean(template.get("metadata", {}).get("labels"))}
+json.dump({"apiVersion": "batch/v1", "kind": "Job",
+           "metadata": {"name": job["metadata"]["name"], "labels": clean(job["metadata"].get("labels"))},
+           "spec": spec}, open(sys.argv[2], "w", encoding="utf-8"))' "$work/job.json" "$work/realm-job.json"
+    kubectl -n "$NS" replace --force -f "$work/realm-job.json" >/dev/null
+    kubectl -n "$NS" wait --for=condition=complete job/keycloak-config --timeout=15m >/dev/null || {
+      echo "the realm could not be applied again after the restore, so Keycloak may still hold the directory bind password" \
+        "and the client secrets of the backup: see kubectl -n $NS logs job/keycloak-config, then run the restore again" >&2
+      exit 1
+    }
+    echo "keycloak: realm applied again with the Secrets of this cluster (directory bind password, client secrets)"
+  else
+    echo "WARNING: this cluster has no Job keycloak-config, so the realm was not applied again: deploy the environment again" \
+      "to set the directory bind password and the client secrets of this cluster" >&2
+  fi
+fi
+
 if [ -s "$work/data/n8n-workflows.json" ] && [ -n "$(kubectl -n "$NS" get pod n8n-0 --ignore-not-found -o name)" ]; then
   kubectl -n "$NS" exec -i n8n-0 -c n8n -- sh -c \
     'cat >/tmp/yawar-workflows.json && n8n import:workflow --input=/tmp/yawar-workflows.json >/dev/null 2>&1; s=$?; rm -f /tmp/yawar-workflows.json; exit $s' \
