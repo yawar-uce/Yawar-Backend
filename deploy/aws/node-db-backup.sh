@@ -32,7 +32,9 @@ databases=$(pg 'psql -U "$POSTGRES_USER" -d postgres -tAc "select datname from p
 : >"$work/data/rows.tsv"
 for db in $databases; do
   [[ $db =~ ^[a-z0-9_]+$ ]] || { echo "unexpected database name" >&2; exit 1; }
-  pg "pg_dump -U \"\$POSTGRES_USER\" -Fc $db" </dev/null >"$work/data/db/$db.dump"
+  # A failed dump ends the backup here: nothing is encrypted or uploaded, and the EXIT trap removes what was written.
+  pg "pg_dump -U \"\$POSTGRES_USER\" -Fc $db" </dev/null >"$work/data/db/$db.dump" ||
+    { echo "database $db could not be dumped: no backup was made" >&2; exit 1; }
   # Rows of each table counted in the dump itself, so they match it exactly although the services keep running.
   pg 'pg_restore --data-only -f -' <"$work/data/db/$db.dump" |
     awk -v db="$db" '/^COPY .* FROM stdin;$/ { table = $2; n = 0; copying = 1; next }
@@ -74,7 +76,7 @@ order by 1 \gexec
 commit;
 SQL
     grep -v '|[0-9]*$' "$work/ts-counts" | tail -5 >&2 || true # messages only, never rows
-    echo "the cold-chain database could not be dumped" >&2
+    echo "database $TS_DB (cold chain) could not be dumped: no backup was made" >&2
     exit 1
   fi
   [ -s "$work/data/timescale/$TS_DB.dump" ] || { echo "the dump of the cold-chain database is empty" >&2; exit 1; }

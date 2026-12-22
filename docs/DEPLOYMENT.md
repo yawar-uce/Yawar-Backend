@@ -122,8 +122,24 @@ keeps running; the dump and the row counts are taken in one snapshot, and a hype
 stops ms-cold-chain, recreates the database and runs `timescaledb_pre_restore()`, `pg_restore` and
 `timescaledb_post_restore()`, then compares the row counts. TimescaleDB restores a dump only into **the same version**
 of the extension: the backup records it (the log says `database coldchain_db (TimescaleDB <version>)`), and a restore
-into another version stops before anything changes and names both. So change `timescaledb.image` of the chart only
-after a backup made with the new image exists, or restore with the commit the backup was taken from. A backup without
+into another version stops before anything changes and names both. The version is pinned exactly
+(`timescaledb.image: timescale/timescaledb:<x.y.z>-pg16` in `values.yaml`, the same tag in `deploy/local/compose.yaml`
+and in the integration tests of ms-cold-chain; `test-db-backup.sh` fails if they differ or the tag can move).
+
+**Upgrading TimescaleDB**, in this order, so that there is always a backup that the running version can restore:
+
+1. If the environment was destroyed, deploy the commit that still has the **old** image and restore the latest backup
+   on it (`make db-restore`). Never restore an old backup on the new image.
+2. Change the image tag (chart, compose and the three integration tests) and deploy. The data volume is kept, and the
+   new image only brings the new library: the database still runs the old version of the extension.
+3. Upgrade the extension, as the first command of a new session:
+   `kubectl -n yawar-<env> exec -it timescaledb-0 -- psql -X -U postgres -d coldchain_db -c 'ALTER EXTENSION timescaledb UPDATE;'`
+   and check it with `-c '\dx timescaledb'`.
+4. Take a new backup at once (`make db-backup`): its log must name the new version. From here on the older backups
+   restore only with the old image.
+
+A dump that fails (any database of PostgreSQL, or the cold chain) fails the whole backup: it says which database,
+uploads nothing and leaves no partial object in the bucket. A backup without
 the cold-chain database (made before this, or where the cold chain does not run) still restores and leaves
 `coldchain_db` as it is; a backup with it is refused, before anything changes, where there is no TimescaleDB.
 Keep the passphrase and the file: **without the passphrase the backup cannot be read**, and the blood types inside it
