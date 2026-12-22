@@ -16,15 +16,17 @@ variable "ecr_repositories" {
   default = ["config-server", "discovery-service", "api-gateway", "ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "coldchain-simulator", "samba-ad", "web"]
 }
 
-# One-time migration (docs/DEPLOYMENT.md): the resources that ../production created are adopted, not created again, so
-# the addresses and the images stay. Empty in a new account: everything is created.
+# What already exists in the account is adopted, not created again, so the addresses and the images stay: the
+# resources that ../production created (the one-time migration, docs/DEPLOYMENT.md) or the ones of a lost state.
+# deploy.yml fills both variables on every deployment (.github/scripts/persistent-stack.sh); an import of what the
+# state holds does nothing. Empty in a new account: everything is created.
 variable "import_eip_allocation_ids" {
   type        = map(string)
   default     = {}
   description = "Existing Elastic IPs to adopt: key of local.elastic_ips => allocation id, e.g. { \"public-0\" = \"eipalloc-0abc...\", \"public-1\" = \"eipalloc-0def...\" }."
   validation {
-    condition     = alltrue([for key, id in var.import_eip_allocation_ids : contains(["public-0", "public-1"], key)])
-    error_message = "production has two Elastic IPs to adopt: public-0 and public-1 (the load balancer zones). The one of the bastion is new."
+    condition     = alltrue([for key, id in var.import_eip_allocation_ids : contains(keys(local.elastic_ips), key)])
+    error_message = "production has three Elastic IPs: public-0 and public-1 (the load balancer zones) and bastion."
   }
   validation {
     condition     = alltrue([for key, id in var.import_eip_allocation_ids : can(regex("^eipalloc-[0-9a-f]+$", id))])
@@ -35,11 +37,7 @@ variable "import_eip_allocation_ids" {
 variable "import_ecr_repositories" {
   type        = set(string)
   default     = []
-  description = "Names (without yawar/) of the repositories that already exist in the account, to adopt with their lifecycle policy."
-  validation {
-    condition     = length(setsubtract(var.import_ecr_repositories, var.ecr_repositories)) == 0
-    error_message = "import_ecr_repositories may only name repositories of ecr_repositories."
-  }
+  description = "Names (without yawar/) of the repositories that already exist in the account. The ones of ecr_repositories are adopted; any other is ignored."
 }
 
 locals {
@@ -95,15 +93,10 @@ import {
   id       = each.value
 }
 
+# The lifecycle policy is not imported: applying it over the one that exists overwrites it with the same rules.
 import {
-  for_each = var.import_ecr_repositories
+  for_each = setintersection(var.import_ecr_repositories, var.ecr_repositories)
   to       = aws_ecr_repository.this[each.value]
-  id       = "yawar/${each.value}"
-}
-
-import {
-  for_each = var.import_ecr_repositories
-  to       = aws_ecr_lifecycle_policy.this[each.value]
   id       = "yawar/${each.value}"
 }
 

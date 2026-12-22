@@ -177,6 +177,9 @@ jobs:
             cases+=("test $d::terraform -chdir=$d init -backend=false -input=false >/dev/null && terraform -chdir=$d test")
           done
           cases+=("lambda stop_instances::cd infra/terraform/envs/production/lambda && python3 -B -m unittest -q test_stop_instances")
+          # YAW-350: with Terraform installed (the step above), the state of the mocked roots is checked too, not skipped.
+          cases+=("the root destroyed between sessions owns nothing that must survive::REQUIRE_TERRAFORM=1 .github/scripts/test-terraform-stacks.sh")
+          cases+=("the deployment finds the imports of the persistent root and applies it first::.github/scripts/test-persistent-stack.sh")
           .github/scripts/junit-cases.sh terraform reports/terraform.xml "${cases[@]}"
 
       # ---------- local stack ----------

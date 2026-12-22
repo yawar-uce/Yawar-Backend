@@ -176,6 +176,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-terraform-stacks.sh
 
+      - name: The deployment finds the imports of the persistent Terraform root and applies it first (fake AWS)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-persistent-stack.sh
+
       - name: Secret scan with gitleaks
         if: ${{ env.RUN == 'true' }}
         env:

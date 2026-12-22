@@ -144,7 +144,9 @@ check "deploy.yml looks the imports up before it applies the persistent root" be
 check "deploy.yml applies the persistent root before the root of the environment" before 'persistent apply -input=false -auto-approve' 'tf apply -input=false -auto-approve'
 check "deploy.yml checks the persistent state before it applies the root of the environment" before 'persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"' 'tf apply -input=false -auto-approve'
 check "deploy.yml applies the root of the environment after that check" before 'persistent apply -input=false -auto-approve' 'persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"'
-check "deploy.yml never destroys" lacks "destroy" "$deploy"
+# Comments may say the word; no command of the workflow may.
+no_destroy_command() { ! grep -vE '^[[:space:]]*#' "$1" | grep -qE '(^|[^[:alnum:]_-])destroy([^[:alnum:]_-]|$)'; }
+check "deploy.yml never runs a destroy" no_destroy_command "$deploy"
 
 if [ "$failures" -ne 0 ]; then echo "$failures check(s) failed"; exit 1; fi
 echo "all checks passed"

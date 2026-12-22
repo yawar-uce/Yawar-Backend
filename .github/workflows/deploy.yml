@@ -170,7 +170,28 @@ jobs:
       - name: Install Terraform
         run: .github/scripts/install-terraform.sh
 
-      # Creates what is missing and starts instances that the lab (or the nightly stop) stopped.
+      # YAW-350: two Terraform states per environment. The persistent root owns what survives "terraform destroy" of the
+      # environment (its Elastic IPs and the ECR repositories) and is applied first; nothing here ever destroys it. What
+      # already exists in the account is found and imported, so the addresses and the images are adopted, never created
+      # twice (an import of what the state holds does nothing). IMPORT_EIP_ALLOCATION_IDS and IMPORT_ECR_REPOSITORIES
+      # (variables of the GitHub environment, JSON) are only an override of that lookup.
+      - name: Apply the persistent stack
+        env:
+          TF_VAR_region: ${{ env.AWS_REGION }}
+          TF_VAR_import_eip_allocation_ids: ${{ vars.IMPORT_EIP_ALLOCATION_IDS }}
+          TF_VAR_import_ecr_repositories: ${{ vars.IMPORT_ECR_REPOSITORIES }}
+          TF_IN_AUTOMATION: "true"
+        run: |
+          bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
+          imports=$(.github/scripts/persistent-stack.sh imports "$ENVIRONMENT")
+          echo "$imports"
+          while IFS= read -r line; do export "${line?}"; done <<<"$imports"
+          persistent() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT-persistent" "$@"; }
+          persistent init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
+          persistent apply -input=false -auto-approve
+
+      # Creates what is missing and starts instances that the lab (or the nightly stop) stopped. This root is the
+      # ephemeral one: it reads the Elastic IPs of the persistent root, so it is never applied before that one has a state.
       - name: Apply the infrastructure
         id: infra
         env:
@@ -184,6 +205,7 @@ jobs:
           TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh "$ENVIRONMENT")
           export TF_VAR_downloads_bucket
           tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
+          .github/scripts/persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"
           tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
           tf apply -input=false -auto-approve
           for name in public_url public_ip public_ips control_plane_instance_id ecr_registry node_roles; do
