@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Tests of make db-backup and make db-restore (YAW-245): a real PostgreSQL 16 in Docker plays the cluster; aws and kubectl are fakes that
-# run the node script here and keep the "bucket" and the "parameters" in a temporary directory.
+# run the node script here and keep the "bucket" and the "parameters" in a temporary directory. A real TimescaleDB (the
+# image of the chart) plays the pod timescaledb-0 with the cold-chain database: hypertable, compressed chunks and a
+# continuous aggregate (YAW-357).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
-export FAKE=$work PG_CONTAINER=yawar-db-test-$$
-trap 'docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+export FAKE=$work PG_CONTAINER=yawar-db-test-$$ TS_CONTAINER=yawar-ts-test-$$
+trap 'docker rm -f "$PG_CONTAINER" "$TS_CONTAINER" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/s3" "$work/ssm" "$work/out"
 failures=0
 
@@ -24,11 +26,14 @@ cat >"$work/bin/kubectl" <<'EOF'
 case "$1 $2" in
   "exec -i")
     if [ "$3" = n8n-0 ]; then cat >"$FAKE/n8n-imported"; exit 0; fi
+    container=$PG_CONTAINER
+    if [ "$3" = timescaledb-0 ]; then container=$TS_CONTAINER; fi
     while [ "$1" != -- ]; do shift; done
     shift
-    exec docker exec -i "$PG_CONTAINER" "$@" ;;
+    exec docker exec -i "$container" "$@" ;;
   "exec n8n-0") echo '[{"name":"demo workflow"}]' ;;
-  "get pod") echo pod/n8n-0 ;;
+  # NO_COLDCHAIN: an environment deployed without the cold chain (no pod timescaledb-0).
+  "get pod") if [ "$3" != timescaledb-0 ]; then echo pod/n8n-0; elif [ -z "${NO_COLDCHAIN:-}" ]; then echo pod/timescaledb-0; fi ;;
   "get secret")
     case "$*" in *ms-donors-secrets*) printf yes ;; *USERNAME*) printf admin ;; *) printf 'keycloak-admin-secret' ;; esac ;;
   "get deployment") printf 1 ;;
@@ -121,11 +126,47 @@ insert into donor values (1, '\x0102'), (2, null), (3, '\x0304');
 SQL
 echo "create table user_entity (id int, username text); insert into user_entity values (1, 'secret-username');" | sql keycloak
 
+# The cold-chain database, as ms-cold-chain makes it: a hypertable with compressed chunks and a continuous aggregate.
+ts_image=$(sed -n 's/^  image: \(timescale\/timescaledb:[^ ]*\).*/\1/p' "$root/deploy/helm/yawar/values.yaml")
+"$root/.github/scripts/retry.sh" 5 15 docker pull --quiet "$ts_image" >/dev/null
+docker run -d --name "$TS_CONTAINER" -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$(openssl rand -hex 12)" \
+  -e POSTGRES_DB=coldchain_db -e TS_TUNE_MEMORY=384MB -e TS_TUNE_NUM_CPUS=1 "$ts_image" >/dev/null
+# Over TCP, as the probe of the chart: the temporary server of the first start does not listen there.
+for _ in $(seq 1 90); do
+  docker exec "$TS_CONTAINER" pg_isready -q -h 127.0.0.1 -U postgres -d coldchain_db && break
+  sleep 1
+done
+ts_sql() { docker exec -i "$TS_CONTAINER" psql -q -v ON_ERROR_STOP=1 -U "${TS_USER:-coldchain_app}" -d coldchain_db -tA; }
+TS_USER=postgres ts_sql <<'SQL'
+create role coldchain_app login;
+alter database coldchain_db owner to coldchain_app;
+alter schema public owner to coldchain_app;
+SQL
+ts_sql >/dev/null <<'SQL'
+set client_min_messages = error; -- so few rows compress badly, and TimescaleDB says so
+create table fridge (id text primary key, name text);
+insert into fridge values ('f1', 'secret-fridge'), ('f2', 'other');
+create table reading (ts timestamptz not null, sensor_id text not null, temp double precision);
+select create_hypertable('reading', by_range('ts', interval '1 day'));
+alter table reading set (timescaledb.compress, timescaledb.compress_segmentby = 'sensor_id', timescaledb.compress_orderby = 'ts DESC');
+insert into reading select t, 'f1', 4.0 from generate_series(now() - interval '5 days', now(), interval '15 minutes') t;
+select compress_chunk(c) from show_chunks('reading', older_than => interval '3 days') c;
+create materialized view reading_5min with (timescaledb.continuous) as
+  select time_bucket('5 minutes', ts) as bucket, sensor_id, avg(temp) as temp from reading group by 1, 2 with no data;
+call refresh_continuous_aggregate('reading_5min', null, null);
+SQL
+readings() { echo 'select count(*) from reading' | ts_sql; }
+readings_at_backup=$(readings)
+
 passphrase="test-passphrase-$(openssl rand -hex 6)"
 backup() { # [extra env]
   env BACKUP_PASSPHRASE="$passphrase" BACKUP_DIR="$work/out" ENV=qa SRC_DIR="$root" POLL_S=0 PATH="$work/bin:$PATH" \
     "$@" "$root/.github/scripts/db-backup.sh" >"$work/log" 2>&1
 }
+
+# A backup as it was before YAW-357 (and as an environment without the cold chain still makes it): no cold-chain database.
+check "an environment without the cold chain backs up as before" backup NO_COLDCHAIN=1 BACKUP_DIR="$work/old"
+old_file=$(find "$work/old" -name 'qa-*.tar.gpg')
 
 check "make db-backup succeeds" backup
 file=$(find "$work/out" -name 'qa-*.tar.gpg')
@@ -139,12 +180,20 @@ check "... and the file is encrypted" bash -c '! grep -qa -e secret-username -e 
 check "... leaves nothing in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
 check "... nor in the parameter store" test ! -e "$work/ssm/value"
 check "... and reports the rows of each database" contains "database donors_db: 1 tables, 3 rows" "$work/log"
+check "... the cold-chain one too, with its TimescaleDB version" bash -c \
+  'grep -q "^database coldchain_db (TimescaleDB [0-9.]*): 2 tables, $2 rows$" "$1"' _ "$work/log" "$((readings_at_backup + 2))"
+check "... without its data" lacks secret-fridge "$work/log"
+check "... which is encrypted too" bash -c '! grep -qa secret-fridge "$1"' _ "$file"
 
 mkdir -p "$work/opened" "$work/gnupg" && chmod 700 "$work/gnupg"
 GNUPGHOME=$work/gnupg gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" |
   tar -C "$work/opened" -xf -
 check "the archive holds both databases" bash -c 'test -s "$1/db/donors_db.dump" && test -s "$1/db/keycloak.dump"' _ "$work/opened"
 check "... the rows of each table" grep -qP 'donors_db\tpublic.donor\t3' "$work/opened/rows.tsv"
+check "... the cold-chain database" test -s "$work/opened/timescale/coldchain_db.dump"
+check "... the TimescaleDB version it needs" grep -qx "$(echo "select extversion from pg_extension where extname = 'timescaledb'" | ts_sql)" "$work/opened/timescale/version"
+check "... the rows of the hypertable as a whole, not of its chunks" grep -qP "coldchain_db\tpublic.reading\t$readings_at_backup\$" "$work/opened/rows.tsv"
+check "... and no internal table of TimescaleDB" bash -c '! grep -q "_timescaledb_" "$1"' _ "$work/opened/rows.tsv"
 check "... the n8n workflows" contains "demo workflow" "$work/opened/n8n-workflows.json"
 check "... and the Keycloak administrator" contains keycloak-admin-secret "$work/opened/keycloak-admin-password"
 echo "create database restored;" | sql postgres
@@ -162,6 +211,13 @@ SQL
 sql keycloak <<'SQL'
 delete from user_entity;
 SQL
+# The cold chain kept working after the backup: readings lost, a new fridge, a table of a newer migration.
+ts_sql <<'SQL'
+delete from reading where ts > now() - interval '1 day';
+insert into fridge values ('f3', 'added-later');
+create table newer_coldchain_migration (id int);
+SQL
+readings_changed=$(readings)
 echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
 echo '{"message":"blood type key check: 2 stored values readable"}' >"$work/donors-log"
 restore() { # [VAR=value...]
@@ -181,6 +237,21 @@ check "... which says why" contains "wrong passphrase" "$work/log"
 cp "$file" "$work/damaged" && cp "$file.sha256" "$work/damaged.sha256" && echo x >>"$work/damaged"
 check "... or with a damaged file" refused FILE="$work/damaged"
 check "... and nothing changed" test "$(donors)" = 1
+check "... in the cold chain either" test "$(readings)" = "$readings_changed"
+# A backup of another TimescaleDB version cannot be restored here: it stops before anything changes.
+mkdir -p "$work/tampered/timescale" "$work/gnupg2" && chmod 700 "$work/gnupg2"
+GNUPGHOME=$work/gnupg2 gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$file" 3<<<"$passphrase" |
+  tar -C "$work/tampered" -xf -
+echo 9.9.9 >"$work/tampered/timescale/version"
+tar -C "$work/tampered" -cf - . | GNUPGHOME=$work/gnupg2 gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+  --symmetric --cipher-algo AES256 --output "$work/other-version.tar.gpg" 3<<<"$passphrase"
+(cd "$work" && sha256sum other-version.tar.gpg >other-version.tar.gpg.sha256)
+check "a backup of another TimescaleDB version is refused" refused FILE="$work/other-version.tar.gpg"
+check "... saying which one it needs" contains "TimescaleDB 9.9.9" "$work/log"
+check "... and nothing changed" bash -c '[ "$1" = 1 ] && [ "$2" = "$3" ]' _ "$(donors)" "$(readings)" "$readings_changed"
+check "a backup with the cold chain is refused where there is no TimescaleDB" refused NO_COLDCHAIN=1
+check "... saying so" contains "no TimescaleDB" "$work/log"
+check "... and nothing changed" test "$(donors)" = 1
 
 check "make db-restore succeeds" restore
 check "... brings the rows back" test "$(donors)" = 3
@@ -188,6 +259,18 @@ check "... removes what the backup did not have" test "$(echo "select to_regclas
 check "... leaves the tables to the owner of the database" test \
   "$(echo "select tableowner from pg_tables where tablename = 'donor'" | sql donors_db)" = donors_app
 check "... restores Keycloak" test "$(echo 'select username from user_entity' | sql keycloak)" = secret-username
+check "... brings the readings of the cold chain back" test "$(readings)" = "$readings_at_backup"
+check "... and its other tables" test "$(echo 'select count(*) from fridge' | ts_sql)" = 2
+check "... removes what the backup did not have" test "$(echo "select to_regclass('newer_coldchain_migration') is null" | ts_sql)" = t
+check "... reading is still a hypertable" test "$(echo "select count(*) from timescaledb_information.hypertables where hypertable_name = 'reading'" | ts_sql)" = 1
+check "... with its compressed chunks" test "$(echo "select count(*) > 0 from timescaledb_information.chunks where hypertable_name = 'reading' and is_compressed" | ts_sql)" = t
+check "... and the continuous aggregate has its rows" test "$(echo 'select count(*) > 0 from reading_5min' | ts_sql)" = t
+check "... owned by the role of ms-cold-chain" test "$(echo "select tableowner from pg_tables where tablename = 'reading'" | ts_sql)" = coldchain_app
+check "... which can write readings again (the restore mode is off)" bash -c 'echo "insert into reading values (now() + interval '"'"'3 days'"'"', '"'"'f1'"'"', 1.0)" | docker exec -i "$TS_CONTAINER" psql -q -v ON_ERROR_STOP=1 -U coldchain_app -d coldchain_db'
+check "... reports the cold-chain database" contains "database coldchain_db restored" "$work/log"
+check "... stops ms-cold-chain while its database is replaced and starts it again" bash -c \
+  'grep -q "scale ms-cold-chain --replicas=0" "$1" && grep -q "scale ms-cold-chain --replicas=1" "$1"' _ "$work/actions"
+check "... printing none of its data" lacks secret-fridge "$work/log"
 check "... stops the writers and starts them again" bash -c \
   'grep -q "scale ms-donors --replicas=0" "$1" && grep -q "scale keycloak --replicas=1" "$1"' _ "$work/actions"
 check "... puts the Keycloak password of the backup in the Secret" contains keycloak-admin-secret "$work/patched"
@@ -204,6 +287,13 @@ check "... reports the blood type key check" contains "2 stored values readable"
 check "... prints no data nor secrets" bash -c '! grep -q -e secret-username -e keycloak-admin-secret -e "$2" "$1"' _ "$work/log" "$passphrase"
 check "... leaves nothing in the bucket" bash -c '[ -z "$(find "$1" -type f)" ]' _ "$work/s3"
 check "running it again is safe" restore
+check "... for the cold chain too" test "$(readings)" = "$readings_at_backup"
+# A backup made before YAW-357 has no cold-chain database: it still restores and leaves that database alone.
+echo "insert into fridge values ('f9', 'kept')" | ts_sql
+check "a backup made before this change still restores" restore FILE="$old_file"
+check "... saying that it has no cold-chain database" contains "no cold-chain database" "$work/log"
+check "... leaving the cold chain as it is" test "$(echo 'select count(*) from fridge' | ts_sql)" = 3
+check "... and ms-cold-chain running" lacks "ms-cold-chain" "$work/actions"
 check "a realm that cannot be applied again fails the restore" refused REALM_JOB_FAILS=1
 check "... saying where to look" contains "keycloak-config" "$work/log"
 check "a cluster without the Job of the realm restores, with a warning" restore NO_REALM_JOB=1
