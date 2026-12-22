@@ -386,6 +386,9 @@ pr_files() { "${gh[@]}" api "repos/${GITHUB_REPOSITORY:?}/pulls/${1:?usage: $0 p
 #   docs/openapi, docs/asyncapi    contracts (lint)
 #   infra/terraform                terraform (fmt, validate, terraform test)
 #   deploy/local, deploy/kind      local stack, kind (smoke tests)
+#   deploy/aws                     kind and ad: the node scripts restore the TLS certificate of a backup against a real
+#                                  cert-manager (make kind-tls-test) and its directory against a real Samba AD and
+#                                  Keycloak (make ad-backup-test)
 #   deploy/local, deploy/keycloak  e2e and load (k6) too: they are the stack and the realm both suites run on, so the part
 #                                  that carries them shows the four kinds of tests (unit, functional, e2e, load)
 #   api-gateway, config-server,
@@ -413,12 +416,12 @@ test_plan() {
   if has '^docs/(openapi|asyncapi)/'; then jobs+=("$(json contracts contracts)"); fi
   if has '^infra/terraform/'; then jobs+=("$(json terraform terraform)"); fi
   if has '^deploy/local/'; then jobs+=("$(json local 'local stack')"); fi
-  if has '^deploy/kind/'; then jobs+=("$(json kind kind)"); fi
+  if has '^deploy/(kind|aws)/'; then jobs+=("$(json kind kind)"); fi
   if has '^(api-gateway|config-server|discovery-service|ms-donors|ms-appointments|e2e-tests|deploy/local|deploy/keycloak)/'; then jobs+=("$(json e2e e2e)"); fi
   if has '^(api-gateway|ms-donors|ms-appointments|load-tests|deploy/local|deploy/keycloak)/'; then jobs+=("$(json load 'load (k6)' "$mods")"); fi
   if has '^(ms-cold-chain|coldchain-simulator)/'; then jobs+=("$(json coldchain 'cold chain')"); fi
   if has '^deploy/n8n/'; then jobs+=("$(json n8n n8n)"); fi
-  if has '^deploy/ad/'; then jobs+=("$(json ad ad)"); fi
+  if has '^deploy/(ad|aws)/'; then jobs+=("$(json ad ad)"); fi
   if has '^deploy/helm/'; then jobs+=("$(json helm helm)"); fi
   if has '^deploy/keycloak/'; then jobs+=("$(json keycloak keycloak)"); fi
   [ ${#jobs[@]} -gt 0 ] || jobs+=("$(json none 'no tests apply')")
@@ -450,7 +453,7 @@ not_applicable() { # <unit|functional|contracts|e2e|load>  (files on stdin)
   elif has '^yawar-platform/'; then echo "library, it serves no traffic"
   elif has '^(ms-cold-chain|coldchain-simulator)/'; then echo "run by the cold chain job, on its own stack (see the other checks)"
   elif has '^\.github/'; then echo "CI code, it serves no traffic (its shell tests are the unit and functional ones)"
-  elif has '^deploy/(helm|keycloak|n8n|ad|local|kind)/'; then echo "deployment code, checked against the real service (see the other checks)"
+  elif has '^deploy/(helm|keycloak|n8n|ad|local|kind|aws)/'; then echo "deployment code, checked against the real service (see the other checks)"
   elif has '^(docs|load-tests)/'; then echo "documentation and load profiles, no code of this kind"
   else echo "no code of this kind in this part"; fi
 }

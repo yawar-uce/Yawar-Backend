@@ -18,10 +18,14 @@
 #                                                     (make kind-tls-test, YAW-358) must run: deploy/aws/, deploy/helm/,
 #                                                     deploy/kind/, the backup and restore scripts and their test, the
 #                                                     retry helper and the file that pins the cert-manager version
+#        changed-modules.sh --directory-restore <base> [head] "true" when the test of the restored directory (make
+#                                                     ad-backup-test, YAW-359) must run: deploy/ad/, deploy/aws/,
+#                                                     deploy/keycloak/, the compose file (its image versions), the chart
+#                                                     templates of Samba AD and Keycloak, and the retry helper
 # An empty, all-zero or unknown <base> (first push, force push, new branch) means "everything changed".
 set -euo pipefail
 
-mode=${1:?usage: $0 --maven|--images|--stack|--coldchain|--tls-restore <base> [head]}
+mode=${1:?usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore <base> [head]}
 base=${2:-}
 head=${3:-HEAD}
 cd "$(git rev-parse --show-toplevel)"
@@ -107,6 +111,14 @@ case $mode in
       echo false
     fi
     ;;
-  *) echo "usage: $0 --maven|--images|--stack|--coldchain|--tls-restore <base> [head]" >&2; exit 2 ;;
+  --directory-restore)
+    # The test starts a real Samba AD three times and a real Keycloak: minutes, only spent when what it exercises changed.
+    if touched '^(deploy/ad/|deploy/aws/|deploy/keycloak/|deploy/local/compose\.yaml$|deploy/helm/yawar/templates/(samba-ad|keycloak)\.yaml$|\.github/scripts/retry\.sh$)'; then
+      echo true
+    else
+      echo false
+    fi
+    ;;
+  *) echo "usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore <base> [head]" >&2; exit 2 ;;
 esac
 exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"

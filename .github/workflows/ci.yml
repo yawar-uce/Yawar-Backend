@@ -231,6 +231,45 @@ jobs:
           ignore-unfixed: true
           skip-dirs: '**/target'
 
+  # The directory of a backup put back into a recreated environment (YAW-359), with a real Samba AD and a real Keycloak
+  # in Docker: a job of its own because it takes minutes. Only when what it covers changed (changed-modules.sh
+  # --directory-restore); a pull request to qa runs it always, like every other test.
+  directory:
+    name: directory backup
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUN: ${{ needs.scope.outputs.release_part != 'true' }}
+    steps:
+      - name: Nothing to run
+        if: ${{ env.RUN != 'true' }}
+        run: |
+          echo '### directory backup: nothing to run in the merge of a part of the promotion to production (release-ci.yml tested it in its pull request); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: ${{ env.RUN == 'true' }}
+        with:
+          fetch-depth: 0
+
+      - name: Staff keep their ids, passwords and Keycloak users after a backup and a restore of the directory
+        if: ${{ env.RUN == 'true' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = qa ]; then
+            needed=true
+          else
+            needed=$(.github/scripts/changed-modules.sh --directory-restore "$BASE")
+          fi
+          if [ "$needed" = true ]; then
+            make ad-backup-test
+          else
+            echo "directory test: not run, this change touches nothing it covers (deploy/ad, deploy/aws, deploy/keycloak, the chart templates of Samba AD and Keycloak)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   # Infrastructure code (YAW-219): format, validation and tests with a mocked AWS provider. Nothing is applied here.
   terraform:
     name: terraform
@@ -464,11 +503,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Gate: the required status check `ci` (rulesets). It passes only when security, unit and functional all passed;
+  # Gate: the required status check `ci` (rulesets). It passes only when security, unit, functional and directory all passed;
   # `if: always()` makes it report a failure instead of being skipped when one of them fails (a skipped required check
   # would count as passed). `e2e` and `load` are not part of the gate of a normal run (it only waits for them).
   ci:
-    needs: [scope, security, unit, functional, terraform, contracts, e2e, load]
+    needs: [scope, security, unit, functional, directory, terraform, contracts, e2e, load]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -482,6 +521,7 @@ jobs:
           SECURITY: ${{ needs.security.result }}
           UNIT: ${{ needs.unit.result }}
           FUNCTIONAL: ${{ needs.functional.result }}
+          DIRECTORY: ${{ needs.directory.result }}
           E2E: ${{ needs.e2e.result }}
           LOAD: ${{ needs.load.result }}
         run: |
@@ -498,9 +538,10 @@ jobs:
             echo "| security (gitleaks, Trivy) | ${SECURITY} |"
             echo "| unit (UT) | ${UNIT} |"
             echo "| functional (FT, coverage gate) | ${FUNCTIONAL} |"
+            echo "| directory backup (real Samba AD and Keycloak, when its code changed) | ${DIRECTORY} |"
           } >> "$GITHUB_STEP_SUMMARY"
-          for result in "$SECURITY" "$UNIT" "$FUNCTIONAL"; do
-            [ "$result" = success ] || { echo "A required job did not succeed (security=$SECURITY unit=$UNIT functional=$FUNCTIONAL)"; exit 1; }
+          for result in "$SECURITY" "$UNIT" "$FUNCTIONAL" "$DIRECTORY"; do
+            [ "$result" = success ] || { echo "A required job did not succeed (security=$SECURITY unit=$UNIT functional=$FUNCTIONAL directory=$DIRECTORY)"; exit 1; }
           done
 
   # E2E (YAW-47): the real stack from docker compose (profile platform: config-server, Eureka, API Gateway, ms-donors, ms-appointments

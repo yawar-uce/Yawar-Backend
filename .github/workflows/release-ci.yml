@@ -377,7 +377,8 @@ jobs:
         run: |
           .github/scripts/junit-cases.sh ad reports/ad-seed.xml \
             "seed the staff users::make ad-seed" \
-            "simple bind over LDAPS of the 10 users (test-binds.sh)::make ad-test"
+            "simple bind over LDAPS of the 10 users (test-binds.sh)::make ad-test" \
+            "the directory of a backup put back into a recreated environment: same ids, passwords and Keycloak users::make ad-backup-test"
 
       # The lab CA is trusted by Keycloak when it starts, so Keycloak restarts after `make ad-cert`; then the realm is
       # imported again with the AD provider on (bind password of svc.keycloak from the seed, masked, never printed).

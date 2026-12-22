@@ -200,6 +200,9 @@ within "... and a pull request to qa runs it whatever changed" '[ "$BASE_REF" = 
 within "... says so when it does not run" "directory test: not run" "$directory_job"
 within "... and is never skipped as a job: its steps are" "RUN: \${{ needs.scope.outputs.release_part != 'true' }}" "$directory_job"
 eq "... it is the only place where ci.yml runs it" 1 "$(grep -c "make ad-backup-test" "$ci")"
+gate=$(awk '/^  ci:/{on=1; print; next} on&&/^  [a-z0-9-]+:$/{on=0} on' "$ci")
+within "... and the gate of ci.yml requires it" 'for result in "$SECURITY" "$UNIT" "$FUNCTIONAL" "$DIRECTORY"' "$gate"
+within "... reading its result" 'DIRECTORY: ${{ needs.directory.result }}' "$gate"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "Image reuse checks passed."
