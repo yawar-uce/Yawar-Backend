@@ -192,6 +192,25 @@ jobs:
             echo "kind TLS test: not run, this change touches nothing it covers (deploy/aws, deploy/helm, deploy/kind, the backup and restore scripts)." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Only when what it covers changed (changed-modules.sh --brokers); a pull request to qa runs it always.
+      - name: The drain before a shutdown reads a real RabbitMQ and a real Kafka (Docker)
+        if: ${{ env.RUN == 'true' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = qa ]; then
+            needed=true
+          else
+            needed=$(.github/scripts/changed-modules.sh --brokers "$BASE")
+          fi
+          if [ "$needed" = true ]; then
+            make quiesce-test
+          else
+            echo "drain test against real brokers: not run, this change touches nothing it covers (node-quiesce.sh, its test, node-lib.sh, the compose file)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: RDS mode of backup and restore, master login refresh, restore prompt (fake kubectl and aws)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-rds-mode.sh

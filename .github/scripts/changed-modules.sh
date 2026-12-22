@@ -18,6 +18,9 @@
 #                                                     (make kind-tls-test, YAW-358) must run: deploy/aws/, deploy/helm/,
 #                                                     deploy/kind/, the backup and restore scripts and their test, the
 #                                                     retry helper and the file that pins the cert-manager version
+#        changed-modules.sh --brokers <base> [head]   "true" when the drain test against real brokers (make quiesce-test,
+#                                                     YAW-363) must run: node-quiesce.sh, its test, node-lib.sh, the
+#                                                     compose file (the broker images) and the retry helper
 #        changed-modules.sh --directory-restore <base> [head] "true" when the test of the restored directory (make
 #                                                     ad-backup-test, YAW-359) must run: deploy/ad/, deploy/aws/,
 #                                                     deploy/keycloak/, the compose file (its image versions), the chart
@@ -25,7 +28,7 @@
 # An empty, all-zero or unknown <base> (first push, force push, new branch) means "everything changed".
 set -euo pipefail
 
-mode=${1:?usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore <base> [head]}
+mode=${1:?usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore|--brokers <base> [head]}
 base=${2:-}
 head=${3:-HEAD}
 cd "$(git rev-parse --show-toplevel)"
@@ -119,6 +122,13 @@ case $mode in
       echo false
     fi
     ;;
-  *) echo "usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore <base> [head]" >&2; exit 2 ;;
+  --brokers)
+    if touched '^(deploy/aws/(node-quiesce|quiesce-brokers-test|node-lib)\.sh$|deploy/local/compose\.yaml$|\.github/scripts/retry\.sh$)'; then
+      echo true
+    else
+      echo false
+    fi
+    ;;
+  *) echo "usage: $0 --maven|--images|--stack|--coldchain|--tls-restore|--directory-restore|--brokers <base> [head]" >&2; exit 2 ;;
 esac
 exit 0 # the answer is the output: a status other than 0 means an error, never "nothing changed"

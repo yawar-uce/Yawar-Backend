@@ -117,7 +117,7 @@ has "a service that qa turns on is listed" ms-appointments "$("$scripts/build-im
 rm deploy/helm/yawar/values-qa.yaml
 
 # --- 4. status 0 in every mode, with or without changes ---
-for mode in --maven --images --stack --coldchain --tls-restore --directory-restore; do
+for mode in --maven --images --stack --coldchain --tls-restore --directory-restore --brokers; do
   eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
   eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
 done
@@ -203,6 +203,25 @@ eq "... it is the only place where ci.yml runs it" 1 "$(grep -c "make ad-backup-
 gate=$(awk '/^  ci:/{on=1; print; next} on&&/^  [a-z0-9-]+:$/{on=0} on' "$ci")
 within "... and the gate of ci.yml requires it" 'for result in "$SECURITY" "$UNIT" "$FUNCTIONAL" "$DIRECTORY"' "$gate"
 within "... reading its result" 'DIRECTORY: ${{ needs.directory.result }}' "$gate"
+
+# --- 7. the drain test against real brokers (YAW-363) runs only when what it covers changed ---
+brokers() { "$scripts/changed-modules.sh" --brokers "$@"; }
+for f in deploy/aws/node-quiesce.sh deploy/aws/quiesce-brokers-test.sh deploy/aws/node-lib.sh deploy/local/compose.yaml; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --brokers is true when $f changed" true "$(brokers HEAD~1 HEAD)"
+done
+for f in ms-donors/OneMore.java deploy/aws/node-db-backup.sh deploy/helm/yawar/values.yaml .github/workflows/environment-down.yml; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --brokers is false when only $f changed" false "$(brokers HEAD~1 HEAD)"
+done
+eq "changed-modules --brokers is true when the base is unknown" true "$(brokers "" HEAD)"
+within "ci.yml asks the filter before the drain test against real brokers" 'changed-modules.sh --brokers "$BASE"' "$(cat "$ci")"
+eq "... and runs it in one place" 1 "$(grep -c "make quiesce-test" "$ci")"
+eq "release-ci.yml runs it with the node scripts (the kind job)" 1 "$(grep -c "::make quiesce-test" "$scripts/../workflows/release-ci.yml")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "Image reuse checks passed."

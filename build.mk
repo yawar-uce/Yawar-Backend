@@ -67,6 +67,10 @@ _verify:
 aws-secrets: ## Copy the AWS lab credentials to the GitHub environment ENV and deploy it (DEPLOY=0: credentials only)
 	@.github/scripts/aws-secrets.sh
 
+.PHONY: quiesce-test
+quiesce-test: ## The drain before a shutdown against a real RabbitMQ and a real Kafka (Docker)
+	@bash deploy/aws/quiesce-brokers-test.sh
+
 .PHONY: db-backup
 db-backup: ## Download an encrypted backup of the ENV databases to backups/ (asks for a passphrase); STORE=bucket keeps it in the bucket
 	@ENV=$(ENV) DB_MODE=$(DB_MODE) STORE=$(STORE) .github/scripts/db-backup.sh
