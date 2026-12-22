@@ -110,7 +110,7 @@ jobs:
     name: lint and security
     needs: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       RUN: ${{ needs.scope.outputs.release_part != 'true' }}
     steps:
@@ -171,6 +171,10 @@ jobs:
       - name: Database backup and restore (real PostgreSQL, fake AWS)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-backup.sh
+
+      - name: cert-manager accepts the TLS certificate of a backup and requests no new one (kind, real cert-manager)
+        if: ${{ env.RUN == 'true' }}
+        run: make kind-tls-test
 
       - name: RDS mode of backup and restore, master login refresh, restore prompt (fake kubectl and aws)
         if: ${{ env.RUN == 'true' }}

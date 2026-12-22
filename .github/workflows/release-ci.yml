@@ -201,7 +201,8 @@ jobs:
         run: |
           .github/scripts/junit-cases.sh kind reports/kind.xml \
             "cluster and registry come up::make kind-up" \
-            "nodes ready, namespaces, push and pull through localhost:5001::make kind-smoke"
+            "nodes ready, namespaces, push and pull through localhost:5001::make kind-smoke" \
+            "cert-manager accepts the TLS certificate of a backup and requests no new one::make kind-tls-test"
 
       # ---------- helm ----------
       - name: Helm lint and templates (qa, production and kind values), and the platform deployment arguments
