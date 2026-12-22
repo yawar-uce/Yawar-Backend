@@ -117,7 +117,7 @@ has "a service that qa turns on is listed" ms-appointments "$("$scripts/build-im
 rm deploy/helm/yawar/values-qa.yaml
 
 # --- 4. status 0 in every mode, with or without changes ---
-for mode in --maven --images --stack --coldchain --tls-restore; do
+for mode in --maven --images --stack --coldchain --tls-restore --directory-restore; do
   eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
   eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
 done
@@ -172,6 +172,34 @@ within "... and a pull request to qa runs it whatever changed" '[ "$BASE_REF" = 
 eq "... it is the only way ci.yml runs it" 1 "$(grep -c "make kind-tls-test" "$ci")"
 within "... and says so when it does not run" "kind TLS test: not run" "$lint_job"
 within "the promotion to production always runs it" "::make kind-tls-test" "$(cat "$scripts/../workflows/release-ci.yml")"
+
+# --- 6. the test of the restored directory (YAW-359: real Samba AD and Keycloak) runs only when what it covers changed ---
+directory() { "$scripts/changed-modules.sh" --directory-restore "$@"; }
+for f in deploy/ad/seed-users.sh deploy/ad/backup-restore-test.sh deploy/aws/node-lib.sh deploy/aws/node-db-restore.sh \
+  deploy/keycloak/import.sh deploy/keycloak/realms/yawar-dev.yaml deploy/local/compose.yaml \
+  deploy/helm/yawar/templates/samba-ad.yaml deploy/helm/yawar/templates/keycloak.yaml .github/scripts/retry.sh; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --directory-restore is true when $f changed" true "$(directory HEAD~1 HEAD)"
+done
+for f in ms-donors/OneMore.java docs/DEPLOYMENT.md deploy/kind/kind.mk deploy/helm/yawar/values.yaml deploy/local/.env.example \
+  .github/workflows/deploy.yml .github/scripts/db-backup.sh; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --directory-restore is false when only $f changed" false "$(directory HEAD~1 HEAD)"
+done
+eq "changed-modules --directory-restore is true when the base is unknown" true "$(directory "" HEAD)"
+
+# ci.yml: a job of its own (the test takes minutes), which asks the filter; a pull request to qa runs it always.
+directory_job=$(awk '/^  directory:/{on=1; print; next} on&&/^  [a-z-]+:$/{on=0} on' "$ci")
+within "ci.yml has a job for the directory test" "name: directory backup" "$directory_job"
+within "... which asks the filter" 'changed-modules.sh --directory-restore "$BASE"' "$directory_job"
+within "... and a pull request to qa runs it whatever changed" '[ "$BASE_REF" = qa ]' "$directory_job"
+within "... says so when it does not run" "directory test: not run" "$directory_job"
+within "... and is never skipped as a job: its steps are" "RUN: \${{ needs.scope.outputs.release_part != 'true' }}" "$directory_job"
+eq "... it is the only place where ci.yml runs it" 1 "$(grep -c "make ad-backup-test" "$ci")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "Image reuse checks passed."

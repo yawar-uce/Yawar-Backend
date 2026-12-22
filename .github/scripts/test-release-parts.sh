@@ -199,6 +199,8 @@ eq "a part with the two files that test it also runs the shell tests" "unit,func
 eq "deploy/n8n: n8n" "n8n" "$(kinds deploy/n8n/check.mjs)"
 eq "deploy/ad: ad" "ad" "$(kinds deploy/ad/test-binds.sh)"
 eq "deploy/helm: helm" "helm" "$(kinds deploy/helm/yawar/Chart.yaml)"
+# The node scripts (backup and restore among them) are checked against a real cert-manager and a real directory.
+eq "deploy/aws: kind (TLS certificate of a backup) and ad (directory of a backup)" "kind,ad" "$(kinds deploy/aws/node-lib.sh)"
 eq "deploy/keycloak: e2e and load with that realm, and its checks" "e2e,load,keycloak" "$(kinds deploy/keycloak/test_realm.py)"
 eq "a module and the CI: its jobs with the modules and the shell tests" "unit,functional,e2e,load:ms-donors:true" \
   "$(kinds ms-donors/pom.xml .github/ci.yml):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].modules'):$(plan ms-donors/pom.xml .github/ci.yml | jq -r '.[0].scripts')"
@@ -424,6 +426,8 @@ count() { grep -cF -- "$1" || true; } # lines that contain the text, 0 when none
 ci_yml=$workflows/ci.yml
 rel=$workflows/release-ci.yml
 eq "ci.yml does not test the pull requests to production" "1" "$(count 'branches: [dev, qa]' <"$ci_yml")"
+eq "release-ci.yml: the kind job restores the TLS certificate of a backup" "1" "$(count '::make kind-tls-test' <"$rel")"
+eq "release-ci.yml: the ad job puts the directory of a backup back" "1" "$(count '::make ad-backup-test' <"$rel")"
 eq "ci.yml has no leftover of the tests of a part" 0 "$(grep -cE 'test_part|part_jobs|part_modules|qa_sha|test-jobs|part-gate' "$ci_yml" || true)"
 eq "release-ci.yml tests the pull requests to production" "1" "$(count 'branches: [production]' <"$rel")"
 eq "release-ci.yml: the jobs come from the plan of the files of the pull request" "1 1" \
