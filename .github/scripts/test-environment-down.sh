@@ -36,6 +36,12 @@ set -euo pipefail
 [ "$1" = -n ] && shift 2
 case "$1" in
   get)
+    if [ "$3" = -o ]; then # the list of a kind
+      for file in "$FAKE/k8s/$2".*; do
+        case $file in *.saved | *'*') ;; *) echo "$2.apps/${file##*/"$2".}" ;; esac
+      done
+      exit 0
+    fi
     file=$FAKE/k8s/$2.$3
     [ -f "$file" ] || exit 0
     case "$*" in
@@ -50,6 +56,7 @@ case "$1" in
   scale) echo "scale $3 $4" >>"$FAKE/actions"; echo "${4#--replicas=}" >"$FAKE/k8s/$2.$3" ;;
   exec)
     case $2 in
+      n8n-0) echo "export n8n" >>"$FAKE/actions"; echo '[{"name":"donor notifications"}]' ;;
       statefulset/rabbitmq)
         [ -z "${RABBIT_DOWN:-}" ] || { echo "Error: unable to perform an operation on node" >&2; exit 69; }
         n=$(cat "$FAKE/asked" 2>/dev/null || echo 0)
@@ -72,6 +79,11 @@ cluster() { # a running environment: two replicas of the gateway, one of the web
   echo 1 >"$work/k8s/deployment.web"
   echo 1 >"$work/k8s/statefulset.mosquitto"
   echo 1 >"$work/k8s/statefulset.kafka"
+  echo 2 >"$work/k8s/deployment.ms-donors"
+  echo 1 >"$work/k8s/deployment.ms-cold-chain"
+  echo 1 >"$work/k8s/deployment.keycloak"
+  echo 1 >"$work/k8s/statefulset.n8n"
+  echo 1 >"$work/k8s/pod.n8n-0"
   printf 'donors.events\t0\nn8n.donor-registered\t0\n' >"$work/queues.1"
   cat >"$work/kafka" <<'OUT'
 
@@ -96,6 +108,8 @@ check "... the gateway, the web and the sensors have no replicas" bash -c '[ "$1
   "$(replicas deployment.api-gateway)" "$(replicas deployment.web)" "$(replicas statefulset.mosquitto)"
 check "... a way in that this environment does not have is skipped" lacks coldchain-simulator "$work/log"
 check "... no broker and no database is stopped" bash -c '! grep -q -e kafka -e rabbitmq -e postgres "$1"' _ "$work/actions"
+check "... and the services go on, to finish what is on its way" bash -c '[ "$1$2$3" = 211 ]' _ \
+  "$(replicas deployment.ms-donors)" "$(replicas deployment.ms-cold-chain)" "$(replicas statefulset.n8n)"
 check "... and it says that the brokers are drained" contains "drained" "$work/log"
 check "the services are started again with the replicas they had" quiesce start
 check "... two of the gateway, one of the others" bash -c '[ "$1$2$3" = 211 ]' _ \
@@ -150,6 +164,38 @@ printf 'donors.events\t0\ndonors.events.dlq\t3\n' >"$work/queues.1"
 check "messages in a dead-letter queue do not block the shutdown" quiesce stop
 check "... but it warns that they are not in the backup" contains "3 messages in dead-letter queues" "$work/log"
 check "an unknown action is refused" fails quiesce restart
+
+# --- after the drain and before the backup: the microservices and n8n stop too, and the brokers are asked once more
+cluster
+quiesce stop
+rm -f "$work/actions"
+asked_before=$(cat "$work/asked")
+check "the microservices and n8n are stopped after the drain" quiesce stop-services N8N_EXPORT_FILE="$work/n8n/workflows.json"
+check "... every microservice and n8n have no replicas" bash -c '[ "$1$2$3" = 000 ]' _ \
+  "$(replicas deployment.ms-donors)" "$(replicas deployment.ms-cold-chain)" "$(replicas statefulset.n8n)"
+check "... nothing else: no broker, no database, not Keycloak" bash -c '! grep -q -e kafka -e rabbitmq -e postgres -e keycloak "$1"' _ "$work/actions"
+check "... the workflows of n8n are exported for the backup before it stops" in_order "export n8n" "scale n8n --replicas=0"
+check "... into a file only root reads" bash -c 'grep -q "donor notifications" "$1" && [ "$(stat -c %a "$1")" = 600 ]' _ "$work/n8n/workflows.json"
+check "... and the brokers are asked once more" test "$(cat "$work/asked")" = "$((asked_before + 1))"
+check "... saying that they are still empty" contains "still empty" "$work/log"
+rm -f "$work/actions"
+check "everything is started again with the replicas it had" quiesce start
+check "... two of ms-donors and of the gateway, one of the others" bash -c '[ "$1$2$3$4$5" = 21121 ]' _ \
+  "$(replicas deployment.ms-donors)" "$(replicas deployment.ms-cold-chain)" "$(replicas statefulset.n8n)" \
+  "$(replicas deployment.api-gateway)" "$(replicas deployment.web)"
+check "... the services before the ways in" in_order "scale ms-donors --replicas=2" "scale api-gateway --replicas=2"
+
+# Work that arrived between the drain and the stop: nothing is backed up, everything goes on.
+cluster
+quiesce stop
+printf 'donors.events\t1\n' >"$work/queues.1"
+rm -f "$work/actions"
+check "a message that arrived after the drain fails the shutdown" fails quiesce stop-services N8N_EXPORT_FILE="$work/n8n/workflows.json"
+check "... saying which queue" contains "queue donors.events: 1 messages" "$work/log"
+check "... the services and the ways in are started again, with the replicas they had" bash -c '[ "$1$2$3$4" = 2112 ]' _ \
+  "$(replicas deployment.ms-donors)" "$(replicas deployment.ms-cold-chain)" "$(replicas statefulset.n8n)" "$(replicas deployment.api-gateway)"
+check "... after they were stopped" in_order "scale ms-donors --replicas=0" "scale ms-donors --replicas=2"
+check "... saying so" contains "started again" "$work/log"
 
 # --- the runner: the checks before anything is touched, and the backup in the bucket
 cat >"$work/bin/aws" <<'EOF'
@@ -273,7 +319,7 @@ check "environment-down.yml is started by hand, for qa or production" bash -c \
 check "... in the GitHub environment of the same name" contains 'environment: ${{ inputs.environment }}' "$workflow"
 check "... never together with a deployment of that environment" contains 'group: deploy-${{ inputs.environment }}' "$workflow"
 check "the steps come in order: checks, ways in closed and drain, backup, verification, destroy" sequence \
-  "environment-down.sh last-duration" "environment-down.sh preflight" "ACTION=stop" "STORE=bucket" \
+  "environment-down.sh last-duration" "environment-down.sh preflight" 'ACTION=stop"' 'ACTION=stop-services"' "STORE=bucket" \
   "environment-down.sh read-backup" "environment-down.sh verify" "plan -destroy" "check-plan environment" 'tf apply -input=false "$plan"'
 destroy=$(step "Destroy the root of the environment")
 check "the destroy step depends on the verification step" grep -qF "if: \${{ steps.verify.outputs.verified == 'true' }}" <<<"$destroy"

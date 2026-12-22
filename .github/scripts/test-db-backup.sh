@@ -69,7 +69,7 @@ case "$1 $2" in
   # NO_COLDCHAIN: an environment deployed without the cold chain (no pod timescaledb-0).
   "get pod")
     if [ "$3" = yawar-ad-tools ]; then echo "0/1 nodes are available: 1 node(s) had untolerated taint"
-    elif [ "$3" != timescaledb-0 ]; then echo pod/n8n-0
+    elif [ "$3" != timescaledb-0 ]; then [ -n "${NO_N8N:-}" ] || echo pod/n8n-0 # NO_N8N: n8n was stopped for the shutdown
     elif [ -z "${NO_COLDCHAIN:-}" ]; then echo pod/timescaledb-0; fi ;;
   # The Ingress of the chart and the Secret of its certificate (YAW-358); the Secrets of the cluster are files of $FAKE/cluster.
   "get ingress")
@@ -389,6 +389,16 @@ check "... which is the version the backup records" grep -qx "$ts_pinned" "$work
 check "... and the one of the local stack" grep -q "image: $ts_image\$" "$root/deploy/local/compose.yaml"
 check "... and of the integration tests of ms-cold-chain" bash -c \
   '! grep -rhoE "timescale/timescaledb:[^\"]*" "$1/ms-cold-chain/src/test" | grep -vqx "$2"' _ "$root" "$ts_image"
+
+# The shutdown stops n8n before the backup (YAW-364): its workflows were exported to a file of the node, which the backup takes.
+mkdir -p "$work/n8n-export" "$work/n8n-out"
+echo '[{"name":"exported before the stop"}]' >"$work/n8n-export/workflows.json"
+check "a backup with n8n stopped takes the workflows exported before" backup NO_N8N=1 N8N_EXPORT_FILE="$work/n8n-export/workflows.json" BACKUP_DIR="$work/n8n-out"
+check "... saying so" contains "n8n: workflows exported before it was stopped" "$work/log"
+check "... they are in the archive" bash -c 'GNUPGHOME=$(mktemp -d) gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$1"/qa-*.tar.gpg 3<<<"$2" | tar -xOf - ./n8n-workflows.json | grep -q "exported before the stop"' _ "$work/n8n-out" "$passphrase"
+check "... and the file is removed from the node" test ! -e "$work/n8n-export/workflows.json"
+check "with n8n stopped and nothing exported it says that there is nothing" backup NO_N8N=1 N8N_EXPORT_FILE="$work/n8n-export/none.json" BACKUP_DIR="$work/n8n-out"
+check "... (not running)" contains "n8n: not running in this environment" "$work/log"
 
 backup_fails() { ! backup "$@"; }
 # A dump that fails: the backup fails, uploads nothing and leaves no partial object or file.
