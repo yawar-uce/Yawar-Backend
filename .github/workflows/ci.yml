@@ -172,6 +172,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-rds-deploy-guard.sh
 
+      - name: The Terraform root that is destroyed between sessions owns nothing that must survive
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-terraform-stacks.sh
+
       - name: Secret scan with gitleaks
         if: ${{ env.RUN == 'true' }}
         env:
