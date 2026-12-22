@@ -155,17 +155,27 @@ case "$1 $2" in
       StandardOutputContent) cat "$FAKE/stdout" ;;
       StandardErrorContent) cat "$FAKE/stderr" ;;
     esac ;;
+  # What happens to the objects, in order, in $FAKE/s3-actions. CORRUPT_UPLOAD: a backup arrives damaged in the bucket.
   "s3 cp")
     shift 2
     [ "$1" = --only-show-errors ] && shift
-    case $1 in
-      s3://*) cp "$(object "$1")" "$2" ;;
-      *) mkdir -p "$(dirname "$(object "$2")")" && cp "$1" "$(object "$2")" ;;
+    case "$1 $2" in
+      "s3://"*" -") echo "read ${1#s3://*/}" >>"$FAKE/s3-actions"; cat "$(object "$1")" ;;
+      "- s3://"*) echo "upload ${2#s3://*/}" >>"$FAKE/s3-actions"; mkdir -p "$(dirname "$(object "$2")")" && cat >"$(object "$2")" ;;
+      "s3://"*) echo "read ${1#s3://*/}" >>"$FAKE/s3-actions"; cp "$(object "$1")" "$2" ;;
+      *)
+        echo "upload ${2#s3://*/}" >>"$FAKE/s3-actions"
+        mkdir -p "$(dirname "$(object "$2")")" && cp "$1" "$(object "$2")"
+        if [ -n "${CORRUPT_UPLOAD:-}" ]; then echo damaged >>"$(object "$2")"; fi ;;
     esac ;;
   "s3 presign") echo "file://$(object "$3")" ;;
+  "s3api list-objects-v2")
+    prefix=$(arg --prefix "$@")
+    keys=$(cd "$FAKE/s3" && find "$prefix" -type f 2>/dev/null | LC_ALL=C sort -r | paste -sd '\t' -)
+    echo "${keys:-None}" ;;
   "s3api list-object-versions")
     if [ -f "$FAKE/s3/$(arg --prefix "$@")" ]; then echo v1; else echo None; fi ;;
-  "s3api delete-object") rm -f "$FAKE/s3/$(arg --key "$@")" ;;
+  "s3api delete-object") echo "delete $(arg --key "$@")" >>"$FAKE/s3-actions"; rm -f "$FAKE/s3/$(arg --key "$@")" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -620,6 +630,83 @@ check "a cluster without the Job of the realm restores, with a warning" restore 
 check "... that says what to do" contains "deploy the environment again" "$work/log"
 echo 'blood type key check FAILED: 2 of 2 stored values unreadable' >"$work/donors-log"
 check "a key that cannot read the blood types fails the restore" refused
+
+# --- backups kept in the bucket (YAW-360): what the shutdown of an environment uses. Nothing is asked, nothing is
+# downloaded; the backup stays under backups/<env>/ with its SHA-256, and the latest 5 are kept.
+echo '{"message":"blood type key check: 2 stored values readable"}' >"$work/donors-log"
+kept_dir=$work/s3/backups/qa
+kept() { find "$kept_dir" -name 'qa-*.tar.gpg' 2>/dev/null | wc -l | tr -d ' '; }
+plant() { # <time of the name>: an older backup with its checksum
+  mkdir -p "$kept_dir"
+  echo "older backup $1" >"$kept_dir/qa-$1.tar.gpg"
+  (cd "$kept_dir" && sha256sum "qa-$1.tar.gpg" >"qa-$1.tar.gpg.sha256")
+}
+s3_order() { # <action>...: each among the actions on the bucket, after the one before
+  local last=0 line action
+  for action in "$@"; do
+    line=$(grep -n -- "$action" "$work/s3-actions" 2>/dev/null | cut -d: -f1 | awk -v last="$last" '$1 > last { print; exit }')
+    [ -n "$line" ] || return 1
+    last=$line
+  done
+}
+for n in 1 2 3 4 5 6; do plant "2020010${n}T000000Z"; done
+mkdir -p "$work/s3/backups/production"
+echo other >"$work/s3/backups/production/production-20200101T000000Z.tar.gpg"
+echo notes >"$kept_dir/notes.txt"
+# Nothing is removed before the new backup is in the bucket and verified.
+check "a kept backup that fails removes no older backup" backup_fails STORE=bucket FAIL_DUMP=postgres
+check "... (the six are there)" test "$(kept)" = 6
+check "an upload that does not match the checksum of the node fails the backup" backup_fails STORE=bucket CORRUPT_UPLOAD=1
+check "... saying so" contains "does not match the checksum of the node" "$work/log"
+check "... is not kept as a backup, and no older one is removed" bash -c '[ "$1" = 6 ] && [ -f "$2/qa-20200101T000000Z.tar.gpg" ]' _ "$(kept)" "$kept_dir"
+check "a kept backup needs BACKUP_PASSPHRASE: nothing is asked" backup_fails STORE=bucket BACKUP_PASSPHRASE=
+check "... and makes none" test "$(kept)" = 6
+check "an unknown STORE is refused" backup_fails STORE=tape
+rm -f "$work/s3-actions"
+check "make db-backup STORE=bucket succeeds" backup STORE=bucket BACKUP_DIR="$work/none"
+newest=$(find "$kept_dir" -name 'qa-*.tar.gpg' ! -name 'qa-2020*' | LC_ALL=C sort | tail -n1)
+newest_name=$(basename "${newest:-missing}")
+check "... keeps the backup under backups/<env>/, named after the environment and the UTC time" bash -c \
+  '[[ $1 =~ ^qa-[0-9]{8}T[0-9]{6}Z\.tar\.gpg$ ]]' _ "$newest_name"
+check "... with its SHA-256 next to it" bash -c 'cd "$1" && sha256sum --quiet -c "$2.sha256"' _ "$kept_dir" "$newest_name"
+check "... which is the one it reports" contains "SHA256 $(sha256sum "${newest:-/dev/null}" | cut -d' ' -f1)" "$work/log"
+check "... says where it is" contains "Backup kept: s3://yawar-qa-downloads-123456789012/backups/qa/$newest_name" "$work/log"
+check "... downloads nothing" test ! -e "$work/none"
+check "... is encrypted" bash -c '! grep -qa -e secret-username -e keycloak-admin-secret "$1"' _ "${newest:-/dev/null}"
+check "... keeps the latest 5" test "$(kept)" = 5
+check "... removing the oldest ones with their checksums" bash -c '[ -z "$(find "$1" -name "qa-2020010[12]T*")" ]' _ "$kept_dir"
+check "... only after the new one was uploaded and read back" s3_order "upload backups/qa/$newest_name" \
+  "read backups/qa/$newest_name" "delete backups/qa/qa-20200101T000000Z.tar.gpg"
+check "... touches nothing else in the bucket" bash -c 'test -f "$1/notes.txt" && test -f "$2"' _ "$kept_dir" \
+  "$work/s3/backups/production/production-20200101T000000Z.tar.gpg"
+check "... leaves no passphrase in the parameter store" test ! -e "$work/ssm/value"
+check "... nor in the log" lacks "$passphrase" "$work/log"
+
+# The latest one is the one with the latest UTC time in its name, whatever was written last.
+plant 20190101T000000Z
+echo "delete from donor where id = 3" | sql donors_db
+check "the latest backup of the bucket can be restored" restore FILE=latest
+check "... the latest by the time of its name" contains "backups/qa/$newest_name" "$work/log"
+check "... brings the rows back" test "$(donors)" = 3
+check "... and stays in the bucket, with the others" bash -c 'test -f "$1" && [ "$2" = 6 ]' _ "${newest:-missing}" "$(kept)"
+echo "delete from donor where id = 3" | sql donors_db
+cp "$newest.sha256" "$work/sidecar"
+echo "$(printf '0%.0s' $(seq 64))  $newest_name" >"$newest.sha256"
+check "a latest backup that does not match its SHA-256 is refused" refused FILE=latest
+check "... saying so" contains "does not match its SHA-256" "$work/log"
+check "... before anything changes" bash -c '[ "$1" = 2 ] && [ ! -e "$2" ]' _ "$(donors)" "$work/actions"
+rm -f "$newest.sha256"
+check "... and so is one without its SHA-256" refused FILE=latest
+check "... saying so" contains "has no SHA-256" "$work/log"
+check "... before anything changes" bash -c '[ "$1" = 2 ] && [ ! -e "$2" ]' _ "$(donors)" "$work/actions"
+cp "$work/sidecar" "$newest.sha256"
+mv "$kept_dir" "$work/kept-aside"
+status=0
+restore FILE=latest || status=$?
+check "without a backup in the bucket nothing is restored, with a status of its own (3)" test "$status" = 3
+check "... saying so" contains "no backup of qa" "$work/log"
+mv "$work/kept-aside" "$kept_dir"
+check "a file of the PC still restores, as before" restore
 
 if [ "$failures" -ne 0 ]; then
   cat "$work/log"
