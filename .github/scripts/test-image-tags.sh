@@ -117,7 +117,7 @@ has "a service that qa turns on is listed" ms-appointments "$("$scripts/build-im
 rm deploy/helm/yawar/values-qa.yaml
 
 # --- 4. status 0 in every mode, with or without changes ---
-for mode in --maven --images --stack --coldchain; do
+for mode in --maven --images --stack --coldchain --tls-restore; do
   eq "changed-modules $mode exits 0 with no change" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$third" "$third")"
   eq "changed-modules $mode exits 0 with changes" 0 "$(status "$scripts/changed-modules.sh" "$mode" "$first" "$second")"
 done
@@ -138,6 +138,40 @@ done
 echo more >>ms-donors/Other.java
 git add -A && git commit -qm "only ms-donors"
 eq "changed-modules --coldchain is false when only ms-donors changed" false "$("$scripts/changed-modules.sh" --coldchain HEAD~1 HEAD)"
+
+# --- 5. the kind test of the restored TLS certificate (YAW-358) runs only when what it covers changed ---
+tls() { "$scripts/changed-modules.sh" --tls-restore "$@"; }
+within() { # <name> <text> <where>: the text is somewhere in it
+  if grep -qF -- "$2" <<<"$3"; then echo "PASS $1"; else echo "FAIL $1: '$2' not found"; failures=$((failures + 1)); fi
+}
+for f in deploy/aws/node-lib.sh deploy/aws/node-db-restore.sh deploy/helm/yawar/templates/ingress.yaml \
+  deploy/helm/yawar/values-qa.yaml deploy/kind/tls-restore-test.sh deploy/kind/kind.mk .github/scripts/db-backup.sh \
+  .github/scripts/db-restore.sh .github/scripts/db-common.sh .github/scripts/test-db-backup.sh .github/scripts/retry.sh \
+  infra/terraform/modules/yawar-k8s/main.tf; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --tls-restore is true when $f changed" true "$(tls HEAD~1 HEAD)"
+done
+for f in ms-donors/Another.java docs/DEPLOYMENT.md deploy/local/compose.yaml .github/scripts/aws-secrets.sh \
+  .github/workflows/deploy.yml infra/terraform/envs/qa/main.tf; do
+  mkdir -p "$(dirname "$f")"
+  echo "$f" >>"$f"
+  git add -A && git commit -qm "touch $f"
+  eq "changed-modules --tls-restore is false when only $f changed" false "$(tls HEAD~1 HEAD)"
+done
+eq "changed-modules --tls-restore is true when the base is unknown" true "$(tls "" HEAD)"
+eq "changed-modules --tls-restore looks at every commit of the change" true "$(tls HEAD~8 HEAD)"
+
+# The workflows: ci.yml asks the filter (a pull request to qa runs it always), the promotion to production always runs it.
+ci=$scripts/../workflows/ci.yml
+lint_job=$(awk '/^  security:/{on=1} on&&/^  [a-z-]+:$/&&!/security:/{on=0} on' "$ci")
+within "the lint job of ci.yml has its 15 minutes again" "timeout-minutes: 15" "$lint_job"
+within "ci.yml asks the filter before the kind TLS test" 'changed-modules.sh --tls-restore "$BASE"' "$lint_job"
+within "... and a pull request to qa runs it whatever changed" '[ "$BASE_REF" = qa ]' "$lint_job"
+eq "... it is the only way ci.yml runs it" 1 "$(grep -c "make kind-tls-test" "$ci")"
+within "... and says so when it does not run" "kind TLS test: not run" "$lint_job"
+within "the promotion to production always runs it" "::make kind-tls-test" "$(cat "$scripts/../workflows/release-ci.yml")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "Image reuse checks passed."
