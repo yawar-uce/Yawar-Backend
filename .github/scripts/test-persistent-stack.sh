@@ -136,14 +136,70 @@ echo "yawar/qa-persistent/terraform.tfstate" >>"$work/state-keys"
 check "with the persistent state the root of the environment is applied" run "$work/state.log" -- require-state qa yawar-tfstate-qa-123456789012
 check "production looks for its own state" refused "$work/prodstate.log" -- require-state production yawar-tfstate-production-123456789012
 
+# --- the plan is checked before it is applied ---
+# plan <file> "<address> <type> <mode> <action>[,<action>]"...: a JSON plan as "terraform show -json" prints it
+plan() {
+  local file=$1 sep="" address type mode actions
+  shift
+  printf '{"format_version":"1.2","resource_changes":[' >"$file"
+  for change in "$@"; do
+    read -r address type mode actions <<<"$change"
+    printf '%s{"address":"%s","type":"%s","mode":"%s","change":{"actions":["%s"]}}' "$sep" "$address" "$type" "$mode" "${actions//,/\",\"}" >>"$file"
+    sep=,
+  done
+  printf ']}\n' >>"$file"
+}
+# checked <log> <persistent|environment> <plan file>
+checked() { env -i HOME="$work" PATH="$PATH" "$script" check-plan "$2" <"$3" >"$1" 2>"$1.err"; }
+stopped() { ! checked "$@"; }
+
+plan "$work/p-migration.json" 'aws_eip.this["public-0"] aws_eip managed no-op' 'aws_ecr_repository.this["web"] aws_ecr_repository managed no-op' \
+  'aws_ecr_lifecycle_policy.this["web"] aws_ecr_lifecycle_policy managed create' 'aws_eip.this["bastion"] aws_eip managed create'
+check "persistent root: imports, creations and updates are applied" checked "$work/p1.log" persistent "$work/p-migration.json"
+plan "$work/p-update.json" 'aws_ecr_repository.this["web"] aws_ecr_repository managed update'
+check "persistent root: an update in place is applied" checked "$work/p2.log" persistent "$work/p-update.json"
+plan "$work/p-delete.json" 'aws_eip.this["public-0"] aws_eip managed no-op' 'aws_ecr_repository.this["web"] aws_ecr_repository managed delete'
+check "persistent root: a plan that destroys a resource is not applied" stopped "$work/p3.log" persistent "$work/p-delete.json"
+check "the refusal names the resource" contains 'aws_ecr_repository.this["web"]' "$work/p3.log.err"
+check "the refusal says that nothing was applied" contains "Nothing was applied" "$work/p3.log.err"
+plan "$work/p-replace.json" 'aws_eip.this["public-0"] aws_eip managed delete,create'
+check "persistent root: a replacement destroys too and is not applied" stopped "$work/p4.log" persistent "$work/p-replace.json"
+plan "$work/p-policy.json" 'aws_ecr_lifecycle_policy.this["web"] aws_ecr_lifecycle_policy managed delete'
+check "persistent root: no resource at all may be destroyed" stopped "$work/p5.log" persistent "$work/p-policy.json"
+
+plan "$work/e-migration.json" 'module.cluster.aws_eip.this aws_eip managed forget' 'module.cluster.aws_ecr_repository.this["web"] aws_ecr_repository managed forget' \
+  'module.cluster.aws_ecr_lifecycle_policy.this["web"] aws_ecr_lifecycle_policy managed forget' 'module.cluster.data.aws_eip.this aws_eip data read' \
+  'module.cluster.aws_eip_association.bastion[0] aws_eip_association managed create' 'module.cluster.aws_instance.node[0] aws_instance managed no-op'
+check "environment root: forgetting the addresses and the repositories is applied (the migration)" checked "$work/e1.log" environment "$work/e-migration.json"
+plan "$work/e-other.json" 'module.cluster.aws_instance.node[1] aws_instance managed delete' 'module.cluster.aws_eip_association.this[0] aws_eip_association managed delete,create' \
+  'module.cluster.data.aws_eip.this aws_eip data read'
+check "environment root: it may destroy its own resources, associations included" checked "$work/e2.log" environment "$work/e-other.json"
+plan "$work/e-delete.json" 'module.cluster.aws_eip.this aws_eip managed delete'
+check "environment root: a plan that releases an Elastic IP is not applied" stopped "$work/e3.log" environment "$work/e-delete.json"
+check "the refusal names the address and the action" contains "module.cluster.aws_eip.this (delete)" "$work/e3.log.err"
+plan "$work/e-repo.json" 'module.cluster.aws_ecr_repository.this["web"] aws_ecr_repository managed delete'
+check "environment root: a plan that deletes a repository is not applied" stopped "$work/e4.log" environment "$work/e-repo.json"
+plan "$work/e-create.json" 'module.cluster.aws_eip.this aws_eip managed create'
+check "environment root: a plan that creates an Elastic IP is not applied (it owns none)" stopped "$work/e5.log" environment "$work/e-create.json"
+plan "$work/e-update.json" 'module.cluster.aws_ecr_repository.this["web"] aws_ecr_repository managed update'
+check "environment root: a plan that changes a repository is not applied" stopped "$work/e6.log" environment "$work/e-update.json"
+
+: >"$work/empty.json"
+check "an empty plan (terraform show failed) is not applied" stopped "$work/x1.log" persistent "$work/empty.json"
+echo '{"format_version":"1.2"}' >"$work/nochanges.json"
+check "a plan without changes is applied" checked "$work/x2.log" environment "$work/nochanges.json"
+check "an unknown kind of root is refused" stopped "$work/x3.log" other "$work/nochanges.json"
+
 # --- deploy.yml: the persistent root first ---
 first() { grep -nF -- "$1" "$deploy" | head -n 1 | cut -d: -f1; }
 before() { local a b; a=$(first "$1"); b=$(first "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 check "deploy.yml applies the persistent root" contains 'terraform -chdir="infra/terraform/envs/$ENVIRONMENT-persistent"' "$deploy"
-check "deploy.yml looks the imports up before it applies the persistent root" before 'persistent-stack.sh imports "$ENVIRONMENT"' 'persistent apply -input=false -auto-approve'
-check "deploy.yml applies the persistent root before the root of the environment" before 'persistent apply -input=false -auto-approve' 'tf apply -input=false -auto-approve'
-check "deploy.yml checks the persistent state before it applies the root of the environment" before 'persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"' 'tf apply -input=false -auto-approve'
-check "deploy.yml applies the root of the environment after that check" before 'persistent apply -input=false -auto-approve' 'persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"'
+check "deploy.yml looks the imports up before it plans the persistent root" before 'persistent-stack.sh imports "$ENVIRONMENT"' 'persistent plan -input=false -out="$plan"'
+check "deploy.yml checks the plan of the persistent root before it applies it" before 'persistent-stack.sh check-plan persistent' 'persistent apply -input=false "$plan"'
+check "deploy.yml applies the persistent root before the root of the environment" before 'persistent apply -input=false "$plan"' 'tf plan -input=false -out="$plan"'
+check "deploy.yml checks the persistent state before it plans the root of the environment" before 'persistent-stack.sh require-state "$ENVIRONMENT" "$bucket"' 'tf plan -input=false -out="$plan"'
+check "deploy.yml checks the plan of the root of the environment before it applies it" before 'persistent-stack.sh check-plan environment' 'tf apply -input=false "$plan"'
+check "deploy.yml applies only checked plans: no apply plans again" lacks "-auto-approve" "$deploy"
 # Comments may say the word; no command of the workflow may.
 no_destroy_command() { ! grep -vE '^[[:space:]]*#' "$1" | grep -qE '(^|[^[:alnum:]_-])destroy([^[:alnum:]_-]|$)'; }
 check "deploy.yml never runs a destroy" no_destroy_command "$deploy"
