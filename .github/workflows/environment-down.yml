@@ -1,0 +1,148 @@
+name: environment-down
+run-name: environment-down ${{ inputs.environment }}
+
+# Shuts an environment down between lab sessions (YAW-363): a backup that is verified in the bucket, and only then
+# "terraform destroy" of the root of the environment. The other Terraform root of the environment (its Elastic IPs and
+# the ECR repositories, YAW-350) is never touched here, nor are the bucket, the SSM parameters and the GitHub secrets.
+# The deployment brings the environment back with its data (deploy.yml). See docs/DEPLOYMENT.md.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to shut down
+        required: true
+        type: choice
+        options: [qa, production]
+
+permissions:
+  contents: read
+  actions: read            # how long the last shutdown took
+
+# The same group as the deployment of that environment: they never run together.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  down:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: ${{ inputs.environment }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      ENV: ${{ inputs.environment }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The scripts of the commit that is deployed there, whatever branch the workflow is started from.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ inputs.environment }}
+
+      - name: Time of the last shutdown
+        run: .github/scripts/environment-down.sh last-duration | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Before anything is touched: expired credentials, a missing passphrase or a stable secret that is not in SSM.
+      - name: Check before anything is touched
+        env:
+          ADMIN_CIDR: ${{ secrets.ADMIN_CIDR }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          .github/scripts/environment-down.sh preflight
+          echo "instance=$(.github/scripts/environment-down.sh instance)" >> "$GITHUB_ENV"
+
+      # 1 and 2. On a timeout the node starts everything again and this step fails: nothing below runs.
+      - name: Close the ways in and wait for the brokers to drain
+        id: quiesce
+        env:
+          TIMEOUT_S: "1500"
+        run: |
+          deploy/aws/ssm-run.sh "$instance" deploy/aws/node-quiesce.sh "ENVIRONMENT=$ENVIRONMENT" "ACTION=stop" \
+            "DRAIN_TIMEOUT_S=${{ vars.DRAIN_TIMEOUT_S || '600' }}"
+
+      # 3. Kept in the bucket (YAW-360): db-backup.sh reads it back and compares it with the checksum of the node.
+      - name: Back up
+        id: backup
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          TIMEOUT_S: "3000"
+        run: |
+          set -o pipefail
+          STORE=bucket .github/scripts/db-backup.sh | tee "$RUNNER_TEMP/backup.log"
+          {
+            echo "### Backup of $ENVIRONMENT"
+            echo '```'
+            .github/scripts/environment-down.sh read-backup "$RUNNER_TEMP/backup.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 4. Once more, by itself: the object is the latest of the bucket and has that SHA-256.
+      - name: Verify the backup in the bucket
+        id: verify
+        env:
+          OBJECT: ${{ steps.backup.outputs.object }}
+          SHA256: ${{ steps.backup.outputs.sha256 }}
+        run: .github/scripts/environment-down.sh verify "$OBJECT" "$SHA256" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Terraform
+        run: .github/scripts/install-terraform.sh
+
+      # 5. Only the root of the environment, and only a plan that was checked: one that would release an Elastic IP or
+      # delete an ECR repository is never applied (that root owns none; persistent-stack.sh check-plan). The plan holds
+      # secrets: it stays in the runner and is removed.
+      - name: Destroy the root of the environment
+        id: destroy
+        if: ${{ steps.verify.outputs.verified == 'true' }}
+        env:
+          TF_VAR_admin_cidr: ${{ secrets.ADMIN_CIDR }}
+          TF_VAR_region: ${{ env.AWS_REGION }}
+          TF_VAR_public_host: ${{ vars.PUBLIC_HOST }}
+          TF_IN_AUTOMATION: "true"
+        run: |
+          set -o pipefail
+          bucket=$(infra/terraform/bootstrap-state.sh "$ENVIRONMENT")
+          TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh "$ENVIRONMENT")
+          export TF_VAR_downloads_bucket
+          tf() { terraform -chdir="infra/terraform/envs/$ENVIRONMENT" "$@"; }
+          tf init -input=false -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
+          plan=$RUNNER_TEMP/environment-down.tfplan
+          tf plan -destroy -input=false -out="$plan"
+          tf show -json "$plan" | .github/scripts/persistent-stack.sh check-plan environment
+          tf apply -input=false "$plan"
+          rm -f "$plan"
+
+      # Anything failed after the ways in were closed and before the backup was verified: the environment goes on.
+      - name: Start the services again
+        if: ${{ failure() && steps.quiesce.conclusion != 'skipped' && steps.verify.outputs.verified != 'true' }}
+        run: deploy/aws/ssm-run.sh "$instance" deploy/aws/node-quiesce.sh "ENVIRONMENT=$ENVIRONMENT" "ACTION=start"
+
+      - name: Remove the plan
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP"/*.tfplan "$RUNNER_TEMP/backup.log"
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          RESULT: ${{ job.status }}
+          VERIFIED: ${{ steps.verify.outputs.verified }}
+          DESTROYED: ${{ steps.destroy.outcome }}
+          OBJECT: ${{ steps.backup.outputs.object }}
+        run: |
+          {
+            echo "## Shutdown of $ENVIRONMENT: $RESULT"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Backup | ${OBJECT:-none} |"
+            echo "| Verified in the bucket | ${VERIFIED:-no} |"
+            echo "| Root of the environment destroyed | ${DESTROYED:-no} |"
+            echo "| Kept | Elastic IPs and ECR images, the bucket with the backups, the stable secrets in SSM |"
+            if [ "$DESTROYED" = success ]; then
+              echo
+              echo "Bring it back with \`make aws-secrets ENV=$ENVIRONMENT\` in the next lab session."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

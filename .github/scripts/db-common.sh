@@ -9,11 +9,12 @@ db_target() {
   case $env in qa | production) ;; *) echo "ENV must be qa or production, not '$env'." >&2; exit 2 ;; esac
   DB_MODE=${DB_MODE:-in-cluster}
   case $DB_MODE in in-cluster | rds) ;; *) echo "DB_MODE must be in-cluster or rds, not '$DB_MODE'." >&2; exit 2 ;; esac
-  export AWS_PROFILE=${AWS_PROFILE:-default}
+  # On the PC the credentials are the ones of a profile; in a workflow they come in the environment and no profile is named.
+  if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then export AWS_PROFILE=${AWS_PROFILE:-default}; fi
   export AWS_REGION=${AWS_REGION:-us-east-1}
   export AWS_DEFAULT_REGION=$AWS_REGION
   if ! account=$(aws sts get-caller-identity --query Account --output text); then
-    echo "The credentials of the AWS profile '$AWS_PROFILE' are invalid or expired: copy the new ones from the lab." >&2
+    echo "The credentials of the AWS profile '${AWS_PROFILE:-of the environment}' are invalid or expired: copy the new ones from the lab." >&2
     exit 1
   fi
   instance=$(aws ec2 describe-instances \

@@ -435,7 +435,7 @@ scripts_tests() { # unit | functional
   local s
   case ${1:-} in
     unit)
-      for s in check-executable-scripts lint-scripts test-blood-key test-stable-secrets test-image-tags test-platform-release test-require-tests; do
+      for s in check-executable-scripts lint-scripts test-blood-key test-stable-secrets test-environment-down test-image-tags test-platform-release test-require-tests; do
         echo "$s::.github/scripts/$s.sh"
       done ;;
     functional)

@@ -288,7 +288,8 @@ after_failure_no_terraform() { # no step with always() or failure() runs Terrafo
     END { if (risky && tf) bad = 1; exit bad }'
 }
 check "no step that runs after a failure touches Terraform" after_failure_no_terraform
-check "the persistent root never appears in a command of the workflow" bash -c '! grep -vE "^[[:space:]]*#" "$1" | grep -q persistent' _ "$workflow"
+# (persistent-stack.sh is the script that checks the plan; the root itself is the folder envs/<env>-persistent.)
+check "the persistent root never appears in a command of the workflow" bash -c '! grep -vE "^[[:space:]]*#" "$1" | grep -q -- "-persistent"' _ "$workflow"
 check "... nor an approval that plans again" bash -c '! grep -q -- "-auto-approve" "$1"' _ "$workflow"
 check "a failure after the ways in were closed starts the services again" bash -c \
   'grep -qF "ACTION=start" <<<"$1" && grep -qF "failure()" <<<"$1"' _ "$(step "Start the services again")"

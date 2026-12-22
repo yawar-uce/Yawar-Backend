@@ -4,6 +4,9 @@ All notable changes to the Yawar backend are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per microservice (SemVer).
 
 ## [Unreleased]
+### Added
+- Workflow `environment-down` (YAW-363), started by hand for qa or production: it stops with nothing touched if the AWS credentials are expired, `BACKUP_PASSPHRASE` is missing or a stable secret is not in SSM; closes the ways in and waits until the RabbitMQ queues are empty and no Kafka consumer group is behind (on a timeout everything is started again); makes the backup kept in the bucket; verifies it there; and only then destroys the Terraform root of the environment, with a checked plan. The persistent root is never touched.
+
 ### Changed
 - `make db-backup STORE=bucket` keeps the backup in the private bucket (YAW-360) as `backups/<env>/<env>-<UTC time>.tar.gpg` with its SHA-256, with the passphrase from `BACKUP_PASSPHRASE` and nothing asked; the object is read back and verified, and only then the backups beyond the latest 5 are removed. `make db-restore FILE=latest` restores the one with the latest time in its name, after the node checks its SHA-256 (exit status 3 when there is none). `make db-backup` without `STORE` is unchanged.
 - A backup without the directory is refused, before anything changes, where the staff accounts of its Keycloak are not in the directory of the environment (YAW-359); `RESET_STAFF_ACCOUNTS=1` restores it and removes those accounts from Keycloak. The helper Pod of the directory copy fails the backup, and Samba AD is started again, when it does not run in time.
