@@ -157,6 +157,36 @@ limits how many certificates a host gets per week. `make kind-tls-test` proves i
 The host stays the same across recreations because the Elastic IP does ([Persistent stack](#persistent-stack)); with
 another IP and no custom domain the `sslip.io` host changes and the certificate is skipped.
 
+**Directory (YAW-359).** The backup holds the data volume of Samba AD: every staff account with its object id, password
+and groups. Keycloak knows a staff account by that object id (`uuidLDAPAttribute: objectGUID`), so a recreated
+environment needs the same directory, not a new one with the same user names.
+
+- **Backup.** Samba AD is stopped while its volume is copied (a consistent database) and started again: about a minute
+  in which staff cannot sign in; donors are not affected. A short-lived Pod (`yawar-ad-tools`, the image of Samba AD)
+  reads the volume. The log says `directory: <n> accounts saved`. If the copy fails there is no backup and Samba AD is
+  started again.
+- **Restore.** The volume is replaced while Keycloak is stopped, after the databases, so Keycloak starts on the accounts
+  its restored database knows. The restore then checks that the accounts are the ones the backup lists
+  (`directory restored: <n> accounts (ids match)`). If the copy cannot be put back or the accounts differ, the directory
+  and the stopped services stay stopped; running the restore again is safe.
+- **Bind account.** The directory of the backup holds the password `svc.keycloak` had then. If the Secret of this
+  cluster (`samba-ad-secrets`/`SVC_KEYCLOAK`, a [stable secret](#stable-secrets)) says another one, the restore sets the
+  account to the one of the cluster; the people keep the passwords of the backup.
+- **LDAPS trust.** The certificate and the CA of the directory are not in its volume and not in the backup: they are the
+  Secret `samba-ad-tls`, which the chart generates on the first install, mounts into Samba AD (over `tls/`) and into
+  Keycloak (`KC_TRUSTSTORE_PATHS`). A recreated environment gets a new CA and both sides use it, so Keycloak trusts the
+  restored directory with no manual step.
+- **A backup without the directory** (made before this change) still restores and leaves the directory alone, with a
+  warning. In the environment it was taken from, nothing changes. In an environment created again since, Keycloak holds
+  the staff accounts with the ids of the old directory and cannot list them next to the new ones, so the realm cannot
+  be applied: remove them in Keycloak (User federation > `yawar-ad` > Remove imported users) and deploy again; the staff
+  then get new ids at their next sign-in.
+- **Seed data** (`data: seed`, YAW-361): no restore runs, so the directory is created fresh, as today.
+
+`make ad-backup-test` proves it with a real Samba AD and a real Keycloak in Docker: after the copy, the destruction of
+the environment and the restore into a new one with another CA, a staff user has the same object id, groups and
+password, the same Keycloak user id and roles, and Keycloak binds over LDAPS.
+
 A dump that fails (any database of PostgreSQL, or the cold chain) fails the whole backup: it says which database,
 uploads nothing and leaves no partial object in the bucket. A backup without
 the cold-chain database (made before this, or where the cold chain does not run) still restores and leaves
