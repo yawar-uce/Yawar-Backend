@@ -64,6 +64,14 @@ jobs:
           deploy/aws/ssm-run.sh "$instance" deploy/aws/node-quiesce.sh "ENVIRONMENT=$ENVIRONMENT" "ACTION=stop" \
             "DRAIN_TIMEOUT_S=${{ vars.DRAIN_TIMEOUT_S || '600' }}"
 
+      # After the drain and before the backup (YAW-364): the microservices and n8n stop too, so nothing writes while
+      # the databases are dumped, and the brokers are asked once more. If work arrived meanwhile the node starts
+      # everything again and this step fails.
+      - name: Stop the services
+        id: services
+        run: |
+          deploy/aws/ssm-run.sh "$instance" deploy/aws/node-quiesce.sh "ENVIRONMENT=$ENVIRONMENT" "ACTION=stop-services"
+
       # 3. Kept in the bucket (YAW-360): db-backup.sh reads it back and compares it with the checksum of the node.
       - name: Back up
         id: backup
@@ -115,7 +123,8 @@ jobs:
           tf apply -input=false "$plan"
           rm -f "$plan"
 
-      # Anything failed after the ways in were closed and before the backup was verified: the environment goes on.
+      # Anything failed after the ways in were closed and before the backup was verified: the environment goes on,
+      # the services first and then the ways in, with the replicas they had.
       - name: Start the services again
         if: ${{ failure() && steps.quiesce.conclusion != 'skipped' && steps.verify.outputs.verified != 'true' }}
         run: deploy/aws/ssm-run.sh "$instance" deploy/aws/node-quiesce.sh "ENVIRONMENT=$ENVIRONMENT" "ACTION=start"

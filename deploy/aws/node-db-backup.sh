@@ -12,7 +12,9 @@
 #
 # Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster: with rds the dumps are made by a Pod inside the cluster against the
-#      RDS endpoint, one pg_dump -Fc per database; the instance is private and pg_dumpall does not work on RDS)
+#      RDS endpoint, one pg_dump -Fc per database; the instance is private and pg_dumpall does not work on RDS),
+#      N8N_EXPORT_FILE (/run/yawar/n8n-workflows.json: the workflows that the shutdown exported before it stopped n8n,
+#      node-quiesce.sh; taken when n8n does not run, and removed)
 set -euo pipefail
 export PATH=$PATH:/snap/bin
 : "${ENVIRONMENT:?}" "${BUCKET:?}" "${OBJECT:?}" "${PASSPHRASE_PARAMETER:?}"
@@ -119,6 +121,11 @@ if [ -n "$(kubectl -n "$NS" get pod n8n-0 --ignore-not-found -o name)" ]; then
     'n8n export:workflow --all --output=/tmp/yawar-workflows.json >/dev/null 2>&1 && cat /tmp/yawar-workflows.json; s=$?; rm -f /tmp/yawar-workflows.json; exit $s' \
     >"$work/data/n8n-workflows.json" || { echo "the n8n workflows could not be exported" >&2; exit 1; }
   echo "n8n: workflows exported"
+elif [ -s "${N8N_EXPORT_FILE:-/run/yawar/n8n-workflows.json}" ]; then
+  # The shutdown stopped n8n after exporting them (node-quiesce.sh, YAW-364).
+  cp "${N8N_EXPORT_FILE:-/run/yawar/n8n-workflows.json}" "$work/data/n8n-workflows.json"
+  rm -f "${N8N_EXPORT_FILE:-/run/yawar/n8n-workflows.json}"
+  echo "n8n: workflows exported before it was stopped"
 else
   echo "n8n: not running in this environment, nothing to export"
 fi
