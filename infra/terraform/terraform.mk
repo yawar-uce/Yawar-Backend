@@ -10,4 +10,5 @@ tf-check: ## Format, validate and test the Terraform code with mocked AWS (no cr
 	  terraform -chdir=$$d validate; \
 	  terraform -chdir=$$d test; \
 	done
+	REQUIRE_TERRAFORM=1 .github/scripts/test-terraform-stacks.sh
 	cd infra/terraform/envs/production/lambda && python3 -B -m unittest -q test_stop_instances

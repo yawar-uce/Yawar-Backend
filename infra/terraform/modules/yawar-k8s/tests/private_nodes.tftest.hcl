@@ -12,7 +12,7 @@ mock_provider "aws" {
   mock_data "aws_region" {
     defaults = { region = "us-east-1" }
   }
-  mock_resource "aws_eip" {
+  mock_data "aws_eip" {
     defaults = { public_ip = "203.0.113.10" }
   }
   mock_resource "aws_lb" {
@@ -78,8 +78,47 @@ run "private_nodes_behind_a_nat_bastion" {
     error_message = "the public address is declared: none on the nodes, one on the bastion"
   }
   assert {
-    condition     = length(aws_lb.this[0].subnet_mapping) == 2 && length(aws_eip.lb_extra) == 1 && aws_lb.this[0].enable_cross_zone_load_balancing
+    condition     = length(aws_lb.this[0].subnet_mapping) == 2 && length(data.aws_eip.lb_extra) == 1 && aws_lb.this[0].enable_cross_zone_load_balancing
     error_message = "the load balancer spans both zones"
+  }
+  assert {
+    condition     = data.aws_eip.this.tags["Name"] == "yawar-production" && data.aws_eip.lb_extra[0].tags["Name"] == "yawar-production-nlb-1"
+    error_message = "the Elastic IPs are the ones of the persistent root, found by their Name tags"
+  }
+  assert {
+    condition     = toset([for m in aws_lb.this[0].subnet_mapping : m.allocation_id]) == toset([data.aws_eip.this.id, data.aws_eip.lb_extra[0].id])
+    error_message = "the load balancer only takes those addresses, one per zone"
+  }
+  assert {
+    condition     = length(aws_eip_association.bastion) == 0 && output.bastion_public_ip == aws_instance.bastion[0].public_ip
+    error_message = "without bastion_elastic_ip the bastion keeps the address AWS gives it"
+  }
+}
+
+run "the_bastion_takes_its_elastic_ip" {
+  command = apply
+  variables {
+    bastion_elastic_ip = true
+  }
+  override_data {
+    target = data.aws_eip.bastion
+    values = { public_ip = "203.0.113.30" }
+  }
+  assert {
+    condition     = data.aws_eip.bastion[0].tags["Name"] == "yawar-production-bastion"
+    error_message = "the address of the bastion is the one of the persistent root, found by its Name tag"
+  }
+  assert {
+    condition     = aws_eip_association.bastion[0].allocation_id == data.aws_eip.bastion[0].id && aws_eip_association.bastion[0].instance_id == aws_instance.bastion[0].id
+    error_message = "this module only associates it with the bastion"
+  }
+  assert {
+    condition     = output.bastion_public_ip == "203.0.113.30"
+    error_message = "the SSH entry is the Elastic IP"
+  }
+  assert {
+    condition     = output.public_ip == "203.0.113.10" && output.public_url == "https://yawar-production-203-0-113-10.sslip.io"
+    error_message = "the address of the bastion does not change the public host"
   }
 }
 

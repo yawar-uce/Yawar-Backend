@@ -15,7 +15,7 @@ mock_provider "aws" {
   mock_data "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/LabRole" }
   }
-  mock_resource "aws_eip" {
+  mock_data "aws_eip" {
     defaults = { public_ip = "203.0.113.10" }
   }
   mock_resource "aws_security_group" {
@@ -43,9 +43,14 @@ mock_provider "aws" {
 
 # The Elastic IP of the second load balancer zone gets its own address: the order of public_ips is pinned below. For
 # the whole file: the runs share one state, and an override only takes effect when the resource is created.
-override_resource {
-  target = module.cluster.aws_eip.lb_extra
+override_data {
+  target = module.cluster.data.aws_eip.lb_extra
   values = { public_ip = "203.0.113.20" }
+}
+
+override_data {
+  target = module.cluster.data.aws_eip.bastion
+  values = { public_ip = "203.0.113.30" }
 }
 
 variables {
@@ -204,5 +209,9 @@ run "public_addresses_are_pinned" {
   assert {
     condition     = output.public_url == "https://yawar-production-203-0-113-10.sslip.io"
     error_message = "the sslip.io host is built from the Elastic IP of the first zone"
+  }
+  assert {
+    condition     = output.bastion_public_ip == "203.0.113.30"
+    error_message = "the bastion of production takes its own Elastic IP, which is none of the public host"
   }
 }

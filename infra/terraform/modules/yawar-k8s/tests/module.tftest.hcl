@@ -15,7 +15,7 @@ mock_provider "aws" {
   mock_data "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/LabRole" }
   }
-  mock_resource "aws_eip" {
+  mock_data "aws_eip" {
     defaults = { public_ip = "203.0.113.10" }
   }
   mock_resource "aws_lambda_function" {
@@ -56,6 +56,18 @@ run "single_node" {
   assert {
     condition     = length(aws_lb.this) == 0 && length(aws_eip_association.this) == 1 && alltrue([for r in aws_vpc_security_group_ingress_rule.web : r.cidr_ipv4 == "0.0.0.0/0"]) && !strcontains(aws_instance.node[0].user_data, "proxy-protocol")
     error_message = "without load balancer: the node holds the Elastic IP and serves the web"
+  }
+  assert {
+    condition     = data.aws_eip.this.tags["Name"] == "yawar-qa" && aws_eip_association.this[0].allocation_id == data.aws_eip.this.id && aws_eip_association.this[0].instance_id == aws_instance.node[0].id
+    error_message = "the Elastic IP is the one of the persistent root, found by its Name tag: this module only associates it"
+  }
+  assert {
+    condition     = output.public_ip == "203.0.113.10" && output.public_ips == ["203.0.113.10"] && output.public_url == "https://yawar-qa-203-0-113-10.sslip.io"
+    error_message = "the public address, the list for the DNS records and the sslip.io host come from that Elastic IP"
+  }
+  assert {
+    condition     = length(aws_eip_association.bastion) == 0
+    error_message = "no Elastic IP for a bastion unless bastion_elastic_ip asks for it"
   }
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.ssh_admin) == 1 && aws_vpc_security_group_ingress_rule.ssh_admin[0].cidr_ipv4 == "198.51.100.7/32"
@@ -122,4 +134,12 @@ run "one_node_per_service" {
     condition     = endswith(aws_instance.node[var.node_count].private_ip, ".${100 + var.node_count}")
     error_message = "A service node takes an address of its own range."
   }
+}
+
+run "a_bastion_address_needs_a_bastion" {
+  command = plan
+  variables {
+    bastion_elastic_ip = true
+  }
+  expect_failures = [var.bastion_elastic_ip]
 }

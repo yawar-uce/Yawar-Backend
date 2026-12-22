@@ -15,7 +15,7 @@ mock_provider "aws" {
   mock_data "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/LabRole" }
   }
-  mock_resource "aws_eip" {
+  mock_data "aws_eip" {
     defaults = { public_ip = "203.0.113.10" }
   }
   mock_resource "aws_lambda_function" {
