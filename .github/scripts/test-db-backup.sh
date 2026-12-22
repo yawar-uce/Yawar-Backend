@@ -123,6 +123,9 @@ JSON
   "replace --force") cat "${*: -1}" >"$FAKE/realm-job"; echo "replace job" >>"$FAKE/actions" ;;
   "wait --for=condition=complete") echo "wait $3" >>"$FAKE/actions"; [ -z "${REALM_JOB_FAILS:-}" ] ;;
   "scale deployment") echo "scale $3 $4" >>"$FAKE/actions" ;;
+  # Where the data of the cluster comes from (ConfigMap yawar-data, YAW-364): $FAKE/data-origin.
+  "create configmap") printf '%s\n' "$@" ;;
+  "apply -f") value=$(sed -n 's/^--from-literal=origin=//p'); if [ -n "$value" ]; then echo "$value" >"$FAKE/data-origin"; fi ;;
   "rollout status" | "rollout restart") echo "rollout $2 $3" >>"$FAKE/actions" ;;
   "patch secret") cat "${*: -1}" >"$FAKE/patched" ;;
   "logs deployment/ms-donors") cat "$FAKE/donors-log" ;;
@@ -141,6 +144,8 @@ case "$1 $2" in
   "ssm describe-instance-information") echo Online ;;
   "ssm put-parameter")
     file=$(arg --cli-input-json "$@")
+    # Without a file: the record of the last backup kept in the bucket (a name, no secret).
+    if [ -z "$file" ]; then echo "$(arg --name "$@") $(arg --value "$@")" >"$FAKE/backup-record"; exit 0; fi
     python3 -I -c 'import json, sys; sys.stdout.write(json.load(open(sys.argv[1]))["Value"])' "${file#file://}" >"$FAKE/ssm/value" ;;
   "ssm get-parameter") cat "$FAKE/ssm/value" ;;
   "ssm delete-parameter") rm -f "$FAKE/ssm/value" ;;
@@ -691,11 +696,15 @@ check "... touches nothing else in the bucket" bash -c 'test -f "$1/notes.txt" &
   "$work/s3/backups/production/production-20200101T000000Z.tar.gpg"
 check "... leaves no passphrase in the parameter store" test ! -e "$work/ssm/value"
 check "... nor in the log" lacks "$passphrase" "$work/log"
+# A deployment must tell a first start from an environment that lost its backups (YAW-364).
+check "... and records in SSM that the environment has a backup" test "$(cat "$work/backup-record" 2>/dev/null)" = "/yawar/qa/backups/latest backups/qa/$newest_name"
 
 # The latest one is the one with the latest UTC time in its name, whatever was written last.
 plant 20190101T000000Z
 echo "delete from donor where id = 3" | sql donors_db
+rm -f "$work/data-origin"
 check "the latest backup of the bucket can be restored" restore FILE=latest
+check "... the cluster remembers which backup its data comes from" test "$(cat "$work/data-origin" 2>/dev/null)" = "backup:backups/qa/$newest_name"
 check "... the latest by the time of its name" contains "backups/qa/$newest_name" "$work/log"
 check "... brings the rows back" test "$(donors)" = 3
 check "... and stays in the bucket, with the others" bash -c 'test -f "$1" && [ "$2" = 6 ]' _ "${newest:-missing}" "$(kept)"
@@ -717,6 +726,20 @@ check "without a backup in the bucket nothing is restored, with a status of its 
 check "... saying so" contains "no backup of qa" "$work/log"
 mv "$work/kept-aside" "$kept_dir"
 check "a file of the PC still restores, as before" restore
+
+# What the deployment of a recreated environment runs before the chart is installed (YAW-364): the certificate of the
+# latest backup, through db-restore.sh and SSM. The node has no Ingress yet, and the token of a workflow cannot list the
+# secrets of the environment (the deployment has checked DONORS_BLOOD_TYPE_KEY itself).
+rm -f "$work/cluster/yawar-tls.json" "$work/data-origin"
+: >"$work/secret-names"
+check "the certificate of the latest backup is restored before the chart exists, through db-restore.sh and SSM" \
+  restore ONLY=tls FILE=latest NO_INGRESS=1 PUBLIC_URL=https://qa.yawar.example SKIP_BLOOD_KEY_CHECK=1
+check "... from the latest backup of the bucket" contains "backups/qa/$newest_name" "$work/log"
+check "... the node ran the restore of the certificate only" bash -c 'grep -q "ONLY=tls" "$1" && grep -q "^tls: " "$2"' _ "$work/commands" "$work/log"
+check "... touches no database, stops no service" bash -c '[ "$1" = 3 ] && ! grep -q scale "$2" 2>/dev/null' _ "$(donors)" "$work/actions"
+check "... and does not say that the cluster has its data" test ! -e "$work/data-origin"
+check "... without the list of secrets and without being told, it is refused as before" refused ONLY=tls FILE=latest NO_INGRESS=1 PUBLIC_URL=https://qa.yawar.example
+echo DONORS_BLOOD_TYPE_KEY >"$work/secret-names"
 
 if [ "$failures" -ne 0 ]; then
   cat "$work/log"
