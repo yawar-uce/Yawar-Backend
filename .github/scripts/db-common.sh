@@ -68,6 +68,21 @@ print(json.dumps({"Name": sys.argv[1], "Type": "SecureString", "Overwrite": True
   rm -f "$file"
 }
 
+# The backups kept in the bucket for $env (make db-backup STORE=bucket, YAW-360): their keys, oldest first. The UTC time in
+# the name orders them, never the time of the upload; anything else under the prefix is not a backup.
+kept_backups() {
+  local keys
+  keys=$(aws s3api list-objects-v2 --bucket "$bucket" --prefix "backups/$env/" --query 'Contents[].Key' --output text) || return 1
+  tr '\t' '\n' <<<"$keys" | { grep -E "^backups/$env/$env-[0-9]{8}T[0-9]{6}Z\.tar\.gpg$" || true; } | LC_ALL=C sort
+}
+
+# SHA-256 of an object as it is in the bucket: read back, not taken from what the uploader says.
+object_sha256() { # <key>
+  local sum
+  sum=$(aws s3 cp --only-show-errors "s3://$bucket/$1" - | sha256sum) || return 1
+  printf '%s' "${sum%% *}"
+}
+
 # The bucket is versioned: every version of the object is removed, not only hidden.
 remove_object() { # <bucket> <key>
   local versions version

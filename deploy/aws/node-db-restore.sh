@@ -16,7 +16,7 @@
 # users. RESET_STAFF_ACCOUNTS=1 restores it anyway and removes those accounts from Keycloak before the realm is applied.
 #
 # Env: ONLY ("" | tls), PUBLIC_URL (the public address; without it the host of the Ingress of the cluster is used),
-#      RESET_STAFF_ACCOUNTS ("" | 1),
+#      RESET_STAFF_ACCOUNTS ("" | 1), EXPECTED_SHA256 (of the object, YAW-360: checked before it is opened),
 #      ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster). With rds the databases and their owner roles must already exist
 #      (the Job rds-bootstrap of the chart) and the restore runs in a Pod inside the cluster against the RDS endpoint.
@@ -73,6 +73,10 @@ start_writers() {
 }
 
 aws s3 cp --only-show-errors "s3://$BUCKET/$OBJECT" "$work/backup.tar.gpg"
+if [ -n "${EXPECTED_SHA256:-}" ] && [ "$(sha256sum "$work/backup.tar.gpg" | cut -d' ' -f1)" != "$EXPECTED_SHA256" ]; then
+  echo "the backup s3://$BUCKET/$OBJECT does not match its SHA-256: damaged or changed; nothing was changed" >&2
+  exit 1
+fi
 passphrase=$(aws ssm get-parameter --name "$PASSPHRASE_PARAMETER" --with-decryption --query Parameter.Value --output text)
 GNUPGHOME="$work/gnupg" gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$work/backup.tar.gpg" \
   3<<<"$passphrase" | tar -C "$work/data" -xf - ||

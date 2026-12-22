@@ -171,7 +171,7 @@ case "$1 $2" in
   "s3 presign") echo "file://$(object "$3")" ;;
   "s3api list-objects-v2")
     prefix=$(arg --prefix "$@")
-    keys=$(cd "$FAKE/s3" && find "$prefix" -type f 2>/dev/null | LC_ALL=C sort -r | paste -sd '\t' -)
+    keys=$(cd "$FAKE/s3" && { find "$prefix" -type f 2>/dev/null || true; } | LC_ALL=C sort -r | paste -sd '\t' -) # no object: None
     echo "${keys:-None}" ;;
   "s3api list-object-versions")
     if [ -f "$FAKE/s3/$(arg --prefix "$@")" ]; then echo v1; else echo None; fi ;;
