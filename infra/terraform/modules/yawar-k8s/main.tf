@@ -208,14 +208,16 @@ resource "random_password" "token_secret" {
 }
 
 resource "aws_instance" "node" {
-  count                  = local.total_nodes
-  ami                    = data.aws_ssm_parameter.ubuntu.insecure_value
-  instance_type          = count.index < var.node_count ? var.instance_type : var.service_nodes[count.index - var.node_count].instance_type
-  subnet_id              = (var.private_nodes ? aws_subnet.private[*].id : aws_subnet.public[*].id)[count.index % var.availability_zones]
-  private_ip             = local.node_ips[count.index]
-  vpc_security_group_ids = [aws_security_group.nodes.id]
-  iam_instance_profile   = var.instance_profile
-  key_name               = var.key_name
+  count         = local.total_nodes
+  ami           = data.aws_ssm_parameter.ubuntu.insecure_value
+  instance_type = count.index < var.node_count ? var.instance_type : var.service_nodes[count.index - var.node_count].instance_type
+  subnet_id     = (var.private_nodes ? aws_subnet.private[*].id : aws_subnet.public[*].id)[count.index % var.availability_zones]
+  private_ip    = local.node_ips[count.index]
+  # Stated, not left to the subnet default: qa nodes are public (outbound access without NAT), production nodes are not.
+  associate_public_ip_address = !var.private_nodes
+  vpc_security_group_ids      = [aws_security_group.nodes.id]
+  iam_instance_profile        = var.instance_profile
+  key_name                    = var.key_name
 
   user_data = templatefile("${path.module}/templates/node.sh.tftpl", {
     role             = count.index == 0 ? "control-plane" : "worker"
@@ -255,14 +257,16 @@ resource "aws_instance" "node" {
 }
 
 resource "aws_instance" "bastion" {
-  count                  = var.bastion ? 1 : 0
-  ami                    = data.aws_ssm_parameter.ubuntu.insecure_value
-  instance_type          = var.bastion_instance_type
-  subnet_id              = aws_subnet.public[0].id
-  vpc_security_group_ids = [aws_security_group.bastion[0].id]
-  key_name               = var.key_name
-  source_dest_check      = !var.private_nodes # a NAT instance forwards packets that are not its own
-  user_data              = var.private_nodes ? templatefile("${path.module}/templates/nat.sh.tftpl", { vpc_cidr = local.vpc_cidr }) : null
+  count         = var.bastion ? 1 : 0
+  ami           = data.aws_ssm_parameter.ubuntu.insecure_value
+  instance_type = var.bastion_instance_type
+  subnet_id     = aws_subnet.public[0].id
+  # Public on purpose: the bastion is the SSH entry (only from admin_cidr) and, with private_nodes, the NAT instance.
+  associate_public_ip_address = true
+  vpc_security_group_ids      = [aws_security_group.bastion[0].id]
+  key_name                    = var.key_name
+  source_dest_check           = !var.private_nodes # a NAT instance forwards packets that are not its own
+  user_data                   = var.private_nodes ? templatefile("${path.module}/templates/nat.sh.tftpl", { vpc_cidr = local.vpc_cidr }) : null
 
   metadata_options {
     http_tokens = "required"

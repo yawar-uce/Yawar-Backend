@@ -67,6 +67,41 @@ class ExcursionEventsContractIT extends AbstractExcursionIT {
         assertThat(third.at("/payload/durationSeconds").asLong()).isEqualTo(50);
         assertThat(third.at("/payload/exceededAllowedTime").asBoolean()).isTrue();
         assertThat(third.at("/payload/maxTemperature").asDouble()).isEqualTo(8.5);
+        for (JsonNode message : messages) {
+            assertThat(message.at("/payload/demo").isBoolean()).as("demo of %s", message.get("eventType")).isTrue();
+            assertThat(message.at("/payload/demo").asBoolean()).as("a real fridge").isFalse();
+        }
+    }
+
+    /**
+     * YAW-296: a fridge registered for a demonstration (the simulator against qa or production) says so in its three
+     * events, so whoever acts on them (the quarantine of ms-inventory, the audit trail) can tell it was not real.
+     */
+    @Test
+    void contract_theEventsOfADemonstrationFridge_carryDemoTrue() {
+        JsonNode asyncApi = ContractFiles.read(ContractFiles.ASYNCAPI);
+        String queue = bind(MESSAGE_BY_ROUTING_KEY.keySet().toArray(String[]::new));
+        UUID fridge = fridge();
+        jdbc.sql("UPDATE fridge SET demo = true WHERE id = ?").param(fridge).update();
+
+        process(fridge, 0, 8.0, 40, 8.5);
+        process(fridge, 50, 4.0);
+
+        List<JsonNode> messages = messagesOf(queue, fridge, 3, 30_000);
+        assertThat(messages).hasSize(3);
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7,
+                b -> b.schemaRegistryConfig(SchemaRegistryConfig.builder().formatAssertionsEnabled(true).build()));
+        for (JsonNode message : messages) {
+            String name = MESSAGE_BY_ROUTING_KEY.get(message.get("eventType").asString());
+            assertThat(registry.getSchema(messageSchema(asyncApi, name)).validate(message)).as("message %s", message)
+                    .isEmpty();
+            assertThat(message.at("/payload/demo").asBoolean()).as("demo of %s", message.get("eventType")).isTrue();
+        }
+        for (String payload : List.of("ExcursionStarted", "TemperatureExcursionDetected", "ExcursionClosed")) {
+            List<String> required = new java.util.ArrayList<>();
+            asyncApi.at("/components/schemas/" + payload + "/required").forEach(n -> required.add(n.asString()));
+            assertThat(required).as("required of %s", payload).contains("demo");
+        }
     }
 
     private static JsonNode byType(List<JsonNode> messages, String fact) {

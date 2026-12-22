@@ -92,4 +92,15 @@ class FridgeTest {
         assertThat(a.sameDefinitionAs(b)).isTrue();
         assertThat(a.sameDefinitionAs(other)).isFalse();
     }
+
+    @Test
+    void aFridgeIsRealUnlessItIsRegisteredAsADemonstration() {
+        Fridge real = Fridge.register("Plasma 2", location, Component.PLASMA, null, null);
+        Fridge demo = Fridge.register("Plasma 2", location, Component.PLASMA, null, null, true);
+
+        assertThat(real.demo()).isFalse();
+        assertThat(demo.demo()).isTrue();
+        // A retry of the registration that changes the flag is another fridge, not the stored one.
+        assertThat(real.sameDefinitionAs(demo)).isFalse();
+    }
 }

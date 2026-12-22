@@ -48,12 +48,12 @@ class JdbcDonorRepository implements DonorRepository {
 
     @Override
     public Optional<Donor> findByUserId(UserId userId) {
-        return find("user_id", userId.value());
+        return find(KeyColumn.USER_ID, userId.value());
     }
 
     @Override
     public Optional<Donor> findById(DonorId id) {
-        return find("id", id.value());
+        return find(KeyColumn.ID, id.value());
     }
 
     @Override
@@ -64,11 +64,23 @@ class JdbcDonorRepository implements DonorRepository {
                 .optional();
     }
 
-    private Optional<Donor> find(String column, UUID value) {
+    /** The columns a donor is looked up by. An enum, so no other text can ever reach the SQL of {@link #find}. */
+    private enum KeyColumn {
+        ID("id"),
+        USER_ID("user_id");
+
+        private final String sqlName;
+
+        KeyColumn(String sqlName) {
+            this.sqlName = sqlName;
+        }
+    }
+
+    private Optional<Donor> find(KeyColumn column, UUID value) {
         return jdbc.sql("SELECT id, user_id, blood_type, blood_type_key_id, blood_type_confirmed_at, birth_date, sex, "
                         + "weight, preferred_point_id, phone, telegram_username, preferred_channel, version "
                         // An anonymized donor is nobody's profile: no operation reads or changes it (ADR-047).
-                        + "FROM donor WHERE " + column + " = ? AND anonymized_at IS NULL")
+                        + "FROM donor WHERE " + column.sqlName + " = ? AND anonymized_at IS NULL")
                 .param(value)
                 .query((rs, n) -> map(rs))
                 .optional();

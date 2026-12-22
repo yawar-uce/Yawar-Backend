@@ -45,6 +45,27 @@ case $mode in
     for m in "${java_modules[@]}"; do
       if printf '%s\n' "${reactor[@]}" | grep -qx "$m" && touched "^$m/"; then changed+=("$m"); fi
     done
+    # CI runs "mvnw -pl <list> -am -amd": -amd adds the modules that depend on the list, but -am adds the dependencies
+    # of the named modules only. A dependent with other dependencies (saga-e2e-tests needs ms-inventory and
+    # ms-distribution) is named here, so that -am builds all of them. Repeated until nothing new depends on the list.
+    if [ ${#changed[@]} -gt 0 ]; then
+      grew=true
+      while [ "$grew" = true ]; do
+        grew=false
+        for m in "${reactor[@]}"; do
+          if printf '%s\n' "${changed[@]}" | grep -qx "$m" || [ ! -f "$m/pom.xml" ]; then continue; fi
+          for c in "${changed[@]}"; do
+            if grep -q "<artifactId>$c</artifactId>" "$m/pom.xml"; then changed+=("$m"); grew=true; break; fi
+          done
+        done
+      done
+      # keep the order of the reactor
+      ordered=()
+      for m in "${reactor[@]}"; do
+        if printf '%s\n' "${changed[@]}" | grep -qx "$m"; then ordered+=("$m"); fi
+      done
+      changed=("${ordered[@]}")
+    fi
     (IFS=,; echo "${changed[*]}")
     ;;
   --images)

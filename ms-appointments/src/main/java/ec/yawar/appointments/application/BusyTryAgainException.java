@@ -7,13 +7,13 @@ package ec.yawar.appointments.application;
  */
 public class BusyTryAgainException extends RuntimeException {
 
-    public static final String CODE = "busy-try-again";
+    public static final String ERROR_CODE = "busy-try-again";
 
     public BusyTryAgainException(Throwable cause) {
         super("the resource is busy, try again shortly", cause);
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 }

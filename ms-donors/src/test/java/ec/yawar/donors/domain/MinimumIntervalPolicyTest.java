@@ -53,7 +53,7 @@ class MinimumIntervalPolicyTest {
 
     @Test
     void aDonorWithoutDonationsIsEligible() {
-        assertThat(policy.evaluate(null, Sex.FEMALE, LocalDate.of(2026, 12, 1))).isEqualTo(DonorEligibility.ELIGIBLE);
+        assertThat(policy.evaluate(null, Sex.FEMALE, LocalDate.of(2026, 12, 1))).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
     }
 
     @Test
@@ -62,8 +62,8 @@ class MinimumIntervalPolicyTest {
 
         assertThat(policy.evaluate(donated, Sex.MALE, LocalDate.of(2026, 11, 30)))
                 .isEqualTo(DonorEligibility.deferredUntil(LocalDate.of(2026, 12, 1)));
-        assertThat(policy.evaluate(donated, Sex.MALE, LocalDate.of(2026, 12, 1))).isEqualTo(DonorEligibility.ELIGIBLE);
-        assertThat(policy.evaluate(donated, Sex.MALE, LocalDate.of(2027, 3, 1))).isEqualTo(DonorEligibility.ELIGIBLE);
+        assertThat(policy.evaluate(donated, Sex.MALE, LocalDate.of(2026, 12, 1))).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
+        assertThat(policy.evaluate(donated, Sex.MALE, LocalDate.of(2027, 3, 1))).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
     }
 
     @Test

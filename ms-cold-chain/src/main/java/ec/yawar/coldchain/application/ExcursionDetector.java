@@ -92,7 +92,7 @@ class ExcursionDetector implements ExcursionDetection {
         }
         boolean late = rule.isLate(open.detectedAt(), now);
         events.started(new ExcursionEvents.Started(id, state.fridgeId(), state.label(), state.locationId(),
-                open.startedAt(), open.temperature(), state.rangeMin(), state.rangeMax(), now, late));
+                open.startedAt(), open.temperature(), state.rangeMin(), state.rangeMax(), now, late, state.demo()));
         log.info("Excursion {} opened on fridge {}{}", id, state.fridgeId(), late ? " (late)" : "");
     }
 
@@ -102,7 +102,7 @@ class ExcursionDetector implements ExcursionDetection {
             boolean late = rule.isLate(exceed.at(), now);
             events.detected(new ExcursionEvents.Detected(m.id(), state.fridgeId(), state.label(), state.locationId(),
                     m.startedAt(), exceed.at(), rule.allowedTime().toSeconds(), exceed.temperature(),
-                    state.rangeMin(), state.rangeMax(), now, late));
+                    state.rangeMin(), state.rangeMax(), now, late, state.demo()));
             log.info("Excursion {} of fridge {} exceeded the allowed time{}", m.id(), state.fridgeId(),
                     late ? " (late)" : "");
         });
@@ -113,7 +113,7 @@ class ExcursionDetector implements ExcursionDetection {
         closed.ifPresent(c -> {
             events.closed(new ExcursionEvents.Closed(c.id(), state.fridgeId(), state.label(), state.locationId(),
                     c.startedAt(), c.endedAt(), Duration.between(c.startedAt(), c.endedAt()).toSeconds(),
-                    c.exceededAllowedTime(), c.minTemperature(), c.maxTemperature()));
+                    c.exceededAllowedTime(), c.minTemperature(), c.maxTemperature(), state.demo()));
             log.info("Excursion {} of fridge {} closed", c.id(), state.fridgeId());
         });
     }

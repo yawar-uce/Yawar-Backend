@@ -38,7 +38,7 @@ public class NoShowJob {
 
     /** Outcome of a run; {@code skipped} means another instance holds the lock. */
     public record Result(int marked, boolean skipped) {
-        static final Result SKIPPED = new Result(0, true);
+        static final Result SKIPPED_RUN = new Result(0, true);
     }
 
     private final DataSource dataSource;
@@ -71,7 +71,7 @@ public class NoShowJob {
     public Result run() {
         try (Connection lockConnection = dataSource.getConnection()) {
             if (!tryLock(lockConnection)) {
-                return Result.SKIPPED;
+                return Result.SKIPPED_RUN;
             }
             try {
                 return new Result(markAll(), false);

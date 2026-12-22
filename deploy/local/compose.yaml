@@ -26,6 +26,14 @@ services:
       APPOINTMENTS_DB_NAME: ${APPOINTMENTS_DB_NAME:-appointments_db}
       APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER:-appointments_app}
       APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD:-}
+      # Optional as well: without a password the init script skips inventory_db (profile `inventory`).
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME:-inventory_db}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_app}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-}
+      # Optional as well: without a password the init script skips distribution_db (profile `distribution`).
+      DISTRIBUTION_DB_NAME: ${DISTRIBUTION_DB_NAME:-distribution_db}
+      DISTRIBUTION_DB_USER: ${DISTRIBUTION_DB_USER:-distribution_app}
+      DISTRIBUTION_DB_PASSWORD: ${DISTRIBUTION_DB_PASSWORD:-}
       KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME}
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
@@ -426,6 +434,115 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # ms-inventory: blood units, FEFO reservations and stock. Own database (inventory_db) and role in the shared local
+  # PostgreSQL, which stands in for the RDS instance of an environment; the datasource is built from host, port,
+  # database, user and password, exactly as in Kubernetes. No Keycloak client: it only validates user tokens. Start it
+  # with `make up PROFILE=inventory` on top of the platform profile; on an older PostgreSQL volume see the note at
+  # INVENTORY_DB_* in .env.example.
+  ms-inventory:
+    profiles: ["inventory"]
+    build:
+      context: ../..
+      dockerfile: ms-inventory/Dockerfile
+    image: yawar/ms-inventory:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      INVENTORY_DB_HOST: postgres
+      INVENTORY_DB_PORT: "5432"
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME:-inventory_db}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_app}
+      # Not `:?`: an .env created before this service must keep working for the other profiles.
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-}
+      # The local container has no TLS; QA and production set `require` (RDS).
+      INVENTORY_DB_SSLMODE: disable
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${INVENTORY_PORT:-8084}:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8084/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # ms-distribution: the requests of the hospitals and the dispatch saga. Own database (distribution_db) and role in the
+  # shared local PostgreSQL, configured like ms-inventory. It talks to ms-inventory only through RabbitMQ: without it
+  # every request ends REJECTED by the timeout. Start both with `make up PROFILE=inventory` and `make up PROFILE=distribution` on top of the
+  # platform profile; on an older PostgreSQL volume see the note at DISTRIBUTION_DB_* in .env.example.
+  ms-distribution:
+    profiles: ["distribution"]
+    build:
+      context: ../..
+      dockerfile: ms-distribution/Dockerfile
+    image: yawar/ms-distribution:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      DISTRIBUTION_DB_HOST: postgres
+      DISTRIBUTION_DB_PORT: "5432"
+      DISTRIBUTION_DB_NAME: ${DISTRIBUTION_DB_NAME:-distribution_db}
+      DISTRIBUTION_DB_USER: ${DISTRIBUTION_DB_USER:-distribution_app}
+      # Not `:?`: an .env created before this service must keep working for the other profiles.
+      DISTRIBUTION_DB_PASSWORD: ${DISTRIBUTION_DB_PASSWORD:-}
+      # The local container has no TLS; QA and production set `require` (RDS).
+      DISTRIBUTION_DB_SSLMODE: disable
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${DISTRIBUTION_PORT:-8085}:8085"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8085/health/ready >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 20

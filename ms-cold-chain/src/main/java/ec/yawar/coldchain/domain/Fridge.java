@@ -13,8 +13,10 @@ import java.util.UUID;
  * @param locationId donation point or hospital that holds it
  * @param component  what it keeps
  * @param range      acceptable temperatures
+ * @param demo       true for a fridge of a demonstration: its sensor is the simulator, and its excursions say so
  */
-public record Fridge(UUID id, String label, UUID locationId, Component component, TemperatureRange range) {
+public record Fridge(UUID id, String label, UUID locationId, Component component, TemperatureRange range,
+        boolean demo) {
 
     public static final int MAX_LABEL = 80;
 
@@ -32,18 +34,29 @@ public record Fridge(UUID id, String label, UUID locationId, Component component
         }
     }
 
-    /** A new fridge; without a range it takes the one of its component. */
+    /** A real fridge. */
+    public Fridge(UUID id, String label, UUID locationId, Component component, TemperatureRange range) {
+        this(id, label, locationId, component, range, false);
+    }
+
+    /** A new real fridge; without a range it takes the one of its component. */
     public static Fridge register(String label, UUID locationId, Component component, Double min, Double max) {
+        return register(label, locationId, component, min, max, false);
+    }
+
+    /** A new fridge, real or of a demonstration; without a range it takes the one of its component. */
+    public static Fridge register(String label, UUID locationId, Component component, Double min, Double max,
+            boolean demo) {
         Objects.requireNonNull(component, "component");
         if ((min == null) != (max == null)) {
             throw new InvalidFridgeException("give both ends of the range or none");
         }
         TemperatureRange range = min == null ? component.defaultRange() : TemperatureRange.of(min, max);
-        return new Fridge(UUID.randomUUID(), label, locationId, component, range);
+        return new Fridge(UUID.randomUUID(), label, locationId, component, range, demo);
     }
 
     public boolean sameDefinitionAs(Fridge other) {
         return label.equalsIgnoreCase(other.label) && locationId.equals(other.locationId)
-                && component == other.component && range.equals(other.range);
+                && component == other.component && range.equals(other.range) && demo == other.demo;
     }
 }

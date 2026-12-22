@@ -9,6 +9,7 @@ yawar-platform/              shared library: event envelope, outbox, inbox, corr
 config-server/ discovery-service/ api-gateway/   platform services (Sprint 2)
 ms-donors/ ms-appointments/ …   one top-level folder per microservice, named exactly as in Jira
 e2e-tests/                  API-level end-to-end tests (REST Assured), standalone, root profile `e2e`
+saga-e2e-tests/             the dispatch saga with the real ms-inventory and ms-distribution (Testcontainers)
 deploy/local/                docker compose for the local environment (.env.example, init scripts)
 deploy/kind/                 local Kubernetes cluster (kind)
 deploy/helm/                 Helm: umbrella chart yawar (qa, production) + shared chart yawar-service
@@ -27,6 +28,7 @@ Makefile                     single entry point (`make help`)
 | [`ms-donors`](ms-donors/README.md) | Donor registration, profile, consents and eligibility | EP-01 | qa and production |
 | `ms-appointments` | Donation points, slots, bookings and intake | EP-02 | qa and production |
 | `ms-cold-chain` and [`coldchain-simulator`](coldchain-simulator/README.md) | Sensor readings, temperature excursions and the cold-chain dashboard | EP-03 | qa and production (the simulator only in qa) |
+| [`ms-distribution`](ms-distribution/README.md) | Blood requests of the hospitals and the dispatch saga with [`ms-inventory`](ms-inventory/README.md) | YAW-297 | not deployed yet |
 
 `config-server` and `discovery-service` are platform services and are deployed with the gateway. In both environments ms-donors,
 ms-appointments and ms-cold-chain run each on its own node ([deploy/helm/yawar](deploy/helm/yawar/README.md)).

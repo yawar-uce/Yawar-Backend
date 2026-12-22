@@ -114,7 +114,9 @@ applies Terraform as part of the platform deployment.
 ## Commit and PR format
 
 Gitmoji + Conventional Commits, with the Jira key at the end (it links the commit to Jira).
-PRs are merged with **Rebase and merge**, so every commit lands in `dev` as written.
+PRs are merged with a **merge commit** (`gh pr merge --merge`), so every commit lands in `dev` as written: same hash,
+same signature, as it was tested. Never squash, and never "Rebase and merge": GitHub writes those commits again,
+without their signature.
 
 ```
 <emoji> <type>(<scope>): <subject> (YAW-<n>)

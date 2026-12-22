@@ -6,13 +6,13 @@ package ec.yawar.appointments.domain;
  */
 public class DonorNotReadyException extends RuntimeException {
 
-    public static final String CODE = "donor-not-ready";
+    public static final String ERROR_CODE = "donor-not-ready";
 
     public DonorNotReadyException() {
         super("the donor profile is not available for booking yet");
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 }

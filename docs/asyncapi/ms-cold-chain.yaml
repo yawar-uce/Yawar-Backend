@@ -242,8 +242,14 @@ components:
       description: Payload of coldchain.excursion.started. Identifiers, the label of the fridge and measurements only.
       additionalProperties: false
       required: [excursionId, fridgeId, label, locationId, startedAt, temperature, rangeMin, rangeMax, detectedAt,
-        detectedLate]
+        detectedLate, demo]
       properties:
+        demo:
+          type: boolean
+          description: >-
+            True when the fridge was registered for a demonstration (`"demo": true` in `POST /api/v1/fridges`) and its
+            sensor is the simulator (YAW-296). The event is otherwise the same and is acted on the same way; the flag
+            lets a consumer show that the alert, the quarantine or the audit record it produced was a demonstration.
         excursionId:
           type: string
           format: uuid
@@ -285,8 +291,14 @@ components:
         Payload of coldchain.excursion.detected. Identifiers, the label of the fridge and measurements only.
       additionalProperties: false
       required: [excursionId, fridgeId, label, locationId, startedAt, exceededAt, allowedSeconds, temperature,
-        rangeMin, rangeMax, detectedAt, detectedLate]
+        rangeMin, rangeMax, detectedAt, detectedLate, demo]
       properties:
+        demo:
+          type: boolean
+          description: >-
+            True when the fridge was registered for a demonstration (`"demo": true` in `POST /api/v1/fridges`) and its
+            sensor is the simulator (YAW-296). The event is otherwise the same and is acted on the same way; the flag
+            lets a consumer show that the alert, the quarantine or the audit record it produced was a demonstration.
         excursionId:
           type: string
           format: uuid
@@ -330,8 +342,15 @@ components:
       type: object
       description: Payload of coldchain.excursion.closed. Identifiers, the label of the fridge and measurements only.
       additionalProperties: false
-      required: [excursionId, fridgeId, label, locationId, startedAt, endedAt, durationSeconds, exceededAllowedTime]
+      required: [excursionId, fridgeId, label, locationId, startedAt, endedAt, durationSeconds, exceededAllowedTime,
+        demo]
       properties:
+        demo:
+          type: boolean
+          description: >-
+            True when the fridge was registered for a demonstration (`"demo": true` in `POST /api/v1/fridges`) and its
+            sensor is the simulator (YAW-296). The event is otherwise the same and is acted on the same way; the flag
+            lets a consumer show that the alert, the quarantine or the audit record it produced was a demonstration.
         excursionId:
           type: string
           format: uuid

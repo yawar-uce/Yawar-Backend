@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1   # every cached Spring context keeps a pool: do not hold idle connections for nothing
+      maximum-pool-size: 10
+      connection-timeout: 10000   # the concurrency tests queue 20 threads on the pool
+  cloud:
+    config:
+      enabled: false
+    bus:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+yawar:
+  distribution:
+    dispatcher:
+      enabled: false    # tests call PriorityDispatchJob.run() themselves, so no tick can change their requests
+      max-in-flight: 3
+    saga:
+      max-attempts: 2
+      sweep-cron: "-"   # same for SagaTimeoutJob.run()

@@ -1,0 +1,991 @@
+openapi: 3.1.0
+info:
+  title: ms-inventory API
+  version: 0.1.0
+  description: |
+    Blood units, their lifecycle, aggregated stock and stock thresholds. Reached through the API Gateway
+    (`/api/v1/stock`, `/api/v1/units`, `/api/v1/thresholds`); this file is the contract the web client works from.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `GET /api/v1/stock` | hospital, logistics, administrator, auditor (and the `agent` service account) |
+    | `GET /api/v1/stock/summary` | logistics, administrator, auditor |
+    | `GET /api/v1/units`, `GET /api/v1/units/{id}` | logistics, administrator, auditor |
+    | `GET /api/v1/units/{id}/history` | logistics, administrator, auditor |
+    | `PATCH /api/v1/units/{id}/state` | logistics |
+    | `POST /api/v1/units/{id}/release` | logistics |
+    | `GET /api/v1/thresholds` | logistics, administrator, auditor |
+    | `PUT /api/v1/thresholds` | administrator |
+
+    A hospital sees the aggregated stock and nothing else. An auditor only reads. Donors and recruitment have no
+    access. Any other path or method answers 403.
+
+    **Optimistic concurrency.** `GET /units/{id}` and `GET /thresholds` return an `ETag` header with the form
+    `"<version>"` (the same number as the `version` member of the body). Every write must send it back in `If-Match`:
+    without the header the answer is 428 `if-match-required`; with a version that is no longer current (or a value
+    that is not exactly `"<digits>"`: `*`, weak validators and lists are not accepted) it is 412 `stale-unit` or
+    `stale-thresholds`. On 412 read the resource again and repeat. A write answers the new `ETag`.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last
+    path segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be
+    shown as they are. Codes of this service: `invalid-request` (400, with `fields`), `unit-not-found` (404),
+    `invalid-unit-transition` (409, with `from` and `to`), `concurrent-change` (409, repeat the request),
+    `stale-unit` and `stale-thresholds` (412), `discard-reason-required`, `state-not-settable`,
+    `blood-type-required`, `unit-expired` and `invalid-thresholds` (422, the last one with `reason`),
+    `if-match-required` (428). Any operation can also answer 404 `not-found` (no such path), 405
+    `method-not-allowed`, 415 `unsupported-media-type` and 500 `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, are
+    `application/problem+json` with `type` `about:blank` (no error code, decide by status): 401 without a valid
+    token, 403 without the role, 429 over the rate limit (60 requests per minute and user, with `Retry-After`), 503
+    when the service is unavailable or the gateway sheds load (nothing was done) and 504 when the call was cut after
+    2 s (the outcome of a write is unknown: read the resource again before repeating).
+
+    **Privacy.** No operation returns the donor of a unit; `donationId` is the traceability link.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Stock
+    description: Aggregated stock and the dashboard summary
+  - name: Units
+    description: Blood units and their lifecycle
+  - name: Thresholds
+    description: Minimum stock by blood type and bank
+paths:
+  /api/v1/stock:
+    get:
+      tags: [Stock]
+      operationId: getStock
+      summary: Available stock by bank, blood type and component
+      description: >-
+        Roles: hospital, logistics, administrator, auditor, agent. Counts of AVAILABLE units that have not expired,
+        grouped by bank, blood type and component. Every filter is optional. It never returns units: this is the only
+        inventory operation a hospital may call. `critical` tells whether a line is below the minimum stock of its
+        bank and blood type. A combination that ran out is listed too, with `available` 0, `critical` true and no
+        `earliestExpiry`, while its minimum is above 0; one without a minimum is absent from `items` when it has no
+        stock.
+      parameters:
+        - $ref: "#/components/parameters/bankId"
+        - $ref: "#/components/parameters/bloodType"
+        - $ref: "#/components/parameters/component"
+      responses:
+        "200":
+          description: The stock
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stock"
+              example:
+                generatedAt: "2026-12-17T15:00:00Z"
+                items:
+                  - bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                    bloodType: O_NEG
+                    component: WHOLE_BLOOD
+                    available: 4
+                    earliestExpiry: "2026-12-29T14:10:00Z"
+                    critical: true
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/stock/summary:
+    get:
+      tags: [Stock]
+      operationId: getStockSummary
+      summary: Inventory summary for the dashboard
+      description: >-
+        Roles: logistics, administrator, auditor. Available units per blood type (always the eight types, zero
+        included), units in quarantine, reserved and in transit, available units about to expire and the stocks that
+        are below their minimum.
+      parameters:
+        - $ref: "#/components/parameters/bankId"
+      responses:
+        "200":
+          description: The summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockSummary"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/units:
+    get:
+      tags: [Units]
+      operationId: listUnits
+      summary: Units, filtered and paged
+      description: >-
+        Roles: logistics, administrator, auditor. Every filter is optional and they combine with AND. Ordered by
+        expiry (the unit that expires first first), then id. `expiringWithinDays` keeps the units whose expiry is
+        before now + N days and that are not DELIVERED or DISCARDED (already expired ones included).
+      parameters:
+        - $ref: "#/components/parameters/bloodType"
+        - $ref: "#/components/parameters/component"
+        - name: status
+          in: query
+          required: false
+          description: Only this status
+          schema:
+            $ref: "#/components/schemas/UnitStatus"
+        - $ref: "#/components/parameters/bankId"
+        - name: expiringWithinDays
+          in: query
+          required: false
+          description: Only units that expire within this many days, 0 to 365
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            maximum: 365
+        - name: page
+          in: query
+          required: false
+          description: Page number, from 0
+          schema:
+            type: integer
+            format: int32
+            default: 0
+            minimum: 0
+            maximum: 10000
+        - name: size
+          in: query
+          required: false
+          description: Units per page, 1 to 50
+          schema:
+            type: integer
+            format: int32
+            default: 20
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: One page of units
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnitPage"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/units/{id}:
+    get:
+      tags: [Units]
+      operationId: getUnit
+      summary: One unit
+      description: "Roles: logistics, administrator, auditor. The ETag is the version to send in If-Match."
+      parameters:
+        - $ref: "#/components/parameters/unitId"
+      responses:
+        "200":
+          description: The unit
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unit"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnitNotFound"
+  /api/v1/units/{id}/history:
+    get:
+      tags: [Units]
+      operationId: getUnitHistory
+      summary: Every change of state of one unit
+      description: >-
+        Roles: logistics, administrator, auditor. One entry per change of state, oldest first: from which status to
+        which, who did it and when. The entry of a discard carries its reason and the note of the staff member, so
+        its `at` is the date of the discard. Read-only: the service writes the entries itself, in the transaction of
+        each change. A unit that already existed when the history was introduced starts with one entry that has no
+        `from`: its status at that moment.
+      parameters:
+        - $ref: "#/components/parameters/unitId"
+        - name: page
+          in: query
+          required: false
+          description: Page number, from 0
+          schema:
+            type: integer
+            format: int32
+            default: 0
+            minimum: 0
+            maximum: 10000
+        - name: size
+          in: query
+          required: false
+          description: Entries per page, 1 to 50
+          schema:
+            type: integer
+            format: int32
+            default: 50
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: One page of the history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnitHistoryPage"
+              example:
+                unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                items:
+                  - to: QUARANTINE
+                    actor: system
+                    at: "2026-12-17T15:00:00Z"
+                  - from: QUARANTINE
+                    to: AVAILABLE
+                    actor: 0b7f6a3e-58c1-4a0e-9c36-1f2d3e4a5b6c
+                    at: "2026-12-17T16:00:00Z"
+                  - from: AVAILABLE
+                    to: DISCARDED
+                    reason: DAMAGED
+                    note: bag torn
+                    actor: 5d1c9e77-2f40-4b8a-8a51-7c6b5a493827
+                    at: "2026-12-17T17:00:00Z"
+                page: 0
+                size: 50
+                totalItems: 3
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnitNotFound"
+  /api/v1/units/{id}/state:
+    patch:
+      tags: [Units]
+      operationId: changeUnitState
+      summary: Quarantine or discard a unit (logistics)
+      description: >-
+        Role: logistics. QUARANTINE blocks an AVAILABLE or RESERVED unit; DISCARDED discards a unit that is not
+        DELIVERED or DISCARDED and needs `reason` (HU-20). A RESERVED unit takes its reservation with it: the other
+        units of that reservation go back to AVAILABLE. Send the ETag of the last read in `If-Match`; only the strong
+        single form `"<version>"` matches.
+      parameters:
+        - $ref: "#/components/parameters/unitId"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeUnitStateRequest"
+            examples:
+              discard:
+                summary: Discard with its mandatory reason
+                value:
+                  status: DISCARDED
+                  reason: DAMAGED
+                  note: Bag torn during handling
+              quarantine:
+                summary: Block the unit
+                value:
+                  status: QUARANTINE
+      responses:
+        "200":
+          description: The unit in its new state
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unit"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnitNotFound"
+        "409":
+          description: >-
+            `invalid-unit-transition` (the unit cannot go to that status from its current one; see `from` and `to`)
+            or `concurrent-change` (nothing was saved; repeat the request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/invalid-unit-transition
+                title: Cambio de estado no permitido
+                status: 409
+                detail: La unidad no puede pasar a ese estado desde su estado actual.
+                instance: /api/v1/units/3b0f5a52-0f0d-4f0e-8d57-3f6d1f0b9a10/state
+                from: DELIVERED
+                to: DISCARDED
+        "412":
+          $ref: "#/components/responses/StaleUnit"
+        "422":
+          description: >-
+            `discard-reason-required` (DISCARDED without a reason, or with EXPIRED) or `state-not-settable` (a status
+            other than QUARANTINE or DISCARDED)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+  /api/v1/units/{id}/release:
+    post:
+      tags: [Units]
+      operationId: releaseUnit
+      summary: Release a unit from quarantine (logistics)
+      description: >-
+        Role: logistics. QUARANTINE → AVAILABLE. The first release must confirm the blood type (a unit is created
+        without one); `fridgeId` records where the unit is kept. Publishes `inventory.unit.available`. Send the ETag
+        of the last read in `If-Match`. The body is mandatory; send `{}` when there is nothing to set.
+      parameters:
+        - $ref: "#/components/parameters/unitId"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseUnitRequest"
+            example:
+              bloodType: O_NEG
+              fridgeId: 0c0b3b1e-2a55-4a3c-8c0f-5a1c2b7d9e21
+      responses:
+        "200":
+          description: The unit, AVAILABLE
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Unit"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnitNotFound"
+        "409":
+          description: >-
+            `invalid-unit-transition` (the unit is not in QUARANTINE) or `concurrent-change` (nothing was saved;
+            repeat the request)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          $ref: "#/components/responses/StaleUnit"
+        "422":
+          description: >-
+            `blood-type-required` (no blood type confirmed yet) or `unit-expired` (the unit is past its expiry)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+  /api/v1/thresholds:
+    get:
+      tags: [Thresholds]
+      operationId: getThresholds
+      summary: The stock thresholds
+      description: >-
+        Roles: logistics, administrator, auditor. The most specific rule wins: bank and blood type, then blood type
+        for every bank, then the default.
+      responses:
+        "200":
+          description: The thresholds
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Thresholds"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Thresholds]
+      operationId: replaceThresholds
+      summary: Replace the stock thresholds (administrator)
+      description: >-
+        Role: administrator. Replaces the whole configuration. Every stock is compared with the new minimums at once,
+        so `inventory.stock.critical` is published for a stock that is now below its minimum. Send the ETag of the
+        last read in `If-Match`.
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ThresholdsRequest"
+            example:
+              defaultMinimum: 5
+              rules:
+                - bloodType: O_NEG
+                  minimum: 10
+                - bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                  bloodType: O_NEG
+                  minimum: 15
+      responses:
+        "200":
+          description: The stored thresholds
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Thresholds"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "`concurrent-change`: nothing was saved; repeat the request"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          description: "`stale-thresholds`: `If-Match` is not the current version; read the thresholds again"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "`invalid-thresholds`: two rules for the same bank and blood type (see `reason`)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    unitId:
+      name: id
+      in: path
+      required: true
+      description: Id of the unit
+      schema:
+        type: string
+        format: uuid
+    bankId:
+      name: bankId
+      in: query
+      required: false
+      description: Only this bank
+      schema:
+        type: string
+        format: uuid
+    bloodType:
+      name: bloodType
+      in: query
+      required: false
+      description: Only this blood type
+      schema:
+        $ref: "#/components/schemas/BloodType"
+    component:
+      name: component
+      in: query
+      required: false
+      description: Only this component
+      schema:
+        $ref: "#/components/schemas/Component"
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        ETag of the version being changed, exactly as received, e.g. `"3"`. Missing: 428 `if-match-required`. Not
+        the current version: 412.
+      schema:
+        type: string
+      example: '"3"'
+  headers:
+    ETag:
+      description: Version of the resource in the strong form `"<version>"`; send it back in `If-Match`
+      schema:
+        type: string
+      example: '"4"'
+  responses:
+    InvalidRequest:
+      description: "`invalid-request`: a parameter, the id or the body is malformed or out of range; `fields` names it"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: Revisa los datos enviados.
+            instance: /api/v1/units
+            fields: [size]
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is a problem with `type` `about:blank`;
+        the service itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is a problem with `type`
+        `about:blank`; the service itself answers an empty body.
+    UnitNotFound:
+      description: "`unit-not-found`: no unit has that id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    StaleUnit:
+      description: "`stale-unit`: `If-Match` is not the current version; read the unit again and repeat"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    IfMatchRequired:
+      description: "`if-match-required`: the `If-Match` header is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    BloodType:
+      type: string
+      description: ABO group and Rh factor
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    Component:
+      type: string
+      description: >-
+        Blood component. It fixes the shelf life: WHOLE_BLOOD 35 days, RBC 42 days, PLASMA 365 days, PLATELETS 5
+        days from collection.
+      enum: [WHOLE_BLOOD, RBC, PLASMA, PLATELETS]
+    UnitStatus:
+      type: string
+      description: >-
+        QUARANTINE → AVAILABLE → RESERVED → IN_TRANSIT → DELIVERED. AVAILABLE and RESERVED can go back to
+        QUARANTINE, RESERVED back to AVAILABLE, and every status except DELIVERED and DISCARDED can end in DISCARDED.
+      enum: [QUARANTINE, AVAILABLE, RESERVED, IN_TRANSIT, DELIVERED, DISCARDED]
+    Unit:
+      type: object
+      description: A blood unit as staff see it. The donor is deliberately absent.
+      required: [id, donationId, bankId, component, status, collectedAt, expiresAt, expired, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        donationId:
+          type: string
+          format: uuid
+          description: Donation the unit comes from (an id of ms-appointments)
+        bankId:
+          type: string
+          format: uuid
+          description: Site that holds the unit (the donation point id)
+        bloodType:
+          type: [string, "null"]
+          description: Null until logistics confirm it when releasing the unit
+          enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS, null]
+        component:
+          $ref: "#/components/schemas/Component"
+        status:
+          $ref: "#/components/schemas/UnitStatus"
+        collectedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        expired:
+          type: boolean
+          description: True when expiresAt has passed
+        fridgeId:
+          type: [string, "null"]
+          format: uuid
+          description: Fridge that keeps the unit (an id of ms-cold-chain)
+        reservationId:
+          type: [string, "null"]
+          format: uuid
+          description: Reservation that holds the unit while RESERVED, IN_TRANSIT or DELIVERED
+        discardReason:
+          type: [string, "null"]
+          description: "Only when DISCARDED: why. EXPIRED is set only by the expiry job"
+          enum: [EXPIRED, COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING, OTHER, null]
+        discardNote:
+          type: [string, "null"]
+          description: "Only when DISCARDED: optional note of the staff member"
+        version:
+          type: integer
+          format: int64
+          description: Version; the ETag of the unit is "<version>"
+    UnitPage:
+      type: object
+      description: One page of units, ordered by expiry (the one that expires first first), then id
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Unit"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Units that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    UnitHistoryPage:
+      type: object
+      description: One page of the history of a unit, oldest change first
+      required: [unitId, items, page, size, totalItems, totalPages]
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnitStatusChange"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Changes of state recorded for the unit
+        totalPages:
+          type: integer
+          format: int32
+    UnitStatusChange:
+      type: object
+      description: One change of state of a unit
+      required: [to, actor, at]
+      properties:
+        from:
+          type: [string, "null"]
+          description: >-
+            Status the unit left. Null in the first entry of a unit: its creation in QUARANTINE, or its status when
+            the history was introduced
+          enum: [QUARANTINE, AVAILABLE, RESERVED, IN_TRANSIT, DELIVERED, DISCARDED, null]
+        to:
+          $ref: "#/components/schemas/UnitStatus"
+        reason:
+          type: [string, "null"]
+          description: >-
+            Why, for a discard and for a quarantine. When `to` is DISCARDED: EXPIRED (set only by the expiry job),
+            COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING or OTHER. When a unit goes back to QUARANTINE:
+            COLD_CHAIN_EXCURSION (an excursion of its fridge; see `excursionId`) or MANUAL (a staff member blocked
+            it). Null for every other change, the creation of the unit in QUARANTINE included. New values may be added
+          enum:
+            - EXPIRED
+            - COLD_CHAIN_BREACH
+            - DAMAGED
+            - CONTAMINATED
+            - FAILED_SCREENING
+            - OTHER
+            - COLD_CHAIN_EXCURSION
+            - MANUAL
+            - null
+        note:
+          type: [string, "null"]
+          description: Optional note of the staff member who discarded or quarantined the unit; null otherwise
+        excursionId:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            The cold-chain excursion (an id of ms-cold-chain) that quarantined or discarded the unit; null when the
+            change did not come from an excursion
+        actor:
+          type: string
+          description: >-
+            Who made the change: the user id (`sub` of the token) of the staff member who asked for it over this
+            API, or `system` when the service did it itself (a recorded donation, a command of the dispatch saga, a
+            cold-chain excursion, the expiry job or the reservation time to live). An entry written when the history
+            was introduced has `migration`
+        at:
+          type: string
+          format: date-time
+          description: Instant of the change. For a discard, the date the unit was discarded
+    ChangeUnitStateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: >-
+            Target status. Staff may set QUARANTINE (block the unit) or DISCARDED; any other unit status answers 422
+            `state-not-settable`
+          enum: [QUARANTINE, DISCARDED]
+        reason:
+          type: [string, "null"]
+          description: Mandatory when status is DISCARDED (HU-20); EXPIRED is reserved for the expiry job
+          enum: [COLD_CHAIN_BREACH, DAMAGED, CONTAMINATED, FAILED_SCREENING, OTHER, null]
+        note:
+          type: [string, "null"]
+          maxLength: 200
+          description: Optional free text for a discard or a quarantine; no personal data. It is kept in the history of the unit
+    ReleaseUnitRequest:
+      type: object
+      properties:
+        bloodType:
+          type: [string, "null"]
+          description: >-
+            Confirmed blood type. Required the first time a unit is released (422 `blood-type-required` otherwise);
+            optional when the unit already has one
+          enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS, null]
+        fridgeId:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            Fridge that keeps the unit (an id of ms-cold-chain). Needed for cold-chain excursions to block the unit;
+            when omitted the fridge already recorded is kept
+    Stock:
+      type: object
+      description: "Aggregated stock: counts only, never a unit"
+      required: [generatedAt, items]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+          description: Instant the counts were taken
+        items:
+          type: array
+          description: >-
+            One line per bank, blood type and component that has available units, plus one line with `available` 0
+            for every combination that ran out and has a minimum above 0. A combination this service never held a
+            typed unit of is not listed. Sorted by bank, blood type and component
+          items:
+            $ref: "#/components/schemas/StockItem"
+    StockItem:
+      type: object
+      required: [bankId, bloodType, component, available, earliestExpiry, critical]
+      properties:
+        bankId:
+          type: string
+          format: uuid
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        available:
+          type: integer
+          format: int64
+          description: AVAILABLE units that have not expired
+        earliestExpiry:
+          type: [string, "null"]
+          format: date-time
+          description: Expiry of the available unit that expires first; null when `available` is 0
+        critical:
+          type: boolean
+          description: >-
+            True when `available` is below the minimum stock of this bank and blood type (the thresholds of
+            `GET /api/v1/thresholds`: the rule of the bank and type, else the rule of the type, else the default).
+            At the minimum is not critical. A line with `available` 0 is always critical: it is listed only because
+            its minimum is above 0
+    StockSummary:
+      type: object
+      description: "The dashboard of the inventory: stock by blood type, units in quarantine and units about to expire"
+      required:
+        - generatedAt
+        - byBloodType
+        - available
+        - quarantined
+        - reserved
+        - inTransit
+        - expiringSoon
+        - expiringWithinDays
+        - critical
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        byBloodType:
+          type: array
+          description: Available units per blood type; always the eight types, zero included
+          items:
+            $ref: "#/components/schemas/BloodTypeTotal"
+        available:
+          type: integer
+          format: int64
+          description: AVAILABLE units that have not expired
+        quarantined:
+          type: integer
+          format: int64
+          description: Units in QUARANTINE
+        reserved:
+          type: integer
+          format: int64
+          description: Units RESERVED
+        inTransit:
+          type: integer
+          format: int64
+          description: Units IN_TRANSIT
+        expiringSoon:
+          type: integer
+          format: int64
+          description: Available units that expire within `expiringWithinDays` days
+        expiringWithinDays:
+          type: integer
+          format: int32
+          description: Window of `expiringSoon`, in days (service configuration, 7 by default)
+        critical:
+          type: array
+          description: Stocks below their minimum right now
+          items:
+            $ref: "#/components/schemas/CriticalStock"
+    BloodTypeTotal:
+      type: object
+      required: [bloodType, available]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        available:
+          type: integer
+          format: int64
+    CriticalStock:
+      type: object
+      required: [bankId, bloodType, component]
+      properties:
+        bankId:
+          type: string
+          format: uuid
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+    ThresholdRule:
+      type: object
+      description: Minimum of one blood type, for one bank or for every bank
+      required: [bloodType, minimum]
+      properties:
+        bankId:
+          type: [string, "null"]
+          format: uuid
+          description: Bank the rule applies to; null = every bank without a rule of its own
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        minimum:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 10000
+          description: Stock is critical when available units are fewer than this
+    ThresholdsRequest:
+      type: object
+      description: The whole configuration; it replaces the stored one
+      required: [defaultMinimum, rules]
+      properties:
+        defaultMinimum:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 10000
+          description: Minimum for a blood type without a rule
+        rules:
+          type: array
+          maxItems: 500
+          description: At most one rule per (bankId, bloodType); 422 `invalid-thresholds` otherwise
+          items:
+            $ref: "#/components/schemas/ThresholdRule"
+    Thresholds:
+      type: object
+      required: [defaultMinimum, rules, version]
+      properties:
+        defaultMinimum:
+          type: integer
+          format: int32
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ThresholdRule"
+        version:
+          type: integer
+          format: int64
+          description: Version; the ETag is "<version>"
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `invalid-unit-transition`
+          examples: ["https://yawar.ec/problems/invalid-unit-transition"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
+          items:
+            type: string
+        from:
+          type: string
+          description: "`invalid-unit-transition` only: the current status of the unit"
+        to:
+          type: string
+          description: "`invalid-unit-transition` only: the status that was asked for"
+        reason:
+          type: string
+          description: "`invalid-thresholds` only: the rule that failed (English)"

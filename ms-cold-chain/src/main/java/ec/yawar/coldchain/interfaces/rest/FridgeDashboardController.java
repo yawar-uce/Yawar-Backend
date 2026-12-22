@@ -66,10 +66,12 @@ class FridgeDashboardController {
 
     @Schema(name = "FridgeDashboardItem", description = "A fridge as the dashboard shows it: range, status, last "
             + "reading and open excursion",
-            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "createdAt",
-                    "status", "silent", "lastReading", "openExcursion"})
+            requiredProperties = {"id", "label", "locationId", "component", "tempMin", "tempMax", "demo",
+                    "createdAt", "status", "silent", "lastReading", "openExcursion"})
     record FridgeDashboardItem(UUID id, @Schema(description = LABEL_DESCRIPTION) String label, UUID locationId,
-            Component component, double tempMin, double tempMax, @Schema(description = "When it was registered (UTC)") Instant createdAt,
+            Component component, double tempMin, double tempMax,
+            @Schema(description = FridgeController.DEMO_DESCRIPTION) boolean demo,
+            @Schema(description = "When it was registered (UTC)") Instant createdAt,
             @Schema(description = "`EXCURSION`: an excursion is open, or the last reading is fresh and outside the "
                     + "range. `NO_DATA`: no excursion is open and there is no reading or the last one is older than "
                     + "the staleness limit. `IN_RANGE`: a fresh last reading inside the range (the limits are in "
@@ -89,7 +91,7 @@ class FridgeDashboardController {
                             s.openExcursion().exceededAllowedTime(), s.openExcursion().exceededAt(),
                             s.openExcursion().durationSeconds());
             return new FridgeDashboardItem(f.id(), f.label(), f.locationId(), f.component(), f.range().min(),
-                    f.range().max(), s.createdAt(), s.status(), s.silent(), last, open);
+                    f.range().max(), f.demo(), s.createdAt(), s.status(), s.silent(), last, open);
         }
     }
 
@@ -132,7 +134,7 @@ class FridgeDashboardController {
 
     @Schema(name = "ExcursionItem", description = "One excursion of a fridge",
             requiredProperties = {"id", "status", "startedAt", "endedAt", "exceededAllowedTime", "exceededAt",
-                    "durationSeconds"})
+                    "durationSeconds", "demo"})
     record ExcursionItemResponse(UUID id, ExcursionStatus status,
             @Schema(description = "First out-of-range reading of the run (sensor time, UTC)") Instant startedAt,
             @Schema(description = "First reading back in range after it; null while it is open") Instant endedAt,
@@ -140,11 +142,13 @@ class FridgeDashboardController {
             boolean exceededAllowedTime,
             @Schema(description = "When it exceeded the allowed time; null while it has not") Instant exceededAt,
             @Schema(description = "From the start to the end, or to the time of the response while it is open")
-            long durationSeconds) {
+            long durationSeconds,
+            @Schema(description = "True when the fridge is of a demonstration: its sensor is the simulator, so this "
+                    + "excursion is not a real one") boolean demo) {
 
         static ExcursionItemResponse of(ExcursionItem e) {
             return new ExcursionItemResponse(e.id(), e.status(), e.startedAt(), e.endedAt(), e.exceededAllowedTime(),
-                    e.exceededAt(), e.durationSeconds());
+                    e.exceededAt(), e.durationSeconds(), e.demo());
         }
     }
 

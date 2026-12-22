@@ -78,13 +78,13 @@ class ProblemExceptionHandler {
 
     @ExceptionHandler(AppointmentNotFoundException.class)
     ProblemDetail appointmentNotFound(AppointmentNotFoundException e) {
-        return problem(HttpStatus.NOT_FOUND, AppointmentNotFoundException.CODE, "Cita no encontrada",
+        return problem(HttpStatus.NOT_FOUND, AppointmentNotFoundException.ERROR_CODE, "Cita no encontrada",
                 "No existe una cita con ese id.");
     }
 
     @ExceptionHandler(SlotNotFoundException.class)
     ProblemDetail slotNotFound(SlotNotFoundException e) {
-        return problem(HttpStatus.NOT_FOUND, SlotNotFoundException.CODE, "Horario no encontrado",
+        return problem(HttpStatus.NOT_FOUND, SlotNotFoundException.ERROR_CODE, "Horario no encontrado",
                 "No existe un horario con ese id.");
     }
 
@@ -95,13 +95,13 @@ class ProblemExceptionHandler {
 
     @ExceptionHandler(AlreadyBookedException.class)
     ProblemDetail alreadyBooked(AlreadyBookedException e) {
-        return problem(HttpStatus.CONFLICT, AlreadyBookedException.CODE, "Ya tienes una cita",
+        return problem(HttpStatus.CONFLICT, AlreadyBookedException.ERROR_CODE, "Ya tienes una cita",
                 "Ya tienes una cita activa o una cita ese día.");
     }
 
     @ExceptionHandler(AppointmentNotBookableStateException.class)
     ProblemDetail notBookableState(AppointmentNotBookableStateException e) {
-        return problem(HttpStatus.CONFLICT, AppointmentNotBookableStateException.CODE, "La cita ya no se puede cambiar",
+        return problem(HttpStatus.CONFLICT, AppointmentNotBookableStateException.ERROR_CODE, "La cita ya no se puede cambiar",
                 "Solo una cita reservada se puede cancelar, mover o completar con una donación.");
     }
 
@@ -121,14 +121,14 @@ class ProblemExceptionHandler {
     /** The profile of the caller has not reached this service yet; it normally does within seconds. */
     @ExceptionHandler(DonorNotReadyException.class)
     ResponseEntity<ProblemDetail> donorNotReady(DonorNotReadyException e) {
-        return withRetryAfter(HttpStatus.CONFLICT, 5, problem(HttpStatus.CONFLICT, DonorNotReadyException.CODE,
+        return withRetryAfter(HttpStatus.CONFLICT, 5, problem(HttpStatus.CONFLICT, DonorNotReadyException.ERROR_CODE,
                 "Perfil aún no disponible", "El perfil todavía no está listo para esta operación. Intenta de nuevo en unos segundos."));
     }
 
     /** {@code nextEligibleDate} (ISO local date) is the first day the donor can book for; absent when unknown. */
     @ExceptionHandler(NotEligibleException.class)
     ProblemDetail notEligible(NotEligibleException e) {
-        ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, NotEligibleException.CODE, "No puedes donar aún",
+        ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, NotEligibleException.ERROR_CODE, "No puedes donar aún",
                 e.nextEligibleDate() == null ? "No cumples los requisitos para donar en esa fecha."
                         : "Podrá donar o reservar a partir de la fecha indicada en nextEligibleDate.");
         if (e.nextEligibleDate() != null) {
@@ -139,13 +139,13 @@ class ProblemExceptionHandler {
 
     @ExceptionHandler(SlotInPastException.class)
     ProblemDetail slotInPast(SlotInPastException e) {
-        return problem(HttpStatus.UNPROCESSABLE_CONTENT, SlotInPastException.CODE, "Horario ya iniciado",
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, SlotInPastException.ERROR_CODE, "Horario ya iniciado",
                 "Ese horario ya comenzó.");
     }
 
     @ExceptionHandler(IdempotencyKeyReusedException.class)
     ProblemDetail keyReused(IdempotencyKeyReusedException e) {
-        return problem(HttpStatus.UNPROCESSABLE_CONTENT, IdempotencyKeyReusedException.CODE, "Idempotency-Key ya usado",
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, IdempotencyKeyReusedException.ERROR_CODE, "Idempotency-Key ya usado",
                 "Esa Idempotency-Key ya se usó para otra operación. Usa una nueva clave.");
     }
 
@@ -162,7 +162,7 @@ class ProblemExceptionHandler {
     @ExceptionHandler(BusyTryAgainException.class)
     ResponseEntity<ProblemDetail> busy(BusyTryAgainException e) {
         return withRetryAfter(HttpStatus.SERVICE_UNAVAILABLE, 1, problem(HttpStatus.SERVICE_UNAVAILABLE,
-                BusyTryAgainException.CODE, "Servicio ocupado", "El recurso está ocupado. Repite la solicitud en un momento."));
+                BusyTryAgainException.ERROR_CODE, "Servicio ocupado", "El recurso está ocupado. Repite la solicitud en un momento."));
     }
 
     private static ResponseEntity<ProblemDetail> withRetryAfter(HttpStatus status, int seconds, ProblemDetail problem) {

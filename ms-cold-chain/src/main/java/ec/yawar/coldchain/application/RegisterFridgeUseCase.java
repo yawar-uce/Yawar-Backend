@@ -23,7 +23,7 @@ public class RegisterFridgeUseCase {
 
     @Transactional
     public Registration register(String label, UUID locationId, Component component, Double min, Double max,
-            String idempotencyKey) {
-        return fridges.register(Fridge.register(label, locationId, component, min, max), idempotencyKey);
+            boolean demo, String idempotencyKey) {
+        return fridges.register(Fridge.register(label, locationId, component, min, max, demo), idempotencyKey);
     }
 }
