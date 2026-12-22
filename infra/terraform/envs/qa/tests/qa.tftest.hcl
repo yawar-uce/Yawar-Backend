@@ -100,3 +100,17 @@ run "edge_api_needs_a_load_balancer" {
   }
   expect_failures = [terraform_data.edge_api_needs_a_load_balancer]
 }
+
+# The values the DNS records, the certificate and the clients depend on (YAW-353): they must not move when the
+# Elastic IP changes owner.
+run "public_addresses_are_pinned" {
+  command = apply
+  assert {
+    condition     = output.public_ip == "203.0.113.10" && output.public_ips == "203.0.113.10"
+    error_message = "qa publishes the Elastic IP of the node, and only that address"
+  }
+  assert {
+    condition     = output.public_url == "https://yawar-qa-203-0-113-10.sslip.io"
+    error_message = "the sslip.io host is built from the Elastic IP"
+  }
+}

@@ -41,6 +41,13 @@ mock_provider "aws" {
   }
 }
 
+# The Elastic IP of the second load balancer zone gets its own address: the order of public_ips is pinned below. For
+# the whole file: the runs share one state, and an override only takes effect when the resource is created.
+override_resource {
+  target = module.cluster.aws_eip.lb_extra
+  values = { public_ip = "203.0.113.20" }
+}
+
 variables {
   admin_cidr       = "198.51.100.7/32"
   downloads_bucket = "yawar-production-downloads-123456789012"
@@ -183,5 +190,19 @@ run "edge_api_host_override_can_be_turned_off" {
   assert {
     condition     = length(module.edge_api[0].integration_request_parameters) == 0
     error_message = "with edge_override_host_header = false nothing maps the Host header (host-less Ingress rule fallback)"
+  }
+}
+
+# The values the DNS records, the certificate and the clients depend on (YAW-353): they must not move when the
+# Elastic IPs change owner. The second zone has its own address (top of the file), to pin the order too.
+run "public_addresses_are_pinned" {
+  command = apply
+  assert {
+    condition     = output.public_ip == "203.0.113.10" && output.public_ips == "203.0.113.10 203.0.113.20"
+    error_message = "production publishes one Elastic IP per load balancer zone, the first zone first"
+  }
+  assert {
+    condition     = output.public_url == "https://yawar-production-203-0-113-10.sslip.io"
+    error_message = "the sslip.io host is built from the Elastic IP of the first zone"
   }
 }
