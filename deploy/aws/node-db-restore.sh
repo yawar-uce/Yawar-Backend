@@ -313,6 +313,9 @@ if [ -s "$work/data/n8n-workflows.json" ] && [ -n "$(kubectl -n "$NS" get pod n8
   echo "n8n: workflows imported"
 fi
 
+# The cluster has its data: a deployment does not restore over it (node-data-state.sh, YAW-364).
+data_origin_set "backup:$OBJECT" || echo "WARNING: the origin of the data could not be recorded in the ConfigMap yawar-data" >&2
+
 # ms-donors says at start-up whether its key reads the stored blood types (BloodTypeKeyCheck).
 line=""
 for _ in $(seq 1 "${CHECK_ATTEMPTS:-12}"); do

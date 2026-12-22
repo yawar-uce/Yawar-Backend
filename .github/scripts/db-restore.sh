@@ -11,6 +11,8 @@
 # account and the environment already deployed with its DONORS_BLOOD_TYPE_KEY.
 #      ONLY=tls restores only the TLS certificate of the public host (YAW-358; no database is touched) and PUBLIC_URL
 #      tells its host when the environment has no Ingress yet.
+#      SKIP_BLOOD_KEY_CHECK=1: the caller has checked DONORS_BLOOD_TYPE_KEY itself (deploy.yml, whose token cannot list
+#      the secrets of the environment; YAW-364).
 #      RESET_STAFF_ACCOUNTS=1 (YAW-359): only for a backup without the directory restored into an environment created
 #      again; the staff accounts of the old directory are removed from Keycloak. Without it that restore is refused.
 set -euo pipefail
@@ -28,10 +30,12 @@ if [ "$file" != latest ]; then
     exit 1
   fi
 fi
-names=$(gh secret list --env "$env" --repo yawar-uce/Yawar-Backend --json name --jq '.[].name')
-if ! grep -qx DONORS_BLOOD_TYPE_KEY <<<"$names"; then
-  echo "The environment '$env' has no DONORS_BLOOD_TYPE_KEY: the restored blood types could not be read. Nothing was done." >&2
-  exit 1
+if [ "${SKIP_BLOOD_KEY_CHECK:-}" != 1 ]; then
+  names=$(gh secret list --env "$env" --repo yawar-uce/Yawar-Backend --json name --jq '.[].name')
+  if ! grep -qx DONORS_BLOOD_TYPE_KEY <<<"$names"; then
+    echo "The environment '$env' has no DONORS_BLOOD_TYPE_KEY: the restored blood types could not be read. Nothing was done." >&2
+    exit 1
+  fi
 fi
 
 db_target

@@ -58,6 +58,9 @@ if [ "$store" = bucket ]; then
   printf '%s  %s\n' "$expected" "$name" | aws s3 cp --only-show-errors - "s3://$bucket/$object.sha256"
   kept=yes
   echo "Backup kept: s3://$bucket/$object (SHA-256 verified in the bucket). Without the passphrase it cannot be read."
+  # A name, not a secret: a deployment that finds the bucket empty must know that this environment had a backup (YAW-364).
+  aws ssm put-parameter --name "/yawar/$env/backups/latest" --type String --overwrite --value "$object" >/dev/null ||
+    echo "WARNING: the backup could not be recorded in SSM (/yawar/$env/backups/latest)." >&2
   # Only now, with the new one in the bucket and verified, the oldest ones go.
   if ! all=$(kept_backups); then
     echo "WARNING: the backups of s3://$bucket/backups/$env/ could not be listed: no older backup was removed." >&2

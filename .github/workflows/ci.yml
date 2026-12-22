@@ -227,6 +227,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-persistent-stack.sh
 
+      - name: A deployment restores the latest backup into a new cluster only, in order; seed only in qa (fakes)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-deploy-data.sh
+
       - name: The shutdown of an environment destroys only after a verified backup, never the persistent root (fakes)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-environment-down.sh

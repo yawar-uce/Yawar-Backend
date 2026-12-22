@@ -208,7 +208,7 @@ eq "a part with nothing that has tests gets the job that fails" "none" "$(kinds 
 eq "the plan of no file at all is the job that fails" "none" "$("$parts" test-plan </dev/null | jq -r '.[0].kind')"
 eq "every job of the plan has a name, modules and scripts" "ok" \
   "$(plan ms-donors/pom.xml .github/ci.yml docs/openapi/a.yaml | jq -r 'if all(.[]; has("kind") and has("name") and has("modules") and has("scripts")) then "ok" else "no" end')"
-eq "the unit shell tests are the ones without real services" "check-executable-scripts lint-scripts test-blood-key test-stable-secrets test-environment-down test-image-tags test-platform-release test-require-tests" \
+eq "the unit shell tests are the ones without real services" "check-executable-scripts lint-scripts test-blood-key test-stable-secrets test-environment-down test-deploy-data test-image-tags test-platform-release test-require-tests" \
   "$("$parts" scripts-tests unit | sed 's/::.*//' | paste -sd' ' -)"
 eq "the functional shell tests use real services" "test-db-backup test-build-cache test-release-parts" \
   "$("$parts" scripts-tests functional | sed 's/::.*//' | paste -sd' ' -)"

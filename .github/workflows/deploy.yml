@@ -6,6 +6,13 @@ on:
   push:
     branches: [qa, production]
   workflow_dispatch:       # run it from the qa or production branch (new lab session, retry)
+    inputs:
+      # YAW-364: where a cluster that was just created gets its data. A cluster that already has its data keeps it.
+      data:
+        description: "Data of a new cluster: its latest backup, or the seed data (seed: qa only)"
+        type: choice
+        options: [backup, seed]
+        default: backup
 
 permissions:
   contents: read
@@ -141,6 +148,13 @@ jobs:
           deploy/n8n/check-owner.sh
           aws sts get-caller-identity >/dev/null ||
             { echo "::error::The AWS credentials are expired. Start the lab, run 'make aws-secrets ENV=$ENVIRONMENT' and re-run."; exit 1; }
+
+      # A push has no input: backup. seed is refused in production here, before anything is applied.
+      - name: Choose the data
+        id: data
+        env:
+          DATA: ${{ inputs.data }}
+        run: .github/scripts/deploy-data.sh mode
 
       - name: Wait for ci of this commit
         run: .github/scripts/wait-for-ci.sh "$GITHUB_SHA"
@@ -351,6 +365,26 @@ jobs:
           aws ssm put-parameter --cli-input-json "file://$RUNNER_TEMP/input.json" >/dev/null
           rm "$RUNNER_TEMP/input.json"
 
+      # YAW-364, the start of an environment that was destroyed: the node gets the sources of this commit and says whether
+      # its cluster is new. A new cluster gets the certificate of the latest backup before the chart is installed, so that
+      # the Ingress finds it and cert-manager asks Let's Encrypt for none (YAW-358). A cluster that has its data is left alone.
+      - name: Prepare the node
+        id: state
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          INSTANCE: ${{ steps.infra.outputs.control_plane_instance_id }}
+          GIT_SHA: ${{ github.sha }}
+        run: .github/scripts/deploy-data.sh prepare
+
+      - name: Restore the certificate of the latest backup
+        if: ${{ env.MODE != 'terraform' }}
+        env:
+          DATA: ${{ steps.data.outputs.data }}
+          STATE: ${{ steps.state.outputs.state }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          PUBLIC_URL: ${{ steps.infra.outputs.public_url }}
+        run: .github/scripts/deploy-data.sh tls
+
       # RDS_*: empty unless Terraform created the instance (rds_enabled), see "Read the RDS outputs". RDS_ALLOW_LEAVE_RDS is
       # the variable of the GitHub environment that allows going back to the in-cluster PostgreSQL on purpose.
       - name: Deploy with Helm on the node
@@ -375,6 +409,22 @@ jobs:
             "RDS_MASTER_PASSWORD_PARAMETER=$RDS_MASTER_PASSWORD_PARAMETER" "RDS_ENGINE_MAJOR=$RDS_ENGINE_MAJOR" \
             "RDS_ALLOW_LEAVE_RDS=$RDS_ALLOW_LEAVE_RDS" \
             "NODE_ROLES=${{ steps.infra.outputs.node_roles }}" | tee "$RUNNER_TEMP/node-deploy.log"
+
+      # YAW-364: a new cluster gets the data of the latest backup of the environment (databases, cold chain, directory),
+      # or keeps the seed data (data=seed, or the very first deployment). If the environment had backups and the bucket has
+      # none, or the restore fails, the deployment fails here and says which services stay stopped.
+      - name: Restore the data of the latest backup
+        if: ${{ env.MODE == 'full' }}
+        env:
+          DATA: ${{ steps.data.outputs.data }}
+          STATE: ${{ steps.state.outputs.state }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          PUBLIC_URL: ${{ steps.infra.outputs.public_url }}
+          INSTANCE: ${{ steps.infra.outputs.control_plane_instance_id }}
+          GIT_SHA: ${{ github.sha }}
+          DB_MODE: ${{ steps.rds.outputs.address != '' && 'rds' || 'in-cluster' }}
+          TIMEOUT_S: "3000"
+        run: .github/scripts/deploy-data.sh restore
 
       # Without the web, ms-donors and n8n of the platform part these checks (web, API, notifications) cannot pass: the rollout of
       # the platform services is what `helm --wait` verifies.

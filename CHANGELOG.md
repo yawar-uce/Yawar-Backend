@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions per m
 
 ## [Unreleased]
 ### Added
+- Start of an environment that was destroyed (YAW-364): `deploy.yml` has the input `data` (`backup`, the default, or `seed`, qa only). A cluster that was just created gets the TLS certificate of the latest backup before the chart is installed and its data after it, before the smoke test; a first deployment with no backup behaves as `seed` and says so; an environment that had backups and finds none stops. A cluster that already has its data is never replaced by a deployment (ConfigMap `yawar-data`). The shutdown now also stops the microservices and n8n after the drain and before the backup, and starts them again if it does not reach the verified backup.
 - Workflow `environment-down` (YAW-363), started by hand for qa or production: it stops with nothing touched if the AWS credentials are expired, `BACKUP_PASSPHRASE` is missing or a stable secret is not in SSM; closes the ways in and waits until the RabbitMQ queues are empty and no Kafka consumer group is behind (on a timeout everything is started again); makes the backup kept in the bucket; verifies it there; and only then destroys the Terraform root of the environment, with a checked plan. The persistent root is never touched.
 
 ### Changed

@@ -381,6 +381,14 @@ ad_bind_ensure() {
 }
 
 # Workload that writes to the database of a service: n8n is a StatefulSet, the others are Deployments.
+# Where the data of this cluster comes from (YAW-364, node-data-state.sh): the key origin of the ConfigMap yawar-data.
+data_origin() { kubectl -n "$NS" get configmap yawar-data --ignore-not-found -o 'jsonpath={.data.origin}'; }
+data_origin_set() { # <origin>
+  [[ $1 =~ ^(pending|existing|seed|backup:[A-Za-z0-9._/-]+)$ ]] || { echo "unexpected origin of the data" >&2; return 1; }
+  kubectl -n "$NS" create configmap yawar-data "--from-literal=origin=$1" "--from-literal=since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --dry-run=client -o yaml | kubectl -n "$NS" apply -f - >/dev/null
+}
+
 workload_kind() { if [ "$1" = n8n ]; then echo statefulset; else echo deployment; fi; }
 
 # Value of <key> of the Kubernetes Secret <name>; never printed by the callers.
