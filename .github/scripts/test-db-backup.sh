@@ -49,7 +49,7 @@ case "$1 $2" in
       *yawar-tls*)
         [ -f "$FAKE/cluster/yawar-tls.json" ] || exit 0
         case "$*" in
-          *"-o json"*) cat "$FAKE/cluster/yawar-tls.json" ;;
+          *"-o json") cat "$FAKE/cluster/yawar-tls.json" ;; # the whole object; otherwise the jsonpath of tls.crt
           *) python3 -I -c 'import json, sys; sys.stdout.write(json.load(open(sys.argv[1]))["data"]["tls.crt"])' "$FAKE/cluster/yawar-tls.json" ;;
         esac ;;
       *ms-donors-secrets*) printf yes ;;

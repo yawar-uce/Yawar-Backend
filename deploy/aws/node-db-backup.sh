@@ -5,7 +5,8 @@
 # node; no data is printed.
 #
 # Archive: rows.tsv (database, table, rows), db/<database>.dump, timescale/coldchain_db.dump and timescale/version (only
-# where the cold chain runs), n8n-workflows.json, keycloak-admin-user, keycloak-admin-password.
+# where the cold chain runs), tls/<secret>.json (the certificate of the public host, YAW-358), n8n-workflows.json,
+# keycloak-admin-user, keycloak-admin-password.
 #
 # Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster: with rds the dumps are made by a Pod inside the cluster against the
@@ -85,6 +86,21 @@ SQL
 else
   echo "cold chain: no TimescaleDB in this environment, nothing to dump"
 fi
+
+# The certificate of the public host: the Secret of every Ingress with TLS, so that a recreated environment does not ask
+# Let's Encrypt for a new one (YAW-358). Its key is inside the encrypted archive only.
+mkdir -m 700 "$work/data/tls"
+tls_saved=0
+for name in $(tls_secret_names); do
+  [[ $name =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo "unexpected TLS Secret name" >&2; exit 1; }
+  if tls_save "$name" "$work/data/tls/$name.json"; then
+    tls_saved=$((tls_saved + 1))
+    echo "tls: certificate Secret $name saved"
+  else
+    echo "tls: the Secret $name holds no certificate yet, nothing to save"
+  fi
+done
+[ "$tls_saved" -gt 0 ] || echo "tls: this environment serves no certificate, nothing to save"
 
 # n8n keeps its data in its own volume: the workflows are exported (its credentials come from the deployment).
 if [ -n "$(kubectl -n "$NS" get pod n8n-0 --ignore-not-found -o name)" ]; then

@@ -5,12 +5,19 @@
 # A wrong passphrase or a damaged file stop it before anything is touched; if it fails later, the services stay
 # stopped and running it again is safe.
 #
-# Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
+# The certificate of the public host comes back too (YAW-358), before any service is stopped, unless the cluster holds a
+# good one. ONLY=tls restores nothing else: a deployment runs it before the chart is installed, so that the Ingress
+# finds its certificate and cert-manager requests none; it needs no database and creates the namespace if it is missing.
+#
+# Env: ONLY ("" | tls), PUBLIC_URL (the public address; without it the host of the Ingress of the cluster is used),
+#      ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster). With rds the databases and their owner roles must already exist
 #      (the Job rds-bootstrap of the chart) and the restore runs in a Pod inside the cluster against the RDS endpoint.
 set -euo pipefail
 export PATH=$PATH:/snap/bin
 : "${ENVIRONMENT:?}" "${BUCKET:?}" "${OBJECT:?}" "${PASSPHRASE_PARAMETER:?}"
+only=${ONLY:-}
+case $only in "" | tls) ;; *) echo "ONLY must be tls or empty, not '$only'; nothing was changed" >&2; exit 2 ;; esac
 # shellcheck source=deploy/aws/node-lib.sh
 . "${SRC_DIR:-/opt/yawar/src}/deploy/aws/node-lib.sh"
 umask 077
@@ -30,7 +37,7 @@ finish() {
   rm -rf "$work"
 }
 trap finish EXIT
-db_tools_start
+[ "$only" = tls ] || db_tools_start
 
 pg() { pg_exec "$1"; } # <command using $POSTGRES_USER>, stdin passed through
 sql() { pg "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $1 -tA"; } # <database>, statements on stdin
@@ -63,6 +70,29 @@ GNUPGHOME="$work/gnupg" gpg --batch --quiet --pinentry-mode loopback --passphras
 unset passphrase
 GNUPGHOME="$work/gnupg" gpgconf --kill all >/dev/null 2>&1 || true
 [ -f "$work/data/rows.tsv" ] || { echo "this file is not a Yawar backup; nothing was changed" >&2; exit 1; }
+
+# The certificate of the public host. Never an error by itself: without it cert-manager requests a new one.
+restore_tls() {
+  local host=${PUBLIC_URL:-} file found=no
+  host=${host#*://}
+  host=${host%%[:/]*}
+  [ -n "$host" ] || host=$(tls_ingress_host)
+  for file in "$work"/data/tls/*.json; do
+    [ -f "$file" ] || continue
+    found=yes
+    if [ -z "$host" ]; then
+      echo "tls: the public host is not known (no PUBLIC_URL and no Ingress with TLS here): the certificate of the backup is not restored; cert-manager will request a new one"
+      return 0
+    fi
+    tls_restore "$file" "$host"
+  done
+  [ "$found" = yes ] ||
+    echo "tls: no certificate in this backup (made before YAW-358, or where none was served): cert-manager will request a new one"
+}
+if [ "$only" = tls ]; then
+  restore_tls
+  exit 0
+fi
 
 has_key=$(kubectl -n "$NS" get secret ms-donors-secrets --ignore-not-found \
   -o 'go-template={{with index .data "DONORS_BLOOD_TYPE_KEY"}}yes{{end}}')
@@ -99,6 +129,8 @@ if [ -f "$ts_dump" ]; then
 else
   echo "this backup has no cold-chain database (made before YAW-357, or where the cold chain does not run): $TS_DB stays as it is"
 fi
+
+restore_tls # every check passed; before any service is stopped
 
 stop_writer() { # <workload>
   local current

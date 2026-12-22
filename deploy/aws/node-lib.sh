@@ -124,6 +124,81 @@ export TS_DB=coldchain_db # for the scripts that source this file
 ts_present() { [ -n "$(kubectl -n "$NS" get pod "$TS_POD" --ignore-not-found -o name)" ]; }
 ts_exec() { kubectl -n "$NS" exec -i "$TS_POD" -c timescaledb -- sh -c "export PGPASSWORD=\"\$POSTGRES_PASSWORD\"; $1"; }
 
+# --- TLS certificate of the public host (YAW-358). cert-manager keeps it in the Secret the Ingress names. A recreated
+# environment that gets it back before the Ingress exists asks Let's Encrypt for nothing (its limits are per week).
+
+# Names of the Secrets the Ingresses of the namespace use for TLS, one per line.
+tls_secret_names() {
+  kubectl -n "$NS" get ingress -o 'jsonpath={range .items[*].spec.tls[*]}{.secretName}{"\n"}{end}' | sort -u
+}
+
+# First host the Ingresses of the namespace serve with TLS, or nothing.
+tls_ingress_host() {
+  kubectl -n "$NS" get ingress -o 'jsonpath={range .items[*].spec.tls[*]}{range .hosts[*]}{@}{"\n"}{end}{end}' | head -n1
+}
+
+# tls_save <secret> <file>: the Secret as it has to be created again: name, type, data, and its labels and annotations
+# untouched, because cert-manager compares the issuer annotations with the Certificate and issues again if they differ.
+# What only the live object has is left out. Status 1 (and no file): no such Secret, or it holds no certificate yet.
+tls_save() {
+  kubectl -n "$NS" get secret "$1" --ignore-not-found -o json | python3 -I -c 'import json, sys
+raw = sys.stdin.read()
+if not raw.strip():
+    sys.exit(1)
+secret = json.loads(raw)
+data = secret.get("data") or {}
+if secret.get("type") != "kubernetes.io/tls" or not data.get("tls.crt") or not data.get("tls.key"):
+    sys.exit(1)
+meta = secret["metadata"]
+annotations = {k: v for k, v in (meta.get("annotations") or {}).items() if k != "kubectl.kubernetes.io/last-applied-configuration"}
+json.dump({"apiVersion": "v1", "kind": "Secret", "type": secret["type"],
+           "metadata": {"name": meta["name"], "labels": meta.get("labels") or {}, "annotations": annotations},
+           "data": data}, open(sys.argv[1], "w", encoding="utf-8"))' "$2" || { rm -f "$2"; return 1; }
+}
+
+# tls_usable <host>, certificate (PEM) on stdin: it is for that host and has more than TLS_MIN_DAYS (15) days left.
+# Otherwise status 1 and the reason on stdout.
+tls_usable() {
+  local pem days=${TLS_MIN_DAYS:-15}
+  pem=$(cat)
+  if [ -z "$pem" ] || ! openssl x509 -noout <<<"$pem" >/dev/null 2>&1; then echo "it holds no certificate"; return 1; fi
+  if ! openssl x509 -noout -checkhost "$1" <<<"$pem" 2>/dev/null | grep -q "does match certificate"; then
+    echo "it is not for the host $1"
+    return 1
+  fi
+  if ! openssl x509 -noout -checkend $((days * 86400)) <<<"$pem" >/dev/null 2>&1; then
+    echo "it has $days days or less left (it expires on $(openssl x509 -noout -enddate <<<"$pem" | cut -d= -f2))"
+    return 1
+  fi
+}
+
+# tls_restore <file of tls_save> <host>: puts the Secret back unless the cluster already holds a usable certificate.
+# One that is not usable (another host, about to expire) is skipped with the reason: cert-manager then requests a new
+# one, as it would have done anyway. The namespace is created if it is missing: this runs before the chart is installed.
+# Prints what it did; the key is never printed.
+tls_restore() {
+  local file=$1 host=$2 name pem reason current verb=create
+  name=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["metadata"]["name"])' "$file") || return 1
+  [[ $name =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo "tls: unexpected Secret name in the backup" >&2; return 1; }
+  pem=$(python3 -I -c 'import base64, json, sys
+sys.stdout.write(base64.b64decode(json.load(open(sys.argv[1], encoding="utf-8"))["data"]["tls.crt"]).decode())' "$file") || return 1
+  if ! reason=$(tls_usable "$host" <<<"$pem"); then
+    echo "tls: the certificate of the backup ($name) is not restored: $reason; cert-manager will request a new one"
+    return 0
+  fi
+  kubectl get namespace "$NS" >/dev/null 2>&1 || kubectl create namespace "$NS" >/dev/null
+  current=$(kubectl -n "$NS" get secret "$name" --ignore-not-found -o 'jsonpath={.data.tls\.crt}' | base64 -d 2>/dev/null || true)
+  if [ -n "$current" ]; then
+    if tls_usable "$host" <<<"$current" >/dev/null; then
+      echo "tls: the certificate of this cluster ($name, for $host) is kept: it is still good"
+      return 0
+    fi
+    verb=replace
+  fi
+  kubectl -n "$NS" "$verb" -f "$file" >/dev/null
+  echo "tls: certificate of $host restored into the Secret $name (it expires on $(openssl x509 -noout -enddate <<<"$pem" | cut -d= -f2))"
+}
+
 # Workload that writes to the database of a service: n8n is a StatefulSet, the others are Deployments.
 workload_kind() { if [ "$1" = n8n ]; then echo statefulset; else echo deployment; fi; }
 

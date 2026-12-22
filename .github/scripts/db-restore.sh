@@ -5,6 +5,8 @@
 # Usage: make db-restore ENV=qa|production FILE=backups/<file> [AWS_PROFILE=default]
 # Env: BACKUP_PASSPHRASE (otherwise asked), CONFIRM=<env> (otherwise asked). Needs `gh`, the lab credentials of the
 # account and the environment already deployed with its DONORS_BLOOD_TYPE_KEY.
+#      ONLY=tls restores only the TLS certificate of the public host (YAW-358; no database is touched) and PUBLIC_URL
+#      tells its host when the environment has no Ingress yet.
 set -euo pipefail
 # shellcheck source=.github/scripts/db-common.sh
 . "$(dirname "$0")/db-common.sh"
@@ -46,7 +48,9 @@ trap cleanup EXIT
 aws s3 cp --only-show-errors "$file" "s3://$bucket/$object"
 put_passphrase "$parameter"
 "$repo_root/deploy/aws/ssm-run.sh" "$instance" "$repo_root/deploy/aws/node-db-restore.sh" \
-  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" "DB_MODE=$DB_MODE"
+  "ENVIRONMENT=$env" "BUCKET=$bucket" "OBJECT=$object" "PASSPHRASE_PARAMETER=$parameter" "DB_MODE=$DB_MODE" \
+  "ONLY=${ONLY:-}" "PUBLIC_URL=${PUBLIC_URL:-}"
+[ "${ONLY:-}" != tls ] || exit 0
 
 echo "Restore finished. Deploy again so Keycloak gets the addresses of this account:"
 echo "  gh workflow run deploy.yml --ref $env --repo yawar-uce/Yawar-Backend"
