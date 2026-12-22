@@ -252,8 +252,9 @@ resource "aws_instance" "node" {
     }
   }
 
-  # Private nodes download their packages at first boot: the NAT route and the bastion must exist first.
-  depends_on = [aws_route_table_association.public, aws_route_table_association.private, aws_ec2_instance_state.bastion]
+  # Private nodes download their packages at first boot: the NAT route and the bastion must exist first, with its
+  # final public address (changing it would cut the downloads in progress).
+  depends_on = [aws_route_table_association.public, aws_route_table_association.private, aws_ec2_instance_state.bastion, aws_eip_association.bastion]
 }
 
 resource "aws_instance" "bastion" {
@@ -296,18 +297,32 @@ resource "aws_ec2_instance_state" "bastion" {
   state       = "running"
 }
 
-# Fixed address of the environment: the public host name is derived from it. It belongs to the control plane, or to
-# the load balancer when there is one (nlb.tf).
-resource "aws_eip" "this" {
-  domain = "vpc"
-  tags   = { Name = var.name }
+# Fixed address of the environment: the public host name is derived from it. It goes to the control plane, or to the
+# load balancer when there is one (nlb.tf). The persistent root (envs/<env>-persistent, YAW-350) owns it, so that it
+# survives "terraform destroy" of this one: here it is only found by its Name tag and associated.
+data "aws_eip" "this" {
+  tags = { Name = var.name }
 }
 
 resource "aws_eip_association" "this" {
   count         = var.load_balancer ? 0 : 1
-  allocation_id = aws_eip.this.id
+  allocation_id = data.aws_eip.this.id
   instance_id   = aws_instance.node[0].id
   depends_on    = [aws_internet_gateway.this, aws_ec2_instance_state.node]
+}
+
+# Production: the bastion takes its own address of the persistent root, a fixed SSH entry and a fixed outbound address
+# of the private nodes (it is their NAT).
+data "aws_eip" "bastion" {
+  count = var.bastion_elastic_ip ? 1 : 0
+  tags  = { Name = "${var.name}-bastion" }
+}
+
+resource "aws_eip_association" "bastion" {
+  count         = var.bastion_elastic_ip ? 1 : 0
+  allocation_id = data.aws_eip.bastion[0].id
+  instance_id   = aws_instance.bastion[0].id
+  depends_on    = [aws_internet_gateway.this, aws_ec2_instance_state.bastion]
 }
 
 moved {

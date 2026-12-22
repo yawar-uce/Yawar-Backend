@@ -50,6 +50,16 @@ variable "bastion" {
   description = "SSH to the nodes only through a bastion instance."
 }
 
+variable "bastion_elastic_ip" {
+  type        = bool
+  default     = false
+  description = "The bastion takes the Elastic IP named <name>-bastion, which the persistent root of the environment owns."
+  validation {
+    condition     = !var.bastion_elastic_ip || var.bastion
+    error_message = "bastion_elastic_ip needs bastion = true."
+  }
+}
+
 variable "key_name" {
   type        = string
   default     = "vockey" # key pair provided by the lab in us-east-1

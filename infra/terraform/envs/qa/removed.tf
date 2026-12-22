@@ -36,3 +36,12 @@ removed {
     destroy = false
   }
 }
+
+# The Elastic IP of the node moved to ../qa-persistent (YAW-350): the DNS records point to it. This state forgets it
+# without releasing it; the module now finds it by its Name tag and only associates it.
+removed {
+  from = module.cluster.aws_eip.this
+  lifecycle {
+    destroy = false
+  }
+}

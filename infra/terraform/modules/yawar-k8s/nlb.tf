@@ -33,10 +33,9 @@ resource "aws_vpc_security_group_egress_rule" "nlb_to_nodes" {
 }
 
 # An NLB with Elastic IPs needs one per zone: the extra zones get their own.
-resource "aws_eip" "lb_extra" {
-  count  = var.load_balancer ? var.availability_zones - 1 : 0
-  domain = "vpc"
-  tags   = { Name = "${var.name}-nlb-${count.index + 1}" }
+data "aws_eip" "lb_extra" {
+  count = var.load_balancer ? var.availability_zones - 1 : 0
+  tags  = { Name = "${var.name}-nlb-${count.index + 1}" }
 }
 
 resource "aws_lb" "this" {
@@ -51,7 +50,7 @@ resource "aws_lb" "this" {
     for_each = aws_subnet.public
     content {
       subnet_id     = subnet_mapping.value.id
-      allocation_id = subnet_mapping.key == 0 ? aws_eip.this.id : aws_eip.lb_extra[subnet_mapping.key - 1].id
+      allocation_id = subnet_mapping.key == 0 ? data.aws_eip.this.id : data.aws_eip.lb_extra[subnet_mapping.key - 1].id
     }
   }
   enable_cross_zone_load_balancing = true # the address of the first zone also reaches the workers of the second

@@ -36,3 +36,19 @@ removed {
     destroy = false
   }
 }
+
+# The Elastic IPs of the load balancer moved to ../production-persistent (YAW-350): the DNS records point to them. This
+# state forgets them without releasing them; the module now finds them by their Name tags and only uses them.
+removed {
+  from = module.cluster.aws_eip.this
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = module.cluster.aws_eip.lb_extra
+  lifecycle {
+    destroy = false
+  }
+}

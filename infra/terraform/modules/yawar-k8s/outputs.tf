@@ -1,9 +1,9 @@
 output "public_ip" {
-  value = aws_eip.this.public_ip
+  value = data.aws_eip.this.public_ip
 }
 
 output "public_url" {
-  value = "https://${var.public_host != "" ? var.public_host : "${var.name}-${replace(aws_eip.this.public_ip, ".", "-")}.sslip.io"}"
+  value = "https://${var.public_host != "" ? var.public_host : "${var.name}-${replace(data.aws_eip.this.public_ip, ".", "-")}.sslip.io"}"
 }
 
 output "control_plane_instance_id" {
@@ -16,7 +16,7 @@ output "node_instance_ids" {
 }
 
 output "bastion_public_ip" {
-  value = one(aws_instance.bastion[*].public_ip)
+  value = var.bastion_elastic_ip ? data.aws_eip.bastion[0].public_ip : one(aws_instance.bastion[*].public_ip)
 }
 
 output "ecr_registry" {
@@ -46,7 +46,7 @@ output "private_subnet_ids" {
 # Every public address of the environment (YAW-230): the DNS A records of a custom domain point to all of them.
 # qa: the Elastic IP of the node. production: one Elastic IP per load balancer zone.
 output "public_ips" {
-  value = concat([aws_eip.this.public_ip], aws_eip.lb_extra[*].public_ip)
+  value = concat([data.aws_eip.this.public_ip], data.aws_eip.lb_extra[*].public_ip)
 }
 
 output "vpc_id" {

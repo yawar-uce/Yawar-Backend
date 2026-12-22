@@ -16,9 +16,11 @@ module "cluster" {
   ]
   bastion       = true
   load_balancer = true
-  public_host   = var.public_host
-  admin_cidr    = var.admin_cidr
-  key_name      = var.key_name
+  # The Elastic IPs (load balancer zones and bastion) belong to ../production-persistent (YAW-350).
+  bastion_elastic_ip = true
+  public_host        = var.public_host
+  admin_cidr         = var.admin_cidr
+  key_name           = var.key_name
 
   downloads_bucket = var.downloads_bucket
 }
