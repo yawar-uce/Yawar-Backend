@@ -14,6 +14,10 @@ ad-seed: $(ENV_FILE) ## Create OUs, groups and the 10 staff users (idempotent; A
 ad-test: $(ENV_FILE) ## Simple bind over LDAPS for the 10 users (prints "10/10 binds OK")
 	ENV_FILE='$(ENV_FILE)' deploy/ad/test-binds.sh
 
+.PHONY: ad-backup-test
+ad-backup-test: ## The directory of a backup put back into a recreated environment: same ids, passwords, Keycloak users (real Samba AD and Keycloak in Docker)
+	@bash deploy/ad/backup-restore-test.sh
+
 .PHONY: ad-users
 ad-users: $(ENV_FILE) ## List the staff users with group and site (no passwords)
 	@$(COMPOSE) exec -T $(AD_SERVICE) bash -s < deploy/ad/list-users.sh

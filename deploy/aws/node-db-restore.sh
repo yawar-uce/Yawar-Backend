@@ -9,6 +9,10 @@
 # good one. ONLY=tls restores nothing else: a deployment runs it before the chart is installed, so that the Ingress
 # finds its certificate and cert-manager requests none; it needs no database and creates the namespace if it is missing.
 #
+# The directory of Samba AD comes back too when the backup has it (YAW-359): its data volume is replaced while Keycloak is
+# stopped, so that Keycloak starts on the accounts it knows (same object ids, passwords and groups). A backup without it
+# leaves the directory of the environment alone and warns that the staff get new ids in Keycloak.
+#
 # Env: ONLY ("" | tls), PUBLIC_URL (the public address; without it the host of the Ingress of the cluster is used),
 #      ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster). With rds the databases and their owner roles must already exist
@@ -29,10 +33,13 @@ replacing=no
 finish() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$replacing" = yes ]; then
-    echo "the restore did not finish: ${!replicas[*]} stay stopped; fix the cause and run it again" >&2
+    also=""
+    if [ "$ad_stopped" = yes ]; then also=", the directory (samba-ad) too"; fi
+    echo "the restore did not finish: ${!replicas[*]} stay stopped$also; fix the cause and run it again" >&2
   elif [ "$status" -ne 0 ]; then
     start_writers || true
   fi
+  ad_tools_stop
   db_tools_stop
   rm -rf "$work"
 }
@@ -130,6 +137,25 @@ else
   echo "this backup has no cold-chain database (made before YAW-357, or where the cold chain does not run): $TS_DB stays as it is"
 fi
 
+# The directory, if the backup has it. Checked here, before anything is touched.
+ad_copy=$work/data/directory
+restore_directory=no
+if [ -f "$ad_copy/samba.tar" ]; then
+  ad_present || {
+    echo "the backup holds the directory, but this environment has no Samba AD (StatefulSet $AD_STS): deploy it first;" \
+      "nothing was changed" >&2
+    exit 1
+  }
+  [[ $(cat "$ad_copy/accounts" 2>/dev/null) =~ ^[0-9]+\ [0-9a-f]{64}$ ]] ||
+    { echo "the backup does not list the accounts of its directory; nothing was changed" >&2; exit 1; }
+  restore_directory=yes
+elif ad_present; then
+  echo "WARNING: this backup has no directory (made before YAW-359): the directory of this environment stays as it is. If it" \
+    "is the one the backup was taken with, nothing changes. If the environment was created again since, Keycloak holds" \
+    "the staff accounts with the ids of the old directory: remove them from Keycloak (User federation > yawar-ad > Remove" \
+    "imported users) and deploy again; the staff then get new ids in Keycloak at their next sign-in" >&2
+fi
+
 restore_tls # every check passed; before any service is stopped
 
 stop_writer() { # <workload>
@@ -182,6 +208,12 @@ SQL
   ts_sql "$TS_DB" >/dev/null <<<'select timescaledb_post_restore();'
   counts=$(check_rows "$TS_DB" ts_sql)
   echo "database $TS_DB restored: $counts (counts match)"
+fi
+
+# The directory, while Keycloak is stopped: it starts on the accounts it knows, with the ids of its restored database.
+if [ "$restore_directory" = yes ]; then
+  ad_replace "$ad_copy" || exit 1
+  ad_bind_ensure || exit 1
 fi
 
 # The restored Keycloak database keeps the administrator password of the backup: the Secret must say the same.

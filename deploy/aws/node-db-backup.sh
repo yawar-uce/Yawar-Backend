@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Runs on the control-plane node (SSM, root): dumps every database of the PostgreSQL of the environment, the cold-chain
-# database of TimescaleDB (YAW-357), the n8n workflows and the Keycloak administrator into one archive, encrypts it with
+# database of TimescaleDB (YAW-357), the directory of Samba AD (YAW-359; it is stopped for about a minute while its
+# volume is copied), the n8n workflows and the Keycloak administrator into one archive, encrypts it with
 # the passphrase of an SSM SecureString and uploads it to the private bucket (YAW-245). Only encrypted data leaves the
 # node; no data is printed.
 #
 # Archive: rows.tsv (database, table, rows), db/<database>.dump, timescale/coldchain_db.dump and timescale/version (only
-# where the cold chain runs), tls/<secret>.json (the certificate of the public host, YAW-358), n8n-workflows.json,
-# keycloak-admin-user, keycloak-admin-password.
+# where the cold chain runs), tls/<secret>.json (the certificate of the public host, YAW-358), directory/samba.tar and
+# directory/accounts (the data volume of Samba AD and the number and digest of its accounts, YAW-359),
+# n8n-workflows.json, keycloak-admin-user, keycloak-admin-password.
 #
 # Env: ENVIRONMENT (qa|production), BUCKET, OBJECT, PASSPHRASE_PARAMETER, SRC_DIR,
 #      DB_MODE (in-cluster | rds, default in-cluster: with rds the dumps are made by a Pod inside the cluster against the
@@ -18,7 +20,7 @@ export PATH=$PATH:/snap/bin
 . "${SRC_DIR:-/opt/yawar/src}/deploy/aws/node-lib.sh"
 umask 077
 work=$(mktemp -d)
-trap 'db_tools_stop; rm -rf "$work"' EXIT
+trap 'ad_resume; db_tools_stop; rm -rf "$work"' EXIT
 db_tools_start
 mkdir -m 700 "$work/gnupg" "$work/data" "$work/data/db"
 
@@ -101,6 +103,15 @@ for name in $(tls_secret_names); do
   fi
 done
 [ "$tls_saved" -gt 0 ] || echo "tls: this environment serves no certificate, nothing to save"
+
+# The directory: the staff accounts with their object ids (Keycloak knows them by these), passwords and groups, so that a
+# recreated environment gets the same people back (YAW-359). After the databases: Keycloak was dumped with the ids that
+# this directory has.
+if ad_present; then
+  ad_backup "$work/data/directory" || { echo "the directory could not be copied: no backup was made" >&2; exit 1; }
+else
+  echo "directory: no Samba AD in this environment, nothing to copy"
+fi
 
 # n8n keeps its data in its own volume: the workflows are exported (its credentials come from the deployment).
 if [ -n "$(kubectl -n "$NS" get pod n8n-0 --ignore-not-found -o name)" ]; then

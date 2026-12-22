@@ -199,6 +199,140 @@ sys.stdout.write(base64.b64decode(json.load(open(sys.argv[1], encoding="utf-8"))
   echo "tls: certificate of $host restored into the Secret $name (it expires on $(openssl x509 -noout -enddate <<<"$pem" | cut -d= -f2))"
 }
 
+# --- The directory (Samba AD, YAW-359). Its state is the data volume of the StatefulSet samba-ad: the database with
+# every account (object id, password, groups), sysvol and smb.conf. It is copied and put back as a whole, with Samba AD
+# stopped (a consistent database), through a short-lived Pod of the same image on the same volume claim. The LDAPS
+# certificate is not in it: it is the Secret samba-ad-tls of the cluster, mounted over tls/, which Keycloak trusts too.
+AD_STS=samba-ad
+AD_POD=samba-ad-0
+AD_TOOLS_POD=yawar-ad-tools
+AD_DATA=/var/lib/samba
+ad_stopped=no
+ad_tools_up=no
+
+ad_present() { [ -n "$(kubectl -n "$NS" get statefulset "$AD_STS" --ignore-not-found -o name)" ]; }
+
+ad_stop() {
+  ad_stopped=yes
+  kubectl -n "$NS" scale statefulset "$AD_STS" --replicas=0 >/dev/null || return 1
+  kubectl -n "$NS" wait --for=delete "pod/$AD_POD" --timeout=5m >/dev/null
+}
+
+# Ready means that LDAPS answers and the seed of the chart has run (it creates nothing that the directory already has).
+ad_start() {
+  kubectl -n "$NS" scale statefulset "$AD_STS" --replicas=1 >/dev/null || return 1
+  kubectl -n "$NS" rollout status "statefulset/$AD_STS" --timeout=15m >/dev/null || return 1
+  ad_stopped=no
+}
+
+# After a copy that failed: the volume was only read, so Samba AD starts again.
+ad_resume() {
+  [ "$ad_stopped" = yes ] || return 0
+  ad_tools_stop
+  ad_start || echo "WARNING: Samba AD could not be started again: kubectl -n $NS scale statefulset $AD_STS --replicas=1" >&2
+}
+
+# The tools Pod: the image of Samba AD (its tar and ldbsearch) on the volume claim, scheduled like the StatefulSet (node
+# selector, tolerations, pull secrets). It gets no Secret.
+ad_tools_start() {
+  local manifest
+  manifest=$(mktemp) || return 1
+  kubectl -n "$NS" get statefulset "$AD_STS" -o json | python3 -I -c 'import json, sys
+spec = json.load(sys.stdin)["spec"]["template"]["spec"]
+pod = {"apiVersion": "v1", "kind": "Pod",
+       "metadata": {"name": sys.argv[1], "labels": {"app.kubernetes.io/name": "ad-tools", "app.kubernetes.io/part-of": "yawar"}},
+       "spec": {"restartPolicy": "Never", "automountServiceAccountToken": False, "enableServiceLinks": False,
+                "containers": [{"name": "tools", "image": spec["containers"][0]["image"], "command": ["sleep", "7200"],
+                                "volumeMounts": [{"name": "data", "mountPath": sys.argv[2]}],
+                                "resources": {"requests": {"cpu": "10m", "memory": "64Mi"}, "limits": {"memory": "512Mi"}}}],
+                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": sys.argv[3]}}]}}
+for key in ("imagePullSecrets", "nodeSelector", "tolerations", "affinity"):
+    if spec.get(key):
+        pod["spec"][key] = spec[key]
+json.dump(pod, sys.stdout)' "$AD_TOOLS_POD" "$AD_DATA" "data-$AD_POD" >"$manifest" || { rm -f "$manifest"; return 1; }
+  kubectl -n "$NS" delete pod "$AD_TOOLS_POD" --ignore-not-found --wait=true >/dev/null 2>&1 || true # left by a run that died
+  ad_tools_up=yes
+  kubectl -n "$NS" create -f "$manifest" >/dev/null || { rm -f "$manifest"; return 1; }
+  rm -f "$manifest"
+  kubectl -n "$NS" wait --for=condition=Ready "pod/$AD_TOOLS_POD" --timeout=5m >/dev/null
+}
+
+ad_tools_stop() {
+  [ "$ad_tools_up" = yes ] || return 0
+  kubectl -n "$NS" delete pod "$AD_TOOLS_POD" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  ad_tools_up=no
+}
+
+ad_tools_exec() { kubectl -n "$NS" exec -i "$AD_TOOLS_POD" -c tools -- bash -c "$1"; } # <command>, stdin passed through
+
+# "<number of accounts> <SHA-256 of their names and object ids>", read from the stopped database in the tools Pod. The
+# backup records it and the restore compares it: the directory that came back has the same people with the same ids.
+ad_accounts_digest() {
+  local list
+  list=$(ad_tools_exec "ln -sf $AD_DATA/smb.conf /etc/samba/smb.conf && ldbsearch -H $AD_DATA/private/sam.ldb '(&(objectCategory=person)(objectClass=user))' sAMAccountName objectGUID" </dev/null |
+    awk '/^sAMAccountName: / { name = $2 } /^objectGUID: / { id = $2 }
+      /^$/ { if (name != "" && id != "") print name, id; name = ""; id = "" }
+      END { if (name != "" && id != "") print name, id }' | LC_ALL=C sort) || return 1
+  [ -n "$list" ] || return 1
+  printf '%s %s\n' "$(wc -l <<<"$list" | tr -d ' ')" "$(sha256sum <<<"$list" | cut -d' ' -f1)"
+}
+
+# ad_backup <new folder>: samba.tar (the data volume, without the mount point of the LDAPS certificate) and accounts (the
+# digest above). Samba AD is stopped meanwhile, about a minute in which staff cannot sign in. Prints the number of accounts.
+ad_backup() {
+  local digest
+  mkdir -m 700 "$1" || return 1
+  ad_stop || return 1
+  ad_tools_start || return 1
+  ad_tools_exec "tar -C $AD_DATA --exclude=./tls --warning=no-file-ignored --numeric-owner --xattrs --xattrs-include='*' -cpf - ." </dev/null >"$1/samba.tar" || return 1
+  tar -tf "$1/samba.tar" ./private/sam.ldb >/dev/null 2>&1 || { echo "directory: the copy holds no database" >&2; return 1; }
+  digest=$(ad_accounts_digest) || { echo "directory: the accounts of the copy could not be read" >&2; return 1; }
+  printf '%s\n' "$digest" >"$1/accounts"
+  ad_tools_stop
+  ad_start || return 1
+  echo "directory: ${digest%% *} accounts saved (Samba AD was stopped for the copy and runs again)"
+}
+
+# ad_replace <folder of ad_backup>: REPLACES the data volume with the copy and checks that the accounts are the ones the
+# backup lists. On a failure Samba AD stays stopped (the caller keeps Keycloak stopped too); running it again is safe.
+ad_replace() {
+  local digest
+  ad_stop || return 1
+  ad_tools_start || return 1
+  ad_tools_exec "find $AD_DATA -mindepth 1 ! -path $AD_DATA/tls ! -path '$AD_DATA/tls/*' -delete && tar -C $AD_DATA --numeric-owner --xattrs --xattrs-include='*' -xpf -" \
+    <"$1/samba.tar" || { echo "directory: the copy of the backup could not be put back" >&2; return 1; }
+  digest=$(ad_accounts_digest) || { echo "directory: the accounts of the restored directory could not be read" >&2; return 1; }
+  if [ "$digest" != "$(cat "$1/accounts")" ]; then
+    echo "directory: the accounts of the restored directory are not the ones of the backup" >&2
+    return 1
+  fi
+  ad_tools_stop
+  ad_start || return 1
+  echo "directory restored: ${digest%% *} accounts (ids match)"
+}
+
+# A bind over LDAPS as the account of Keycloak (svc.keycloak), inside the pod of Samba AD; its password on stdin.
+ad_bind() {
+  kubectl -n "$NS" exec -i "$AD_POD" -c samba-ad -- bash -c "LDAPTLS_CACERT=$AD_DATA/tls/ca.pem ldapsearch -LLL -x -H ldaps://samba-ad:636 -D 'svc.keycloak@yawar.lab' -y /dev/stdin -b 'OU=Servicios,OU=Yawar,DC=yawar,DC=lab' '(sAMAccountName=svc.keycloak)' dn 2>/dev/null | grep -q '^dn: '"
+}
+
+# The directory of a backup holds the password that the bind account of Keycloak had then; Keycloak binds with
+# SVC_KEYCLOAK of the Secret of this cluster (the realm is applied with it). If they differ, the account is set to the
+# one of the cluster. Only this service account: the people keep the passwords of the backup. Nothing is printed.
+ad_bind_ensure() {
+  local password
+  password=$(secret samba-ad-secrets SVC_KEYCLOAK) || return 1
+  if printf '%s' "$password" | ad_bind; then
+    echo "directory: the bind account of Keycloak accepts the password of this cluster"
+    return 0
+  fi
+  printf '%s\n%s\n' "$password" "$password" |
+    kubectl -n "$NS" exec -i "$AD_POD" -c samba-ad -- samba-tool user setpassword svc.keycloak >/dev/null 2>&1 &&
+    printf '%s' "$password" | ad_bind ||
+    { echo "directory: the bind account of Keycloak does not accept the password of this cluster and could not be set to it" >&2; return 1; }
+  echo "directory: the bind account of Keycloak had the password of the backup; it was set to the one of this cluster"
+}
+
 # Workload that writes to the database of a service: n8n is a StatefulSet, the others are Deployments.
 workload_kind() { if [ "$1" = n8n ]; then echo statefulset; else echo deployment; fi; }
 
