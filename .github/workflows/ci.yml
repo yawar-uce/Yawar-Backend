@@ -128,6 +128,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/check-executable-scripts.sh
 
+      - name: Shell scripts (shellcheck) and workflows (actionlint), pinned versions
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/lint-scripts.sh
+
       - name: n8n workflows (cold-chain alert dedupe and routing)
         if: ${{ env.RUN == 'true' }}
         run: node --test deploy/n8n/*.test.mjs
@@ -151,6 +155,10 @@ jobs:
       - name: Blood type key handling
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-blood-key.sh
+
+      - name: Stable secrets come back from SSM in a recreated environment (fake kubectl and aws)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-stable-secrets.sh
 
       - name: Production release parts (plan, guard, deployment mode, no ci and no tag before the last part)
         if: ${{ env.RUN == 'true' }}
