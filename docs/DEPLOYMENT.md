@@ -37,6 +37,7 @@ GitHub → Settings → Environments of Yawar-Backend (`qa` and `production`):
 | `SMTP_FROM` | variable | production (optional) | sender of Keycloak's email, if it differs from `SMTP_USER` (n8n sends from `SMTP_USER`) |
 | `PUBLIC_HOST` | variable | both (optional) | domain of that environment, with DNS A records to every public IP; empty: `sslip.io` ([Custom domain](#custom-domain)) |
 | `AWS_REGION` | variable | optional | default `us-east-1` |
+| `IMPORT_EIP_ALLOCATION_IDS`, `IMPORT_ECR_REPOSITORIES` | variables | both (normally unset) | override of what the deployment finds by itself for the [persistent stack](#persistent-stack), as JSON: `{"public-0":"eipalloc-…"}` and `["ms-donors","web"]` |
 | `AWS_*` credentials | secrets | both | written by `make aws-secrets` every session |
 
 ```bash
@@ -98,11 +99,128 @@ What does not move: Active Directory users are recreated by the new environment 
 passwords), n8n execution history, logs and metrics, and messages waiting in RabbitMQ (the unsent ones of the outbox
 are in the database and are sent again).
 
+## Persistent stack
+Each environment has two Terraform states in its state bucket (YAW-350), so that the environment can be destroyed
+between lab sessions without losing its addresses or its images:
+
+| Root | State key | Owns | Destroyed between sessions |
+|---|---|---|---|
+| `infra/terraform/envs/<env>-persistent` | `yawar/<env>-persistent/terraform.tfstate` | the Elastic IPs (qa: the node; production: one per load balancer zone and the bastion) and the ECR repositories `yawar/*` with their lifecycle policy | **never**: they refuse it (`prevent_destroy`) |
+| `infra/terraform/envs/<env>` | `yawar/<env>/terraform.tfstate` | everything else: network, instances, load balancer, RDS, Edge API. It finds the Elastic IPs by their `Name` tags and only associates them | yes |
+
+Every deployment applies the persistent root first. Before that it looks up what the account already has, the
+Elastic IPs by `Name` tag (`yawar-<env>`, `yawar-production-nlb-1`, `yawar-production-bastion`) and the repositories
+by name, and imports it, so nothing is created twice; what is missing is created. No allocation id is typed by hand.
+The root of the environment is not applied while the persistent root has no state.
+
+**Promotion rule:** YAW-351, YAW-352, YAW-353 and YAW-354 are merged to `dev` one by one, but they reach `qa` and
+`production` **together, in one promotion**. Only YAW-354 makes the pipeline apply the persistent root; the earlier
+ones alone would make the environment root forget resources that no state owns yet.
+
+### One-time migration
+The first deployment with these changes moves the resources from one state to the other. Nothing is released,
+deleted or recreated: the persistent root imports them and the environment root forgets them (`removed` blocks with
+`destroy = false`). **Order: qa first, verify, and only then production.** qa is the rehearsal.
+
+Before each environment, with the lab credentials of its account, write down what exists (read-only):
+
+```bash
+aws ec2 describe-addresses --filters "Name=tag:Project,Values=yawar" --output text \
+  --query 'Addresses[].[Tags[?Key==`Name`]|[0].Value,AllocationId,PublicIp,AssociationId]'
+aws ecr describe-repositories --query 'repositories[].repositoryName' --output text
+aws ecr describe-images --repository-name yawar/ms-donors --query 'length(imageDetails)'
+```
+
+**qa**
+1. `make aws-secrets ENV=qa DEPLOY=0`, then merge the promotion `dev → qa` that carries the four tasks.
+2. In the run, the step *Apply the persistent stack* prints the import variables it found: the allocation id written
+   down and every repository. It must end with `Apply complete! Resources: 12 imported, 11 added, … 0 destroyed`
+   (the address and the 11 repositories imported; the 11 lifecycle policies are written again with the same rules).
+3. The step *Apply the infrastructure* must list the address and the repositories as *will no longer be managed by
+   Terraform, but will not be destroyed*, and end with **`0 destroyed`**.
+4. Verify: the *Public IP* of the job summary is the address written down; the first command above gives the same
+   allocation id; the image count is the same; `curl -sS -o /dev/null -w '%{http_code}\n' https://<qa host>/` answers
+   `200`.
+5. Run the deployment once more (`make aws-secrets ENV=qa`): both applies must change nothing of these resources.
+
+**production**, only after qa is verified, and **outside a demo**: the first apply gives the bastion its Elastic IP,
+so **its public address changes once**. The bastion is the NAT of the private nodes: their outbound traffic (image
+pulls, SSM, the certificate renewals) is cut for a few seconds while the address is swapped, and SSH goes to the new
+address from then on. The public URL does not change: it uses the addresses of the load balancer.
+
+1. `make aws-secrets ENV=production DEPLOY=0`, then merge the promotion `qa → production`.
+2. Check the same two steps as in qa: 13 imported (two addresses and the 11 repositories) and the address of the
+   bastion among the added ones; in the infrastructure step the only addition is the association of that address
+   with the bastion, and still `0 destroyed`.
+3. Verify right after the run:
+
+   ```bash
+   # SSM reachability: every node answers Online (they reach SSM through the bastion)
+   aws ssm describe-instance-information --output text \
+     --query 'InstanceInformationList[].[InstanceId,PingStatus]'
+   # outbound access from a private node: it must print the new address of the bastion
+   aws ec2 describe-addresses --filters "Name=tag:Name,Values=yawar-production-bastion" \
+     --query 'Addresses[0].PublicIp' --output text
+   id=$(aws ssm send-command --instance-ids <control plane instance id> --document-name AWS-RunShellScript \
+     --parameters 'commands=["curl -sS --max-time 10 https://checkip.amazonaws.com"]' --query Command.CommandId --output text)
+   aws ssm get-command-invocation --command-id "$id" --instance-id <control plane instance id> \
+     --query StandardOutputContent --output text
+   # the public URL still answers, on the same addresses as before
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<production host>/
+   ```
+   The control plane instance id is in the log of the step *Apply the infrastructure*
+   (`control_plane_instance_id`). Use the new bastion address in your SSH command.
+
+### If the migration fails
+Every way out below is a re-run, an import or a `terraform state rm` (which only makes a state forget). **Never** run
+`terraform destroy` in a persistent root, `aws ec2 release-address` or `aws ecr delete-repository`: those are the
+only commands that lose an address or the images.
+
+| # | Where it stopped | Persistent root | Environment root | Do |
+|---|---|---|---|---|
+| 1 | the lookup: two addresses with one `Name` tag | unchanged | unchanged | see which one is in use (it has an `AssociationId`, or it is the one the DNS points to) and remove the tag from the other, which stays allocated: `aws ec2 delete-tags --resources <eipalloc of the unused one> --tags Key=Name`. Re-run |
+| 2 | *Apply the persistent stack*, half way (expired credentials, an import error) | owns part of the resources | still owns all of them | re-run the deployment: what is already imported is skipped. Both states naming the same resource is harmless: neither destroys it |
+| 3 | the check of the persistent state | has no state | unchanged | re-run the whole deployment, not only the failed step |
+| 4 | *Apply the infrastructure*, half way | owns everything | forgot some or all of them; in production the bastion may or may not have its address yet | re-run. If Terraform says `no matching EIP found` or `multiple EIPs matched`, compare the `Name` tags with the table above (first command of [One-time migration](#one-time-migration)) and fix the tags, never the addresses |
+| 5 | you want the previous code back | owns everything | forgot everything | give the resources back to the previous owner **before** deploying the previous code, as below. Deploying it first would create new addresses |
+
+Returning the resources to the environment root (row 5). This is the only time Terraform runs from a laptop; lab
+credentials of the account, example for qa:
+
+```bash
+env=qa
+account=$(aws sts get-caller-identity --query Account --output text)
+bucket=yawar-tfstate-$env-$account
+export TF_VAR_admin_cidr=<your ip>/32 TF_VAR_downloads_bucket=yawar-$env-downloads-$account
+
+# 1. From a checkout of the commit BEFORE the migration: the environment root adopts them again.
+old() { terraform -chdir=infra/terraform/envs/$env "$@"; }
+old init -input=false -backend-config="bucket=$bucket" -backend-config="region=us-east-1"
+old import 'module.cluster.aws_eip.this' <eipalloc of the Name tag yawar-$env>
+# production only: old import 'module.cluster.aws_eip.lb_extra[0]' <eipalloc of yawar-production-nlb-1>
+for r in config-server discovery-service api-gateway ms-donors ms-appointments ms-inventory ms-distribution \
+  ms-cold-chain coldchain-simulator samba-ad web; do
+  old import "module.cluster.aws_ecr_repository.this[\"$r\"]" "yawar/$r"
+  old import "module.cluster.aws_ecr_lifecycle_policy.this[\"$r\"]" "yawar/$r"
+done
+# production only, so that the bastion keeps its new address instead of losing it:
+#   old state rm 'module.cluster.aws_eip_association.bastion[0]'
+old plan    # must add or destroy no aws_eip and no aws_ecr_repository
+
+# 2. From a checkout WITH the migration: the persistent root forgets them (nothing is deleted).
+new() { terraform -chdir=infra/terraform/envs/$env-persistent "$@"; }
+new init -input=false -backend-config="bucket=$bucket" -backend-config="region=us-east-1"
+new state rm aws_eip.this aws_ecr_repository.this aws_ecr_lifecycle_policy.this
+```
+Then revert the promotion in the branch and let it deploy. In production the Elastic IP of the bastion stays
+allocated and associated, owned by no state; the next migration finds it by its tag and imports it.
+
 ## What the workflow does
 1. Checks the settings and credentials, and waits for `ci` of the commit to succeed.
 2. production: finds the successful qa run with the same files and downloads its images.
-3. Creates the Terraform state and downloads buckets if missing and applies `infra/terraform/envs/<environment>`; this also starts
-   stopped instances.
+3. Creates the Terraform state and downloads buckets if missing. Applies the [persistent stack](#persistent-stack)
+   `infra/terraform/envs/<environment>-persistent` (Elastic IPs, ECR repositories), importing what already exists, and
+   then `infra/terraform/envs/<environment>`, which only uses those addresses; this also starts stopped instances.
 4. qa: pushes the missing images (`.github/scripts/push-images.sh`) and waits for `yawar/web:<frontend qa commit>`.
    production: copies the verified images into its ECR and checks that the digests are the ones of qa.
 5. On the control-plane node through SSM (no SSH): waits for the cluster, checks out this public repository at the
@@ -136,7 +254,7 @@ sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n yawar-<environment> get 
 What to query and how long it is kept: [chart, "Observability"](../deploy/helm/yawar/README.md#observability).
 
 ## First deployment
-- The ECR repositories are created by step 3, so the `publish` job of Yawar-Frontend fails before it. Merge the
+- The ECR repositories are created by step 3 (the persistent stack; from then on they stay), so the `publish` job of Yawar-Frontend fails before it. Merge the
   frontend promotion too, and when the backend run is waiting for the web image (15 minutes), re-run the frontend job.
   If the wait ran out, re-run the backend run afterwards.
 - A new node needs about 10 minutes to install Kubernetes.
@@ -169,6 +287,9 @@ To go back to sslip.io, delete `PUBLIC_HOST` and deploy again.
 | web image not in ECR | re-run `publish` in Yawar-Frontend (qa), then re-run |
 | node bootstrap did not finish | on the node: `/var/log/yawar-bootstrap.log` (SSM Session Manager or SSH with the lab key) |
 | no qa deployment has the same files | promote through `qa` first; the artifact lasts 30 days |
+| `Elastic IPs carry the Name tag …` | two addresses have the tag of the environment; nothing was applied: [If the migration fails](#if-the-migration-fails), row 1 |
+| `The persistent Terraform root of … has no state` | nothing was applied: re-run the whole deployment, so that the step *Apply the persistent stack* runs first |
+| `no matching EIP found` or `multiple EIPs matched` (Terraform) | the Name tags of the addresses changed: [If the migration fails](#if-the-migration-fails), row 4 |
 | `donor notifications: ms-donors still has … events to publish` | n8n is stopped: check `ms-donors` and RabbitMQ, then re-run the deployment |
 | `donor notifications:` or `n8n check failed` | the message names what is wrong; logs: [deploy/n8n/README.md](../deploy/n8n/README.md#operation) |
 

@@ -5,11 +5,12 @@ laptop; locally only `make tf-check` (no credentials, nothing is created).
 
 | Path | Content |
 |---|---|
-| `modules/yawar-k8s` | VPC per environment: qa one public subnet; production public and private subnets in two zones with the bastion as NAT (YAW-228). Security groups, EC2 nodes, Elastic IP, optional network load balancer, ECR repositories `yawar/*` |
+| `modules/yawar-k8s` | VPC per environment: qa one public subnet; production public and private subnets in two zones with the bastion as NAT (YAW-228). Security groups, EC2 nodes, optional network load balancer. It owns no Elastic IP and no ECR repository: it finds the addresses of the persistent root by their `Name` tags and only associates them (node, load balancer zones and, with `bastion_elastic_ip`, the bastion) |
 | `modules/rds` | RDS PostgreSQL 16 (YAW-103, ADR-050), off by default: two private data subnets, security group open only to the nodes, encrypted, automated backups, [README](modules/rds/README.md) |
 | `modules/edge-api` | Amazon API Gateway HTTP API in front of the API Gateway (YAW-252, ADR-051), off by default: VPC Link to the NLB, JWT authorizer (Keycloak issuer and audience), throttling, access logs without secrets, [README](modules/edge-api/README.md) |
-| `envs/qa` (account A) | one `t3.large`: single-node Kubernetes |
-| `envs/production` (account B) | three `t3.large` (one control plane, two workers), `t3.micro` bastion, network load balancer (TCP 80/443, PROXY protocol) on the workers |
+| `envs/qa-persistent`, `envs/production-persistent` | what survives `terraform destroy` of the environment (YAW-350), each with its own state key `yawar/<env>-persistent/terraform.tfstate`: the Elastic IPs (qa: the node; production: one per load balancer zone and the bastion) and the ECR repositories `yawar/*` with their lifecycle policy. `prevent_destroy` on both. Applied first by CI, never destroyed |
+| `envs/qa` (account A) | the ephemeral root of qa: one `t3.large`, single-node Kubernetes |
+| `envs/production` (account B) | the ephemeral root of production: three `t3.large` (one control plane, two workers), `t3.micro` bastion, network load balancer (TCP 80/443, PROXY protocol) on the workers |
 | `bootstrap-state.sh` | creates the S3 state bucket `yawar-tfstate-<env>-<account>` if missing |
 | `bootstrap-downloads.sh` | creates the private downloads bucket `yawar-<env>-downloads-<account>` if missing |
 | `s3-bucket.sh` | shared by both: private, versioned, encrypted bucket with the AWS CLI |
@@ -35,6 +36,10 @@ when ready; log: `/var/log/yawar-bootstrap.log`.
 ## Run (by CI)
 ```bash
 bucket=$(infra/terraform/bootstrap-state.sh qa)
+# 1. the persistent root, importing what the account already has (.github/scripts/persistent-stack.sh imports qa)
+terraform -chdir=infra/terraform/envs/qa-persistent init -backend-config="bucket=$bucket" -backend-config="region=us-east-1"
+terraform -chdir=infra/terraform/envs/qa-persistent apply
+# 2. the root of the environment, only once the persistent root has a state (persistent-stack.sh require-state)
 terraform -chdir=infra/terraform/envs/qa init -backend-config="bucket=$bucket" -backend-config="region=us-east-1"
 export TF_VAR_downloads_bucket=$(infra/terraform/bootstrap-downloads.sh qa)
 TF_VAR_admin_cidr=<ip>/32 terraform -chdir=infra/terraform/envs/qa apply
@@ -43,6 +48,11 @@ Outputs: `public_ip`, `public_url` (`https://yawar-<env>-<ip>.sslip.io`), `contr
 `node_instance_ids`, `bastion_public_ip`, `ecr_registry`, `downloads_bucket`, and with `rds_enabled`: `rds_address`, `rds_port`, `rds_master_username`, `rds_master_user_secret_arn`, `rds_master_password_parameter`, and with `edge_api_enabled`: `edge_api_url`, `edge_api_access_log_group`.
 
 ## Behaviour to know
+- Two states per environment (YAW-350, [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md#persistent-stack)): `envs/<env>` can be
+  destroyed between lab sessions; the addresses and the images belong to `envs/<env>-persistent`, which is never
+  destroyed. The persistent root has two variables, `import_eip_allocation_ids` and `import_ecr_repositories`, that
+  CI fills with what it finds in the account. `.github/scripts/test-terraform-stacks.sh` (part of `make tf-check`)
+  fails if the ephemeral root declares an `aws_eip` or an `aws_ecr_repository`, or holds one in its state.
 - No `aws_s3_bucket*` resources: the provider reads the Object Lock configuration, which AWS Academy denies
   (`s3:GetBucketObjectLockConfiguration`, explicit deny). Buckets are created by the scripts; `envs/*/removed.tf`
   makes older state forget the downloads bucket without deleting it.
