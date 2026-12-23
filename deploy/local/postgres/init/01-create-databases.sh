@@ -23,4 +23,16 @@ if [ -n "${APPOINTMENTS_DB_PASSWORD:-}" ]; then
 else
   echo "appointments_db skipped: APPOINTMENTS_DB_PASSWORD is not set"
 fi
+# ms-inventory. Skipped without a password, for the same reason.
+if [ -n "${INVENTORY_DB_PASSWORD:-}" ]; then
+  create_db "${INVENTORY_DB_NAME:-inventory_db}" "${INVENTORY_DB_USER:-inventory_app}" "$INVENTORY_DB_PASSWORD"
+else
+  echo "inventory_db skipped: INVENTORY_DB_PASSWORD is not set"
+fi
+# ms-distribution. Skipped without a password, for the same reason.
+if [ -n "${DISTRIBUTION_DB_PASSWORD:-}" ]; then
+  create_db "${DISTRIBUTION_DB_NAME:-distribution_db}" "${DISTRIBUTION_DB_USER:-distribution_app}" "$DISTRIBUTION_DB_PASSWORD"
+else
+  echo "distribution_db skipped: DISTRIBUTION_DB_PASSWORD is not set"
+fi
 create_db "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"

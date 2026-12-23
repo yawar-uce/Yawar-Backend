@@ -23,7 +23,7 @@ global:
     sslMode: ""           # sslmode of JDBC and libpq; "require" for RDS (rds.force_ssl=1); "" = driver default
     # Names of the databases the chart builds URLs for (the same value feeds the RDS bootstrap Job). Keycloak's name is
     # not here: its pod and the Job both read KEYCLOAK_DB_NAME of the Secret postgres-secrets.
-    names: { donors: donors_db, appointments: appointments_db, n8n: n8n }
+    names: { donors: donors_db, appointments: appointments_db, inventory: inventory_db, distribution: distribution_db, n8n: n8n }
     # PostgreSQL major version of the server in RDS mode: the same number as engine_major_version of the Terraform module
     # rds (node-deploy.sh sets it from the output). The RDS Job and make db-backup / db-restore use postgres:<this>-alpine,
     # so psql and pg_dump are never older than the server. The in-cluster StatefulSet keeps using postgres.image.
@@ -146,6 +146,74 @@ ms-appointments:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
 
+ms-inventory:
+  enabled: false                          # nothing is rendered until an environment sets it to true
+  image: { repository: yawar/ms-inventory }
+  containerPort: 8084
+  service: { port: 8084 }                 # reached only through the API Gateway
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    # The datasource is built from its parts, the same in the cluster and on RDS: only global.database changes
+    # (values-rds.yaml sets the endpoint and sslMode require). No URL and no login in the values.
+    INVENTORY_DB_HOST: "{{ .Values.global.database.host }}"
+    INVENTORY_DB_PORT: "{{ .Values.global.database.port }}"
+    INVENTORY_DB_NAME: "{{ .Values.global.database.names.inventory }}"
+    INVENTORY_DB_SSLMODE: '{{ .Values.global.database.sslMode | default "prefer" }}'
+    INVENTORY_DB_POOL_SIZE: "8"            # per replica; a small RDS instance allows about 80 connections in all
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # INVENTORY_DB_USER / _PASSWORD, RABBITMQ_*, CONFIG_SERVER_* and EUREKA_* (create-secrets.sh). The database Jobs
+  # (inventory-db in the cluster, rds-bootstrap on RDS) read the login from this same Secret, so they cannot disagree.
+  envFromSecret: ms-inventory-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
+ms-distribution:
+  enabled: false                          # as ms-inventory, which it needs to serve a request: enable them together
+  image: { repository: yawar/ms-distribution }
+  containerPort: 8085
+  service: { port: 8085 }                 # reached only through the API Gateway
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    # The datasource is built from its parts, the same in the cluster and on RDS: only global.database changes
+    # (values-rds.yaml sets the endpoint and sslMode require). No URL and no login in the values.
+    DISTRIBUTION_DB_HOST: "{{ .Values.global.database.host }}"
+    DISTRIBUTION_DB_PORT: "{{ .Values.global.database.port }}"
+    DISTRIBUTION_DB_NAME: "{{ .Values.global.database.names.distribution }}"
+    DISTRIBUTION_DB_SSLMODE: '{{ .Values.global.database.sslMode | default "prefer" }}'
+    DISTRIBUTION_DB_POOL_SIZE: "8"         # per replica; a small RDS instance allows about 80 connections in all
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # DISTRIBUTION_DB_USER / _PASSWORD, RABBITMQ_*, CONFIG_SERVER_* and EUREKA_* (create-secrets.sh). The database Jobs
+  # (distribution-db in the cluster, rds-bootstrap on RDS) read the login from this same Secret, so they cannot disagree.
+  envFromSecret: ms-distribution-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
 ms-cold-chain:
   enabled: false                          # YAW-241: nothing is rendered until an environment sets it to true
   image: { repository: yawar/ms-cold-chain }
@@ -194,9 +262,11 @@ rabbitmq:
     limits: { memory: 768Mi }
 redis:                    # rate limiter of the API Gateway; no persistence
   image: redis:8.2-alpine
+  # ephemeral-storage: without a limit one pod can fill the node disk and get the others evicted. Redis keeps nothing on
+  # disk (--save ''), so the limit only bounds its logs and the writable layer.
   resources:
-    requests: { cpu: 25m, memory: 32Mi }
-    limits: { memory: 128Mi }
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { memory: 128Mi, ephemeral-storage: 256Mi }
 # Cold chain (YAW-241, ADR-049): all off until an environment enables them together with ms-cold-chain. The Secrets
 # timescaledb-secrets (POSTGRES_PASSWORD, COLDCHAIN_DB_USER, COLDCHAIN_DB_PASSWORD) and mosquitto-secrets
 # (MQTT_INGESTOR_USER/_PASSWORD, MQTT_SENSOR_USER/_PASSWORD) are created outside the chart. Memory: the three together

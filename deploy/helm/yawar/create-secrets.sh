@@ -71,6 +71,9 @@ keycloak_db=$(keep postgres-secrets KEYCLOAK_DB_PASSWORD "$(random)")
 # values-rds.yaml), the same one the Job rds-bootstrap uses, whatever ms-appointments-secrets holds.
 appointments_db=$(keep postgres-services APPOINTMENTS_DB_PASSWORD "$(random)")
 n8n_db=$(keep postgres-services N8N_DB_PASSWORD "$(random)")
+# Roles of ms-inventory and ms-distribution on PostgreSQL: in the Secret of each service, read by its pod and by the database Jobs.
+inventory_db=$(keep ms-inventory-secrets INVENTORY_DB_PASSWORD "$(random)")
+distribution_db=$(keep ms-distribution-secrets DISTRIBUTION_DB_PASSWORD "$(random)")
 rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
 redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
 config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
@@ -154,6 +157,12 @@ create mosquitto-secrets MQTT_INGESTOR_USER ms-cold-chain MQTT_INGESTOR_PASSWORD
   MQTT_SENSOR_USER sensor MQTT_SENSOR_PASSWORD "$mqtt_sensor"
 create ms-appointments-secrets APPOINTMENTS_DB_URL jdbc:postgresql://postgres:5432/appointments_db \
   APPOINTMENTS_DB_USER appointments_app APPOINTMENTS_DB_PASSWORD "$appointments_db" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create ms-inventory-secrets INVENTORY_DB_USER inventory_app INVENTORY_DB_PASSWORD "$inventory_db" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create ms-distribution-secrets DISTRIBUTION_DB_USER distribution_app DISTRIBUTION_DB_PASSWORD "$distribution_db" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
 create ms-cold-chain-secrets COLDCHAIN_DB_USER coldchain_app COLDCHAIN_DB_PASSWORD "$coldchain_db" \
   MQTT_USER ms-cold-chain MQTT_PASSWORD "$mqtt_ingestor" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \

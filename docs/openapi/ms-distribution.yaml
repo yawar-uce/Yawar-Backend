@@ -1,0 +1,849 @@
+openapi: 3.1.0
+info:
+  title: ms-distribution API
+  version: 0.1.0
+  description: |
+    Blood requests of the hospitals and their dispatch. Reached through the API Gateway (`/api/v1/requests`); this
+    file is the contract the web client works from.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `POST /api/v1/requests` | hospital (for itself), logistics (for the hospital it names) |
+    | `GET /api/v1/requests` | hospital (its own), logistics, administrator, auditor (all) |
+    | `GET /api/v1/requests/{id}`, `GET /api/v1/requests/{id}/history` | hospital (its own), logistics, administrator, auditor |
+    | `POST /api/v1/requests/{id}/cancel` | hospital (its own) |
+    | `POST /api/v1/requests/{id}/dispatch` | logistics |
+    | `POST /api/v1/requests/{id}/deliver` | logistics |
+
+    Administrators and auditors only read. Donors and recruitment have no access. Any other path or method answers 403.
+
+    **The hospital of a user** is the claim `site` of the access token (text, e.g. `quito-hcam`). A hospital cannot
+    choose another one: a `hospitalCode` in the body that is not its own answers 403 `hospital-not-allowed`. Only
+    logistics, who register a request on behalf of a hospital, must send `hospitalCode`. It is stored and returned as `hospitalCode`, exactly as it came. It is read only for the
+    role hospital: without the claim every operation answers 403 `hospital-site-missing`, and with a value that is not
+    lowercase letters, digits and single hyphens 403 `hospital-site-invalid`. A request of another hospital answers 404
+    `request-not-found`, the same as one that does not exist.
+
+    **The answer comes later.** Stock is reserved, dispatched and delivered by ms-inventory through messages. A create,
+    a dispatch and a delivery answer 202 with the request as it is now; `pendingStep` says what is being waited for.
+    Read the request again to see the result:
+
+    `PENDING → RESERVED → DISPATCHED → DELIVERED`, or `REJECTED` (no stock, or no answer in time), `CANCELLED` (by the
+    hospital) or `FAILED` (staff must look at it). A request goes back from RESERVED to PENDING when its units were
+    lost (blocked, discarded, expired or the reservation ran out) and new ones are being reserved. When the
+    reservations of a request run out several times in a row (4 by default) without anybody dispatching it, it ends
+    FAILED with `RESERVATION_ABANDONED` and its units go back to the stock.
+
+    **Priority.** Reservations are asked for by priority (EMERGENCY, URGENT, ROUTINE) and then by age. A request that
+    waits goes up one level every few minutes, so a ROUTINE one is never left behind for ever.
+
+    **Optimistic concurrency.** Every answer with one request carries an `ETag` header with the form `"<version>"` (the
+    `version` member of the body). Cancel, dispatch and deliver must send it back in `If-Match`: without the header the
+    answer is 428 `if-match-required`; with a version that is no longer current (or a value that is not exactly
+    `"<digits>"`: `*`, weak validators and lists are not accepted) it is 412 `stale-request`. The version also changes
+    when ms-inventory answers. On 412 read the request again and repeat.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last
+    path segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be
+    shown as they are. Codes of this service: `invalid-request` (400, with `fields` and sometimes `code`), `idempotency-key-required` and
+    `idempotency-key-invalid` (400), `hospital-site-missing`, `hospital-site-invalid` and `hospital-not-allowed` (403),
+    `request-not-found` (404), `invalid-request-transition` (409, with `from` and `to`), `saga-step-in-progress` (409, with `pendingStep`),
+    `concurrent-change` (409, repeat the request), `stale-request` (412), `idempotency-key-reused` (422) and
+    `if-match-required` (428). Any operation can also answer 404 `not-found` (no such path), 405
+    `method-not-allowed`, 415 `unsupported-media-type` and 500 `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this
+    list: decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the
+    service is unavailable, 504 when the call was cut). After a 504 the outcome of a write is unknown: repeat a create
+    with the same `Idempotency-Key`; for the others read the request again first.
+
+    **Privacy.** No personal data: `actor` in the history is a user id, never a name.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Requests
+    description: Blood requests of the hospitals
+paths:
+  /api/v1/requests:
+    post:
+      tags: [Requests]
+      operationId: createRequest
+      summary: Ask for blood units (hospital, or logistics on its behalf)
+      description: >-
+        Roles: hospital, logistics. The request is stored as PENDING for the hospital of the caller, or for the
+        `hospitalCode` that logistics names, and its units are reserved in the background, by priority. The first
+        entry of the history keeps who registered it. `Idempotency-Key` is required: a repeat with the same key and the same body
+        returns the stored request as it is now (202 again) and creates nothing; the same key with another body
+        answers 422 `idempotency-key-reused`. Keys are separate for each hospital.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            Client-chosen key (8 to 64 characters of letters, digits and `. _ : -`; a UUID is fine), the same for
+            every retry of one request
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 64
+            pattern: "^[A-Za-z0-9._:-]{8,64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRequest"
+            example:
+              bloodType: O_NEG
+              component: RBC
+              quantity: 2
+              priority: EMERGENCY
+      responses:
+        "202":
+          description: Accepted; `pendingStep` is null while the request waits its turn
+          headers:
+            Location:
+              description: Path of the request
+              schema:
+                type: string
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Request"
+              example:
+                id: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                hospitalCode: quito-hcam
+                bloodType: O_NEG
+                component: RBC
+                quantity: 2
+                priority: EMERGENCY
+                status: PENDING
+                statusReason: null
+                pendingStep: null
+                attempts: 0
+                reservationId: null
+                reservedUntil: null
+                reservationExpiringSoon: false
+                units: []
+                createdAt: "2026-12-18T15:00:00Z"
+                updatedAt: "2026-12-18T15:00:00Z"
+                version: 0
+        "400":
+          description: >-
+            `idempotency-key-required` (header missing or blank), `idempotency-key-invalid` (not 8 to 64 characters of
+            letters, digits and `. _ : -`) or `invalid-request` (`fields` names the member). When logistics names a
+            hospital that is not registered, `code` is `unknown-hospital`
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: Ese hospital no está registrado. Revisa el código.
+                instance: /api/v1/requests
+                fields: [hospitalCode]
+                code: unknown-hospital
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            The token has none of the roles of the operation (no problem document of this service), or it has the role
+            hospital and `hospital-site-missing`, `hospital-site-invalid` (see the other operations) or
+            `hospital-not-allowed` (`hospitalCode` names another hospital)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/hospital-not-allowed
+                title: Hospital no permitido
+                status: 403
+                detail: Solo puedes registrar solicitudes de tu propio hospital.
+                instance: /api/v1/requests
+        "409":
+          $ref: "#/components/responses/ConcurrentChange"
+        "422":
+          description: "`idempotency-key-reused`: the key was already used by this hospital with another body"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      tags: [Requests]
+      operationId: listRequests
+      summary: Requests, filtered and paged
+      description: >-
+        Roles: hospital, logistics, administrator, auditor. A hospital gets only its own requests, the newest first.
+        Staff get the requests of every hospital ordered as a work queue: EMERGENCY, URGENT, ROUTINE and, inside each
+        one, the oldest first (then id). Filters combine with AND; `status` can be repeated
+        (`?status=PENDING&status=RESERVED`).
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only these statuses; repeat the parameter for several
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/RequestStatus"
+        - name: priority
+          in: query
+          required: false
+          description: Only this priority
+          schema:
+            $ref: "#/components/schemas/Priority"
+        - $ref: "#/components/parameters/page"
+        - name: size
+          in: query
+          required: false
+          description: Requests per page, 1 to 50
+          schema:
+            type: integer
+            format: int32
+            default: 20
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: One page of requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestPage"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+  /api/v1/requests/{id}:
+    get:
+      tags: [Requests]
+      operationId: getRequest
+      summary: One request
+      description: >-
+        Roles: hospital (its own), logistics, administrator, auditor. The ETag is the version to send in `If-Match`.
+      parameters:
+        - $ref: "#/components/parameters/requestId"
+      responses:
+        "200":
+          description: The request
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Request"
+              example:
+                id: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                hospitalCode: quito-hcam
+                bloodType: O_NEG
+                component: RBC
+                quantity: 1
+                priority: URGENT
+                status: RESERVED
+                statusReason: null
+                pendingStep: null
+                attempts: 1
+                reservationId: 5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55
+                reservedUntil: "2026-12-18T15:30:02Z"
+                reservationExpiringSoon: false
+                units:
+                  - unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                    bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                    expiresAt: "2026-12-29T14:10:00Z"
+                createdAt: "2026-12-18T15:00:00Z"
+                updatedAt: "2026-12-18T15:00:02Z"
+                version: 2
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+        "404":
+          $ref: "#/components/responses/RequestNotFound"
+  /api/v1/requests/{id}/history:
+    get:
+      tags: [Requests]
+      operationId: getRequestHistory
+      summary: The timeline of one request
+      description: >-
+        Roles: hospital (its own), logistics, administrator, auditor. One entry per change of status, oldest first:
+        from which status to which, why, who and when. The first entry has no `from` (the request was created). An
+        entry from PENDING to PENDING is a new attempt to reserve units. Read-only: the service writes the entries in
+        the transaction of each change.
+      parameters:
+        - $ref: "#/components/parameters/requestId"
+        - $ref: "#/components/parameters/page"
+        - name: size
+          in: query
+          required: false
+          description: Entries per page, 1 to 50
+          schema:
+            type: integer
+            format: int32
+            default: 50
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: One page of the timeline
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestHistoryPage"
+              example:
+                requestId: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                items:
+                  - from: null
+                    to: PENDING
+                    reason: null
+                    actor: 0b7f6a3e-58c1-4a0e-9c36-1f2d3e4a5b6c
+                    at: "2026-12-18T15:00:00Z"
+                  - from: PENDING
+                    to: REJECTED
+                    reason: INSUFFICIENT_STOCK
+                    actor: system
+                    at: "2026-12-18T15:00:02Z"
+                page: 0
+                size: 50
+                totalItems: 2
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+        "404":
+          $ref: "#/components/responses/RequestNotFound"
+  /api/v1/requests/{id}/cancel:
+    post:
+      tags: [Requests]
+      operationId: cancelRequest
+      summary: Cancel a request (hospital)
+      description: >-
+        Role: hospital, its own requests. Only PENDING or RESERVED, and not while a dispatch is being confirmed (409
+        `saga-step-in-progress`). The units go back to the stock. In the rare case that they had already left, the
+        request later becomes DISPATCHED with the reason UNITS_ALREADY_LEFT. No body.
+      parameters:
+        - $ref: "#/components/parameters/requestId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: The request, CANCELLED
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Request"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+        "404":
+          $ref: "#/components/responses/RequestNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/StaleRequest"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+  /api/v1/requests/{id}/dispatch:
+    post:
+      tags: [Requests]
+      operationId: dispatchRequest
+      summary: Send the reserved units to the hospital (logistics)
+      description: >-
+        Role: logistics. Only RESERVED. The request stays RESERVED with `pendingStep` DISPATCH until ms-inventory
+        confirms; then it is DISPATCHED. When the units can no longer leave it goes back to PENDING and new ones are
+        reserved. No body.
+      parameters:
+        - $ref: "#/components/parameters/requestId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "202":
+          description: Asked for; the request with `pendingStep` DISPATCH
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Request"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/RequestNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/StaleRequest"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+  /api/v1/requests/{id}/deliver:
+    post:
+      tags: [Requests]
+      operationId: deliverRequest
+      summary: Confirm that the hospital received the units (logistics)
+      description: >-
+        Role: logistics. Only DISPATCHED. The request stays DISPATCHED with `pendingStep` DELIVER until ms-inventory
+        confirms; then it is DELIVERED. No body.
+      parameters:
+        - $ref: "#/components/parameters/requestId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "202":
+          description: Asked for; the request with `pendingStep` DELIVER
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Request"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/RequestNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "412":
+          $ref: "#/components/responses/StaleRequest"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    requestId:
+      name: id
+      in: path
+      required: true
+      description: Id of the request
+      schema:
+        type: string
+        format: uuid
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number, from 0
+      schema:
+        type: integer
+        format: int32
+        default: 0
+        minimum: 0
+        maximum: 10000
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        ETag of the version being changed, exactly as received, e.g. `"3"`. Missing: 428 `if-match-required`. Not
+        the current version: 412.
+      schema:
+        type: string
+      example: '"3"'
+  headers:
+    ETag:
+      description: Version of the request in the strong form `"<version>"`; send it back in `If-Match`
+      schema:
+        type: string
+      example: '"4"'
+  responses:
+    InvalidRequest:
+      description: "`invalid-request`: a parameter or the id is malformed or out of range; `fields` names it"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: Revisa los datos enviados.
+            instance: /api/v1/requests
+            fields: [size]
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
+        itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is the one of the gateway;
+        the service itself answers an empty body.
+    HospitalForbidden:
+      description: >-
+        The token has none of the roles of the operation (no problem document of this service), or it has the role
+        hospital and no usable hospital: `hospital-site-missing` (no claim `site`) or `hospital-site-invalid` (not
+        lowercase letters, digits and single hyphens)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/hospital-site-missing
+            title: Cuenta sin hospital asignado
+            status: 403
+            detail: Tu cuenta no tiene un hospital asignado. Pide al administrador que registre tu sede.
+            instance: /api/v1/requests
+    RequestNotFound:
+      description: "`request-not-found`: no request has that id, or it belongs to another hospital"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: >-
+        `invalid-request-transition` (the request cannot go to that status from its current one; see `from` and
+        `to`), `saga-step-in-progress` (an answer of ms-inventory is being waited for; see `pendingStep`) or
+        `concurrent-change` (nothing was saved; repeat the request)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request-transition
+            title: Cambio de estado no permitido
+            status: 409
+            detail: La solicitud no puede pasar a ese estado desde su estado actual.
+            instance: /api/v1/requests/a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10/cancel
+            from: DISPATCHED
+            to: CANCELLED
+    ConcurrentChange:
+      description: "`concurrent-change`: nothing was saved; repeat the request with the same `Idempotency-Key`"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    StaleRequest:
+      description: "`stale-request`: `If-Match` is not the current version; read the request again and repeat"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    IfMatchRequired:
+      description: "`if-match-required`: the `If-Match` header is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    BloodType:
+      type: string
+      description: ABO group and Rh factor
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    Component:
+      type: string
+      description: Blood component
+      enum: [WHOLE_BLOOD, RBC, PLASMA, PLATELETS]
+    Priority:
+      type: string
+      description: EMERGENCY is reserved before URGENT, and URGENT before ROUTINE
+      enum: [ROUTINE, URGENT, EMERGENCY]
+    RequestStatus:
+      type: string
+      description: >-
+        PENDING (waiting for units) → RESERVED (units held) → DISPATCHED (on their way) → DELIVERED. REJECTED: no
+        stock or no answer in time. CANCELLED: by the hospital. FAILED: the service could not finish it and staff must
+        look at it.
+      enum: [PENDING, RESERVED, DISPATCHED, DELIVERED, REJECTED, CANCELLED, FAILED]
+    CreateRequest:
+      type: object
+      description: What a hospital asks for
+      required: [bloodType, component, quantity, priority]
+      properties:
+        hospitalCode:
+          type: [string, "null"]
+          maxLength: 64
+          pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"
+          description: >-
+            Hospital that needs the units, in the format of the claim `site`, e.g. `quito-hcam`. Required for
+            logistics (400 `invalid-request` without it), who can only name a registered hospital: a list in the
+            configuration, by default `quito-hcam` and `guayaquil-htmc`, until the catalogue of hospitals exists
+            (RF-24). With another one the 400 has `code` `unknown-hospital`. A hospital leaves it out; only its own code is accepted
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 50
+          description: Units; all of them are reserved or none
+        priority:
+          $ref: "#/components/schemas/Priority"
+    Request:
+      type: object
+      description: A blood request
+      required:
+        - id
+        - hospitalCode
+        - bloodType
+        - component
+        - quantity
+        - priority
+        - status
+        - attempts
+        - reservationExpiringSoon
+        - units
+        - createdAt
+        - updatedAt
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id, also the tracking number shown to the hospital
+        hospitalCode:
+          type: string
+          description: Hospital that asked, as in the claim `site` of its users, e.g. `quito-hcam`
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        quantity:
+          type: integer
+          format: int32
+        priority:
+          $ref: "#/components/schemas/Priority"
+        status:
+          $ref: "#/components/schemas/RequestStatus"
+        statusReason:
+          type: [string, "null"]
+          description: Why the request is in this status; the reason of the last entry of its history
+          enum:
+            - INSUFFICIENT_STOCK
+            - SAGA_TIMEOUT
+            - CANCELLED_BY_HOSPITAL
+            - UNIT_BLOCKED
+            - UNIT_DISCARDED
+            - RESERVATION_EXPIRED
+            - RESERVATION_ABANDONED
+            - UNIT_NOT_ELIGIBLE
+            - RESERVATION_NOT_FOUND
+            - INVALID_RESERVATION_STATE
+            - RELEASED_BEFORE_RESERVED
+            - UNITS_ALREADY_LEFT
+            - null
+        pendingStep:
+          type: [string, "null"]
+          description: >-
+            The step ms-inventory has not answered yet. Null when nothing is being waited for, and also while a
+            PENDING request waits its turn to be reserved
+          enum: [RESERVE, DISPATCH, DELIVER, null]
+        attempts:
+          type: integer
+          format: int32
+          description: >-
+            Reservations asked for that count against the limit. One that ran out before it was dispatched
+            (RESERVATION_EXPIRED) is not counted
+        reservationId:
+          type: [string, "null"]
+          format: uuid
+          description: Reservation of ms-inventory of the last attempt
+        reservedUntil:
+          type: [string, "null"]
+          format: date-time
+          description: "Only when RESERVED: until when the units are held; after that new ones are reserved"
+        reservationExpiringSoon:
+          type: boolean
+          description: >-
+            True when the request is RESERVED and its units are held for less than 5 minutes more (or the time is
+            already over): logistics should dispatch it first. Computed when the request is read; it does not change
+            the version
+        units:
+          type: array
+          description: Units reserved for the request, the one that expires first first; empty while there are none
+          items:
+            $ref: "#/components/schemas/RequestUnit"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          format: int64
+          description: Version; the ETag of the request is "<version>"
+    RequestUnit:
+      type: object
+      required: [unitId, bankId, expiresAt]
+      properties:
+        unitId:
+          type: string
+          format: uuid
+          description: Unit (an id of ms-inventory)
+        bankId:
+          type: string
+          format: uuid
+          description: Site that holds the unit
+        expiresAt:
+          type: string
+          format: date-time
+          description: Expiry of the unit
+    RequestPage:
+      type: object
+      description: One page of requests
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Request"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Requests that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    RequestHistoryPage:
+      type: object
+      description: One page of the timeline of a request, oldest change first
+      required: [requestId, items, page, size, totalItems, totalPages]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequestStatusChange"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Changes recorded for the request
+        totalPages:
+          type: integer
+          format: int32
+    RequestStatusChange:
+      type: object
+      description: One change of status of a request
+      required: [to, actor, at]
+      properties:
+        from:
+          type: [string, "null"]
+          description: Status the request left; null in the first entry
+          enum: [PENDING, RESERVED, DISPATCHED, DELIVERED, REJECTED, CANCELLED, FAILED, null]
+        to:
+          $ref: "#/components/schemas/RequestStatus"
+        reason:
+          type: [string, "null"]
+          description: >-
+            Why. INSUFFICIENT_STOCK and SAGA_TIMEOUT (no answer of ms-inventory in time) end in REJECTED;
+            CANCELLED_BY_HOSPITAL in CANCELLED. UNIT_BLOCKED, UNIT_DISCARDED, RESERVATION_EXPIRED, UNIT_NOT_ELIGIBLE,
+            RESERVATION_NOT_FOUND and INVALID_RESERVATION_STATE send the request back to PENDING for a new reservation,
+            or to FAILED when the attempts ran out or staff must act. RESERVATION_ABANDONED ends in FAILED: the
+            reservations ran out several times in a row and nobody dispatched the request. UNITS_ALREADY_LEFT: a cancelled request whose
+            units had already been dispatched. Null for the normal steps. New values may be added
+          enum:
+            - INSUFFICIENT_STOCK
+            - SAGA_TIMEOUT
+            - CANCELLED_BY_HOSPITAL
+            - UNIT_BLOCKED
+            - UNIT_DISCARDED
+            - RESERVATION_EXPIRED
+            - RESERVATION_ABANDONED
+            - UNIT_NOT_ELIGIBLE
+            - RESERVATION_NOT_FOUND
+            - INVALID_RESERVATION_STATE
+            - RELEASED_BEFORE_RESERVED
+            - UNITS_ALREADY_LEFT
+            - null
+        actor:
+          type: string
+          description: >-
+            Who made the change: the user id (`sub` of the token) of the person who asked for it over this API, or
+            `system` when the service did it itself (an answer of ms-inventory or the timeout)
+        at:
+          type: string
+          format: date-time
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `invalid-request-transition`
+          examples: ["https://yawar.ec/problems/invalid-request-transition"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
+          items:
+            type: string
+        code:
+          type: string
+          description: "`invalid-request` only, when there is a more precise reason: `unknown-hospital`"
+        from:
+          type: string
+          description: "`invalid-request-transition` only: the current status of the request"
+        to:
+          type: string
+          description: "`invalid-request-transition` only: the status that was asked for"
+        pendingStep:
+          type: string
+          description: "`saga-step-in-progress` only: the step that is being waited for"

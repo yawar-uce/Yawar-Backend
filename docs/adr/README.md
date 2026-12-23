@@ -9,3 +9,4 @@ Architecture Decision Records (Nygard format).
 | [ADR-050](ADR-050-rds-postgresql.md) | Amazon RDS for PostgreSQL in QA and production, one database per service created by a Helm Job | Proposed |
 | [ADR-051](ADR-051-edge-api-amazon-http-api.md) | Edge API (Amazon API Gateway HTTP API + VPC Link) in front of the API Gateway | Proposed |
 | [ADR-052](ADR-052-ms-donors-eligibility.md) | ms-donors eligibility by time (RN-01), published as versioned snapshots; the donation consumer; consent granted | Proposed |
+| [ADR-053](ADR-053-ms-distribution-saga.md) | ms-distribution: dispatch saga, priority before the outbox, hospital from the claim `site` | Proposed |

@@ -25,7 +25,11 @@
         <module>ms-donors</module>
         <module>ms-appointments</module>
         <module>ms-cold-chain</module>
+        <module>ms-inventory</module>
+        <module>ms-distribution</module>
         <module>coldchain-simulator</module>
+        <!-- Runs the jars of ms-inventory and ms-distribution: needs Docker, not the stack. -->
+        <module>saga-e2e-tests</module>
     </modules>
 
     <profiles>
