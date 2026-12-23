@@ -19,9 +19,9 @@ class DonorEligibilityTest {
 
     @Test
     void aDateThatIsTodayOrEarlierDefersNothing() {
-        assertThat(DonorEligibility.of(TODAY, TODAY)).isEqualTo(DonorEligibility.ELIGIBLE);
-        assertThat(DonorEligibility.of(TODAY.minusDays(1), TODAY)).isEqualTo(DonorEligibility.ELIGIBLE);
-        assertThat(DonorEligibility.of(null, TODAY)).isEqualTo(DonorEligibility.ELIGIBLE);
+        assertThat(DonorEligibility.of(TODAY, TODAY)).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
+        assertThat(DonorEligibility.of(TODAY.minusDays(1), TODAY)).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
+        assertThat(DonorEligibility.of(null, TODAY)).isEqualTo(DonorEligibility.ALWAYS_ELIGIBLE);
         assertThat(DonorEligibility.of(TODAY.plusDays(1), TODAY))
                 .isEqualTo(DonorEligibility.deferredUntil(TODAY.plusDays(1)));
     }
@@ -32,7 +32,7 @@ class DonorEligibilityTest {
         // A date that has come is not enough: a new snapshot with eligible true lifts the deferral, not the calendar.
         assertThat(DonorEligibility.deferredUntil(TODAY).publishedDate(TODAY)).isNull();
         assertThat(DonorEligibility.deferredUntil(TODAY.minusDays(3)).publishedDate(TODAY)).isNull();
-        assertThat(DonorEligibility.ELIGIBLE.publishedDate(TODAY)).isNull();
+        assertThat(DonorEligibility.ALWAYS_ELIGIBLE.publishedDate(TODAY)).isNull();
         assertThat(DonorEligibility.NEVER.publishedDate(TODAY)).isNull();
     }
 
