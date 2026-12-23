@@ -1,5 +1,6 @@
 # qa (AWS account A, namespace yawar-qa): test mailbox. One node for the platform and one per microservice (YAW-219,
-# infra/terraform/envs/qa): each service selects and tolerates the label and taint yawar.io/service of its node.
+# infra/terraform/envs/qa), except the one that ms-inventory and ms-distribution share: each service selects and
+# tolerates the label and taint yawar.io/service of its node.
 global:
   env: qa
 discovery-service:
@@ -19,6 +20,18 @@ ms-appointments:
   enabled: true
   nodeSelector: { yawar.io/service: ms-appointments }
   tolerations: [{ key: yawar.io/service, value: ms-appointments, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+# ms-inventory and ms-distribution (YAW-370): on in qa only, always together (a request of ms-distribution is answered
+# by ms-inventory), on the node they share. Its label is supply-chain, not the name of either service.
+ms-inventory:
+  enabled: true
+  nodeSelector: { yawar.io/service: supply-chain }
+  tolerations: [{ key: yawar.io/service, value: supply-chain, effect: NoSchedule }]
+  resources: { requests: { cpu: 50m } }
+ms-distribution:
+  enabled: true
+  nodeSelector: { yawar.io/service: supply-chain }
+  tolerations: [{ key: yawar.io/service, value: supply-chain, effect: NoSchedule }]
   resources: { requests: { cpu: 50m } }
 ms-cold-chain:            # with its database and brokers on its own node
   enabled: true

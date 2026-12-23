@@ -198,3 +198,7 @@ toleration for `yawar.io/service`; TimescaleDB, Kafka and Mosquitto (and, in qa 
 node, and everything else stays on the platform nodes. Terraform creates the nodes (`service_nodes` of
 `infra/terraform/envs/<environment>`: two `t3.medium` and one `t3.large`); the step "Join the service nodes" of
 `deploy.yml` lets them join, labels and taints them.
+
+In qa only (YAW-370), `values-qa.yaml` also enables ms-inventory and ms-distribution, always together, on one more
+`t3.medium` that both share: its label and taint are `yawar.io/service=supply-chain`, the name of neither service.
+Production does not render them.
