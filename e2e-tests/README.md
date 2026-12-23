@@ -132,6 +132,24 @@ absence a failure. Telegram is never exercised (no token in the tests).
 Leftovers: fridges cannot be deleted through the API, so the fridges of a run (random labels, random location ids) and their
 readings stay in `coldchain_db` until `make reset`; nothing in the tests depends on them.
 
+## Inventory and the request saga (YAW-370)
+ms-inventory and ms-distribution are optional compose profiles
+(`make up PROFILE="platform inventory distribution"`). Their classes are **skipped, with the reason, while the routes
+answer 503**, and **fail** with `E2E_REQUIRE_INVENTORY=true` (`InventoryAccessE2E`) and `E2E_REQUIRE_SAGA=true`
+(`RequestSagaE2E`). The qa deployment sets both, because qa runs the two services.
+
+| Test | Flow |
+|---|---|
+| `e2e_saga_requestThatCannotBeServed_isRejectedByInventoryWithInsufficientStock` | a logistics user registers a request for the hospital `quito-hcam` (50 units of `AB_NEG` platelets, `Idempotency-Key`) -> 202 `PENDING` with `Location`; ms-distribution asks ms-inventory over RabbitMQ and the request ends `REJECTED` with `INSUFFICIENT_STOCK` within 90 s, no unit attached, timeline `PENDING`, `REJECTED` |
+
+**Why a request that cannot be served.** It is the smallest check that needs both services and the broker between them:
+only ms-inventory answers `INSUFFICIENT_STOCK` (without its answer the request stays `PENDING` and ends in `SAGA_TIMEOUT`
+after 5 minutes). It needs no stock and holds none: every unit is born `WHOLE_BLOOD` from a donation, so platelets are
+never available. The whole saga with stock (reserve, dispatch, deliver, cancel, timeout) is covered by `saga-e2e-tests`,
+which writes the units into the database and so cannot run against qa.
+
+Leftovers: requests cannot be deleted through the API, so each run leaves one `REJECTED` request of `quito-hcam`.
+
 ## CI
 Job `e2e` of `.github/workflows/ci.yml` starts the compose profile `platform` (without Mailpit and Grafana) with a
 `deploy/local/.env` of random secrets (`.github/scripts/e2e-env.sh`), imports the realm and runs `make e2e`.
