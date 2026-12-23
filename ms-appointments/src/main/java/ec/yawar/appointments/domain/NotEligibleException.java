@@ -8,7 +8,7 @@ import java.time.LocalDate;
  */
 public class NotEligibleException extends RuntimeException {
 
-    public static final String CODE = "not-eligible";
+    public static final String ERROR_CODE = "not-eligible";
 
     private final LocalDate nextEligibleDate;
 
@@ -19,7 +19,7 @@ public class NotEligibleException extends RuntimeException {
     }
 
     public String code() {
-        return CODE;
+        return ERROR_CODE;
     }
 
     /** First local date (America/Guayaquil) the donor can book for; may be null. */
