@@ -34,8 +34,14 @@ variables {
 run "qa" {
   command = apply
   assert {
-    condition     = length(output.node_instance_ids) == 4 && output.bastion_public_ip != null && length(split(",", output.node_roles)) == 3
-    error_message = "qa has the platform node, one node per microservice and a bastion."
+    condition     = length(output.node_instance_ids) == 5 && output.bastion_public_ip != null && length(split(",", output.node_roles)) == 4
+    error_message = "qa has the platform node, four service nodes and a bastion."
+  }
+  # YAW-370: ms-inventory and ms-distribution share one node, labelled supply-chain. It is the last of the list: the
+  # private address of a node is its position, so the three nodes that already exist keep theirs.
+  assert {
+    condition     = output.node_roles == "10.0.1.101=ms-donors,10.0.1.102=ms-appointments,10.0.1.103=ms-cold-chain,10.0.1.104=supply-chain"
+    error_message = "the supply-chain node comes last and the other three keep their addresses: ${output.node_roles}"
   }
   assert {
     condition     = output.public_url == "https://yawar-qa-203-0-113-10.sslip.io"

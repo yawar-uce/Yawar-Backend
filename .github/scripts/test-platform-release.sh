@@ -3,6 +3,9 @@
 # of production and the Helm arguments that deploy.yml adds for it, and checks that config-server,
 # discovery-service and api-gateway run while ms-donors and the web do not (0 replicas). Without those arguments the
 # same chart runs them, so the check fails if the arguments stop working.
+#
+# Also what only qa runs (YAW-370): ms-inventory and ms-distribution are deployed together with the qa values, on the node
+# they share, with their database Jobs and their images; production does not render them.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -48,6 +51,43 @@ for s in config-server discovery-service api-gateway ms-donors ms-appointments m
 with=$(replicas "${part6[@]}")
 for s in config-server discovery-service api-gateway; do check "platform part" "$with" "$s" running; done
 for s in ms-donors ms-appointments ms-cold-chain web; do check "platform part" "$with" "$s" stopped; done
+
+# --- qa only (YAW-370): ms-inventory and ms-distribution, together, on the node they share (supply-chain) ---
+for s in ms-inventory ms-distribution; do check "production" "$without" "$s" stopped; done
+
+qa=$(mktemp)
+helm template yawar "$chart" -n yawar-qa -f "$chart/values-qa.yaml" \
+  --set global.publicUrl=https://yawar.example --set global.image.registry=registry.example \
+  --set-string global.image.tag=aaaa --set-string web.image.tag=bbbb >"$qa" 2>"$qa.err" ||
+  { echo "FAIL the chart does not render with the qa values"; grep -v 'walk.go' "$qa.err"; rm -f "$qa" "$qa.err"; exit 1; }
+manifest() { # <kind> <name>: that object of the qa render, every line without its indentation
+  awk -v kind="$1" -v name="$2" '
+      function flush() { if (k == kind && n == name) printf "%s", doc; doc = k = n = "" }
+      /^---/ { flush(); next }
+      { line = $0; sub(/^[ -]+/, "", line); doc = doc line "\n" }
+      /^kind: / { k = $2 }
+      n == "" && /^  name: / { n = $2 }
+      END { flush() }' "$qa"
+}
+expect() { # <name> <text> <line>: the line is in the text
+  if grep -qxF -- "$3" <<<"$2"; then echo "PASS $1"; else echo "FAIL $1: no line '$3'"; failures=$((failures + 1)); fi
+}
+for s in ms-inventory ms-distribution; do
+  deployment=$(manifest Deployment "$s")
+  expect "qa: $s is deployed" "$deployment" "kind: Deployment"
+  expect "qa: $s selects the supply-chain node" "$deployment" "yawar.io/service: supply-chain"
+  expect "qa: $s tolerates the taint of the node (key)" "$deployment" "key: yawar.io/service"
+  expect "qa: $s tolerates the taint of the node (value)" "$deployment" "value: supply-chain"
+  expect "qa: $s tolerates the taint of the node (effect)" "$deployment" "effect: NoSchedule"
+  expect "qa: $s requests 50m of CPU" "$deployment" "cpu: 50m"
+  # The image of a service that qa turns on is built, scanned and published by the qa deployment.
+  expect "qa: the image of $s is built and published" "$(.github/scripts/build-images.sh --list)" "$s"
+done
+# Their databases and owner roles are created by a Job each, on the in-cluster PostgreSQL.
+for job in inventory-db-1 distribution-db-1; do
+  expect "qa: the Job $job creates the database" "$(manifest Job "$job")" "kind: Job"
+done
+rm -f "$qa" "$qa.err"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "The platform part deploys only the platform services."

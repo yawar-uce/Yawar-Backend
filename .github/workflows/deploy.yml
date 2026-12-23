@@ -380,7 +380,9 @@ jobs:
           c = json.load(sys.stdin)
           print("::add-mask::" + c["KEYCLOAK_ADMIN_PASSWORD"], file=sys.stderr)
           c.update(KEYCLOAK_URL=os.environ["URL"] + "/auth", GATEWAY_URL=os.environ["URL"], REALM="yawar-qa",
-                   E2E_ALLOW_REMOTE_KEYCLOAK="true", LOAD_ALLOW_REMOTE_KEYCLOAK="true")
+                   E2E_ALLOW_REMOTE_KEYCLOAK="true", LOAD_ALLOW_REMOTE_KEYCLOAK="true",
+                   # YAW-370: qa runs ms-inventory and ms-distribution, so their tests fail instead of being skipped.
+                   E2E_REQUIRE_INVENTORY="true", E2E_REQUIRE_SAGA="true")
           for k, v in c.items():
               print(f"{k}={shlex.quote(v)}")' 2>&1 >deploy/local/qa.env | cat
 
