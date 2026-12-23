@@ -1,0 +1,3 @@
+# False positives of gitleaks, one fingerprint per line: <commit>:<file>:<rule>:<line>.
+# generic-api-key on a comment of create-secrets.sh that lists names of secrets (N8N_ENCRYPTION_KEY), no value (YAW-355).
+c014f0cbbdefe44364840f1d6f5a6d186b0ce3f3:deploy/helm/yawar/create-secrets.sh:generic-api-key:25
