@@ -6,9 +6,11 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import ec.yawar.platform.envelope.Exchanges;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -23,6 +25,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
@@ -55,14 +58,29 @@ public abstract class AbstractNotificationsIT {
     static final GenericContainer<?> MAILPIT = new GenericContainer<>("axllent/mailpit:v1.34.0")
             .withExposedPorts(1025, 8025);
 
+    protected static final FakeTelegram TELEGRAM = new FakeTelegram();
+    protected static final MovableClock CLOCK = new MovableClock();
+
     static {
         Startables.deepStart(POSTGRES, RABBIT, REDIS, MAILPIT).join();
     }
 
     @DynamicPropertySource
-    static void mail(DynamicPropertyRegistry registry) {
+    static void channels(DynamicPropertyRegistry registry) {
         registry.add("spring.mail.host", MAILPIT::getHost);
         registry.add("spring.mail.port", () -> MAILPIT.getMappedPort(1025));
+        registry.add("yawar.notifications.telegram.api-url", TELEGRAM::url);
+    }
+
+    @TestBean(name = "clock", methodName = "movableClock") Clock clock;
+
+    static Clock movableClock() {
+        return CLOCK;
+    }
+
+    @AfterEach
+    void theClockGoesBack() {
+        CLOCK.reset();
     }
 
     @MockitoBean protected JwtDecoder jwtDecoder;
