@@ -41,4 +41,10 @@ if [ -n "${TRACEABILITY_DB_PASSWORD:-}" ]; then
 else
   echo "traceability_db skipped: TRACEABILITY_DB_PASSWORD is not set"
 fi
+# ms-notifications. Skipped without a password, for the same reason.
+if [ -n "${NOTIFICATIONS_DB_PASSWORD:-}" ]; then
+  create_db "${NOTIFICATIONS_DB_NAME:-notifications_db}" "${NOTIFICATIONS_DB_USER:-notifications_app}" "$NOTIFICATIONS_DB_PASSWORD"
+else
+  echo "notifications_db skipped: NOTIFICATIONS_DB_PASSWORD is not set"
+fi
 create_db "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"
