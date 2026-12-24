@@ -125,7 +125,8 @@ default would refetch per request, letting anyone hammer Keycloak) and once per 
 2 s response timeout.
 
 ## CORS
-Origins come from `yawar.gateway.cors.allowed-origin-patterns` (env `CORS_ALLOWED_ORIGINS`, comma separated).
+Origins come from `yawar.gateway.cors.allowed-origin-patterns` (env `CORS_ALLOWED_ORIGINS`, comma separated). The
+same list says which pages may open the WebSocket `/ws`: the gateway answers 403 to the handshake of any other.
 Defaults for dev: `http://localhost:5173`, `http://localhost:[*]`, `http://localhost`, `https://localhost`,
 `capacitor://localhost`. qa and production set their own host in yawar-config. Credentials are off (bearer tokens,
 no cookies); methods GET POST PUT PATCH DELETE OPTIONS; headers `Authorization`, `Content-Type`,
