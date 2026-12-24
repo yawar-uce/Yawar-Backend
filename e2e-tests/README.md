@@ -150,7 +150,23 @@ which writes the units into the database and so cannot run against qa.
 
 Leftovers: requests cannot be deleted through the API, so each run leaves one `REJECTED` request of `quito-hcam`.
 
+## Traceability (YAW-383)
+ms-traceability is an optional compose profile (`make up PROFILE="platform traceability"`). `TraceabilityLedgerE2E` is
+**skipped, with the reason, while its route answers 503**, and **fails** with `E2E_REQUIRE_TRACEABILITY=true`, which the job
+`records` sets.
+
+| Test | Flow |
+|---|---|
+| `..._withoutToken_...401`, `..._donorRecruitmentAndNoRole_...403` | every endpoint (units, one unit, events, export, integrity) |
+| `..._logistics_readsUnits_butNeitherTheLedgerNorTheDonors` | logistics reads the units without `donorId`; an unknown unit is a `unit-not-found` problem; the filter by donor, the events and the check of the chain are 403 |
+| `..._aDonorRegisters_theEventIsInTheLedgerWithoutPersonalData_andTheChainIsWhole` | a donor registers -> `donors.donor.registered` reaches the ledger over RabbitMQ, without email nor Keycloak user; the hash chain is valid up to its position; the CSV of today has the same hash |
+
+Leftovers: the ledger only grows, by design: the events of each run stay in `traceability_db`.
+
 ## CI
+Job `records` of `.github/workflows/ci.yml` tests ms-traceability on a stack of its own: the platform and its compose
+profile, `make e2e E2E_TESTS='Traceability*E2E'` and its k6 script in SHORT size. Like `e2e`, it is not part of the `ci` gate.
+
 Job `e2e` of `.github/workflows/ci.yml` starts the compose profile `platform` (without Mailpit and Grafana) with a
 `deploy/local/.env` of random secrets (`.github/scripts/e2e-env.sh`), imports the realm and runs `make e2e`.
 config-server reads `deploy/local/e2e-config` instead of the private `yawar-uce/yawar-config` (needs a token); the

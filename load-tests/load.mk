@@ -81,6 +81,14 @@ load-inventory: $(ENV_FILE) ## k6 load test of the ms-inventory read API: 100 lo
 load-distribution: $(ENV_FILE) ## k6 load test of the ms-distribution API: 50 hospital users create, read and cancel requests (SHORT=true, VUS, DURATION)
 	$(call k6_appointments,distribution-load.js)
 
+##@ Load tests of ms-traceability (need the stack with the compose profile traceability and the realm)
+
+# Reads only, as auditors. It shares the temporary client and users of the cold-chain scripts, like load-inventory.
+# Report: load-tests/results/traceability-load.md and .json.
+.PHONY: load-traceability
+load-traceability: $(ENV_FILE) ## k6 load test of the ms-traceability read API: 50 auditors read events, units and the hash chain (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,traceability-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go

@@ -109,6 +109,11 @@ public final class E2eEnvironment implements BeforeAllCallback, ParameterResolve
             return newAccount("e2e-logistics-", "logistics");
         }
 
+        /** A new account with one more realm role than the donor defaults ({@code auditor}, {@code administrator}...). */
+        public Account newStaff(String realmRole) {
+            return newAccount("e2e-" + realmRole + "-", realmRole);
+        }
+
         /** The staff account of the run: the donor defaults plus the realm role {@code recruitment}. Created once. */
         public synchronized Account recruitment() {
             if (recruitment == null) {

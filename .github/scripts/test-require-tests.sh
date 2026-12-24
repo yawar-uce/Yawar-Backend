@@ -99,13 +99,13 @@ eq "retry.sh: it tried exactly the attempts it was given" 2 "$(cat "$tmp/count")
 eq "retry.sh: it exits with the code of the last attempt" 7 "$("$retry" 2 0 bash -c 'exit 7' >/dev/null 2>&1; echo $?)"
 no "retry.sh: without a command it fails" "$retry" 3 0
 ci=$scripts/../workflows/ci.yml
-eq "ci.yml and release-ci.yml pull the images of the stack with retries" "2 1" \
+eq "ci.yml and release-ci.yml pull the images of the stack with retries" "3 1" \
   "$(count '.github/scripts/retry.sh 5 15 docker compose' <"$ci") $(count '.github/scripts/retry.sh 5 15 $COMPOSE' <"$rel")"
-eq "ci.yml and release-ci.yml pull the config job of Keycloak and build the images with retries (the cold chain job of a part too)" "2 1 2 2" \
+eq "ci.yml and release-ci.yml pull the config job of Keycloak and build the images with retries (the cold chain job of a part too)" "3 1 3 2" \
   "$(count 'keycloak keycloak-config' <"$ci") $(count 'keycloak keycloak-config' <"$rel") $(count 'retry.sh 3 30 .github/scripts/build-stack-images.sh' <"$ci") $(count 'retry.sh 3 30 .github/scripts/build-stack-images.sh' <"$rel")"
 eq "test-db-backup.sh pulls its PostgreSQL image with retries" 1 \
   "$(count 'retry.sh" 5 15 docker pull --quiet postgres:16-alpine' <"$scripts/test-db-backup.sh")"
-eq "ci.yml and release-ci.yml pull k6 with retries" "1 1" "$(count 'retry.sh 5 15 make load-pull' <"$ci") $(count 'retry.sh 5 15 make load-pull' <"$rel")"
+eq "ci.yml and release-ci.yml pull k6 with retries" "2 1" "$(count 'retry.sh 5 15 make load-pull' <"$ci") $(count 'retry.sh 5 15 make load-pull' <"$rel")"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }
 echo "A test job of a part is never green without tests."
