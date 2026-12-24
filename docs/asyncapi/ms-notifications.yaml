@@ -39,6 +39,9 @@ info:
 
     **Events.** On RabbitMQ (topic exchange `yawar.events`, transactional outbox, at least once) the service tells how each
     message that left the app ended. Identifiers, channel and template only: never the address, the chat or the text.
+
+    It follows the events of the other services in three queues, each with its retry queue and its dead letter queue. The
+    command `notifications.send` of `yawar.commands` is reserved for the campaigns of ms-campaigns and does not exist yet.
 servers:
   rabbitmq:
     host: rabbitmq:5672
@@ -97,6 +100,216 @@ channels:
     messages:
       NotificationFailed:
         $ref: '#/components/messages/NotificationFailed'
+  donorsDonorRegistered:
+    address: donors.donor.registered
+    description: Contract of the payload in the AsyncAPI of its producer (ms-donors).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  donorsConsentGranted:
+    address: donors.consent.granted
+    description: Contract of the payload in the AsyncAPI of its producer (ms-donors).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  donorsConsentRevoked:
+    address: donors.consent.revoked
+    description: Contract of the payload in the AsyncAPI of its producer (ms-donors).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  donorsEligibilityChanged:
+    address: donors.eligibility.changed
+    description: Contract of the payload in the AsyncAPI of its producer (ms-donors).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsAppointmentBooked:
+    address: appointments.appointment.booked
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsAppointmentCancelled:
+    address: appointments.appointment.cancelled
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsDonationRecorded:
+    address: appointments.donation.recorded
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  inventoryStockCritical:
+    address: inventory.stock.critical
+    description: Contract of the payload in the AsyncAPI of its producer (ms-inventory).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestReserved:
+    address: distribution.request.reserved
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestDispatched:
+    address: distribution.request.dispatched
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestDelivered:
+    address: distribution.request.delivered
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestRejected:
+    address: distribution.request.rejected
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestCancelled:
+    address: distribution.request.cancelled
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  distributionRequestFailed:
+    address: distribution.request.failed
+    description: Contract of the payload in the AsyncAPI of its producer (ms-distribution).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
 operations:
   receiveAuth:
     action: receive
@@ -140,8 +353,143 @@ operations:
       $ref: '#/channels/notificationFailed'
     messages:
       - $ref: '#/channels/notificationFailed/messages/NotificationFailed'
+  receiveDonorsDonorRegistered:
+    action: receive
+    summary: Follow donors.donor.registered (queue notifications.donors)
+    channel:
+      $ref: '#/channels/donorsDonorRegistered'
+    messages:
+      - $ref: '#/channels/donorsDonorRegistered/messages/ConsumedEvent'
+  receiveDonorsConsentGranted:
+    action: receive
+    summary: Follow donors.consent.granted (queue notifications.donors)
+    channel:
+      $ref: '#/channels/donorsConsentGranted'
+    messages:
+      - $ref: '#/channels/donorsConsentGranted/messages/ConsumedEvent'
+  receiveDonorsConsentRevoked:
+    action: receive
+    summary: Follow donors.consent.revoked (queue notifications.donors)
+    channel:
+      $ref: '#/channels/donorsConsentRevoked'
+    messages:
+      - $ref: '#/channels/donorsConsentRevoked/messages/ConsumedEvent'
+  receiveDonorsEligibilityChanged:
+    action: receive
+    summary: Follow donors.eligibility.changed (queue notifications.donors)
+    channel:
+      $ref: '#/channels/donorsEligibilityChanged'
+    messages:
+      - $ref: '#/channels/donorsEligibilityChanged/messages/ConsumedEvent'
+  receiveAppointmentsAppointmentBooked:
+    action: receive
+    summary: Follow appointments.appointment.booked (queue notifications.appointments)
+    channel:
+      $ref: '#/channels/appointmentsAppointmentBooked'
+    messages:
+      - $ref: '#/channels/appointmentsAppointmentBooked/messages/ConsumedEvent'
+  receiveAppointmentsAppointmentCancelled:
+    action: receive
+    summary: Follow appointments.appointment.cancelled (queue notifications.appointments)
+    channel:
+      $ref: '#/channels/appointmentsAppointmentCancelled'
+    messages:
+      - $ref: '#/channels/appointmentsAppointmentCancelled/messages/ConsumedEvent'
+  receiveAppointmentsDonationRecorded:
+    action: receive
+    summary: Follow appointments.donation.recorded (queue notifications.appointments)
+    channel:
+      $ref: '#/channels/appointmentsDonationRecorded'
+    messages:
+      - $ref: '#/channels/appointmentsDonationRecorded/messages/ConsumedEvent'
+  receiveInventoryStockCritical:
+    action: receive
+    summary: Follow inventory.stock.critical (queue notifications.staff)
+    channel:
+      $ref: '#/channels/inventoryStockCritical'
+    messages:
+      - $ref: '#/channels/inventoryStockCritical/messages/ConsumedEvent'
+  receiveDistributionRequestReserved:
+    action: receive
+    summary: Follow distribution.request.reserved (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestReserved'
+    messages:
+      - $ref: '#/channels/distributionRequestReserved/messages/ConsumedEvent'
+  receiveDistributionRequestDispatched:
+    action: receive
+    summary: Follow distribution.request.dispatched (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestDispatched'
+    messages:
+      - $ref: '#/channels/distributionRequestDispatched/messages/ConsumedEvent'
+  receiveDistributionRequestDelivered:
+    action: receive
+    summary: Follow distribution.request.delivered (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestDelivered'
+    messages:
+      - $ref: '#/channels/distributionRequestDelivered/messages/ConsumedEvent'
+  receiveDistributionRequestRejected:
+    action: receive
+    summary: Follow distribution.request.rejected (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestRejected'
+    messages:
+      - $ref: '#/channels/distributionRequestRejected/messages/ConsumedEvent'
+  receiveDistributionRequestCancelled:
+    action: receive
+    summary: Follow distribution.request.cancelled (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestCancelled'
+    messages:
+      - $ref: '#/channels/distributionRequestCancelled/messages/ConsumedEvent'
+  receiveDistributionRequestFailed:
+    action: receive
+    summary: Follow distribution.request.failed (queue notifications.staff)
+    channel:
+      $ref: '#/channels/distributionRequestFailed'
+    messages:
+      - $ref: '#/channels/distributionRequestFailed/messages/ConsumedEvent'
 components:
   messages:
+    ConsumedEvent:
+      name: ConsumedEvent
+      title: Event of another service
+      summary: Yawar envelope. Only the ids and the few values a message needs are read, and an unknown member is ignored.
+      contentType: application/json
+      payload:
+        type: object
+        required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, payload]
+        properties:
+          eventId:
+            type: string
+            format: uuid
+            description: The same event is handled once, however many times it arrives.
+          eventType:
+            type: string
+          aggregateId:
+            type: string
+          aggregateVersion:
+            type: integer
+            minimum: 0
+            description: The highest one wins, so the order of arrival does not matter.
+          occurredAt:
+            type: string
+            format: date-time
+          payload:
+            type: object
+      examples:
+        - name: canDonate
+          payload:
+            eventId: 0b7f6c1e-5b0a-4a57-9f0e-2f4a6a1f0c11
+            eventType: donors.eligibility.changed
+            aggregateId: 7d2f1c34-2b1e-4a7e-8e58-0d6b1f3f9a10
+            aggregateVersion: 4
+            occurredAt: '2027-01-08T14:30:00Z'
+            payload:
+              donorId: 7d2f1c34-2b1e-4a7e-8e58-0d6b1f3f9a10
+              eligible: true
     Auth:
       name: auth
       title: Authentication
