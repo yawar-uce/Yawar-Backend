@@ -84,6 +84,7 @@ class CampaignsApiIT extends AbstractCampaignsIT {
     @Test
     void create_asksMsDonorsForTheNumberInTheSameTransaction() throws Exception {
         MockHttpServletResponse response = create(key(), body("O_NEG", POINT, "URGENT_NEED", 14));
+        assertThat(response.getStatus()).isEqualTo(201);
         UUID id = UUID.fromString(JSON.readTree(response.getContentAsString()).path("id").asString());
         Campaign stored = store.find(id).orElseThrow();
 
