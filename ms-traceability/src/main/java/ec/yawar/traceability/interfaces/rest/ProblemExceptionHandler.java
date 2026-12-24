@@ -35,6 +35,14 @@ class ProblemExceptionHandler {
                 "Solo auditoría y administración pueden buscar por donante."));
     }
 
+    /** @param code one of {@code date-range-required}, {@code -inverted} and {@code -too-long} */
+    static ErrorResponseException invalidDates(String code, String detail) {
+        ProblemDetail problem = invalidRequest(List.of("from", "to"));
+        problem.setDetail(detail);
+        problem.setProperty("code", code);
+        return refusal(problem);
+    }
+
     /** The controller built the problem; this renders it. */
     @ExceptionHandler(ErrorResponseException.class)
     ProblemDetail refused(ErrorResponseException e) {

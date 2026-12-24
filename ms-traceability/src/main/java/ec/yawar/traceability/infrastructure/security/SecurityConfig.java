@@ -29,6 +29,9 @@ class SecurityConfig {
                         // What each role sees of the donor is decided by the controller.
                         .requestMatchers(HttpMethod.GET, "/api/v1/traceability/units", "/api/v1/traceability/units/*")
                         .hasAnyRole("logistics", "auditor", "administrator")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/traceability/events",
+                                "/api/v1/traceability/events/export", "/api/v1/traceability/integrity")
+                        .hasAnyRole("auditor", "administrator")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.
