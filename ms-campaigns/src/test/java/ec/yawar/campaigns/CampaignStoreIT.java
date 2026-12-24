@@ -263,8 +263,13 @@ class CampaignStoreIT extends AbstractCampaignsIT {
         UUID first = draft.audience().requestId();
         assertThat(store.findByAudienceRequest(first)).contains(draft);
 
+        Campaign ready = draft.counted(first, 9, NOW);
+        store.update(ready);
+        // Answered: the question is no longer in flight.
+        assertThat(store.findByAudienceRequest(first)).isEmpty();
+
         UUID again = UUID.randomUUID();
-        Campaign recounting = draft.recount(again);
+        Campaign recounting = ready.recount(again);
         store.update(recounting);
 
         assertThat(store.findByAudienceRequest(again)).contains(recounting);
