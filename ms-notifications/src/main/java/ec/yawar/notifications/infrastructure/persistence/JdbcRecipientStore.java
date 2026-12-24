@@ -29,6 +29,12 @@ class JdbcRecipientStore implements RecipientStore {
     }
 
     @Override
+    public Recipient find(UUID donorId) {
+        return jdbc.sql("SELECT * FROM recipient WHERE donor_id = :donor").param("donor", donorId)
+                .query(JdbcRecipientStore::recipient).optional().orElseGet(() -> Recipient.unknown(donorId));
+    }
+
+    @Override
     public Optional<Recipient> findByUser(String userId) {
         return jdbc.sql("SELECT * FROM recipient WHERE user_id = :user").param("user", userId)
                 .query(JdbcRecipientStore::recipient).optional();

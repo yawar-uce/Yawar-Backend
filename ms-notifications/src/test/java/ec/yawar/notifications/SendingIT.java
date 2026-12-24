@@ -62,7 +62,8 @@ class SendingIT extends ApiIT {
     private final String chat = Long.toString(ThreadLocalRandom.current().nextLong(1_000_000_000L, 9_000_000_000L));
 
     @AfterEach
-    void noChannelStaysPaused() {
+    void nothingIsLeftForTheNextTest() {
+        jdbc.sql("UPDATE delivery SET status = 'CANCELLED', next_attempt_at = NULL WHERE status = 'PENDING'").update();
         for (Channel channel : List.of(Channel.EMAIL, Channel.TELEGRAM)) {
             redis.delete("notifications:pause:" + channel);
         }
@@ -121,12 +122,12 @@ class SendingIT extends ApiIT {
 
     @Test
     void telegramThatGoesOnFailingFallsToEmail() throws Exception {
+        Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        CLOCK.stopAt(start);
         Donor donor = withTelegram(true);
         tell(donor, THANKS);
         TELEGRAM.answerTo(chat, 500, "{}");
 
-        Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
-        CLOCK.stopAt(start);
         sender.run();
         assertThat(delivery(donor, "TELEGRAM")).containsEntry("status", "PENDING").containsEntry("attempts", 1)
                 .containsEntry("error_code", "UNAVAILABLE");
@@ -163,11 +164,11 @@ class SendingIT extends ApiIT {
     /** Telegram says how long to wait: that is not a failed try, and it is for the whole channel. */
     @Test
     void tooManyRequestsPauseTheChannelForWhatTelegramAsks() {
+        Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        CLOCK.stopAt(start);
         Donor donor = withTelegram(true);
         tell(donor, THANKS);
         TELEGRAM.answerTo(chat, 429, "{\"parameters\":{\"retry_after\":120}}");
-        Instant start = Instant.now().truncatedTo(ChronoUnit.SECONDS);
-        CLOCK.stopAt(start);
 
         sender.run();
 
