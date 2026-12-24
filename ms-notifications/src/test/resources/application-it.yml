@@ -16,3 +16,8 @@ yawar:
   notifications:
     contact:
       key: only-for-the-integration-tests-0123456789
+    telegram:
+      bot-token: 123456:TEST-TOKEN-OF-NO-BOT
+      bot-name: yawar_test_bot
+      poll-timeout: 0s
+      retry-delay: 50ms
