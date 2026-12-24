@@ -50,6 +50,15 @@ the donor back.
 09:00 of the day before if the event has no hour), once per version, and never after the appointment began, also after an
 outage.
 
+### 7. Real time is only a shortcut
+`/ws` sends what the inbox already has, so a client without it loses nothing and nothing is replayed. The token travels in
+the first frame, never in the URL. What a connection receives is read again from the inbox with the audiences of its token:
+the change that goes from one replica to the others by Redis has ids and no text. Without Redis, only the connections of the
+replica that wrote the message hear of it. A connection ends with its token.
+
+**For the edge (YAW-261):** an Amazon API Gateway HTTP API does not carry WebSocket. `/ws` stays on the host of the load
+balancer, as an HTTPRoute of the public listener to ms-notifications, and the client gets that address on its own.
+
 ## Alternatives
 - **Ask ms-donors for the address**: REST between services (C-02), and the profile has no email: it is in Keycloak.
 - **Put the address in the events**: it would stay in the outbox, in the queues and in the ledger of ms-traceability.

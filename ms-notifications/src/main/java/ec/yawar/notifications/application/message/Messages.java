@@ -1,6 +1,7 @@
 package ec.yawar.notifications.application.message;
 
 import ec.yawar.notifications.application.delivery.Deliveries;
+import ec.yawar.notifications.application.inbox.InboxChange;
 import ec.yawar.notifications.application.recipient.RecipientStore;
 import ec.yawar.notifications.domain.message.Audience;
 import ec.yawar.notifications.domain.message.Message;
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,12 +29,15 @@ public class Messages {
     private final MessageStore messages;
     private final RecipientStore recipients;
     private final Deliveries deliveries;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    Messages(MessageStore messages, RecipientStore recipients, Deliveries deliveries, Clock clock) {
+    Messages(MessageStore messages, RecipientStore recipients, Deliveries deliveries,
+            ApplicationEventPublisher events, Clock clock) {
         this.messages = messages;
         this.recipients = recipients;
         this.deliveries = deliveries;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -49,14 +54,20 @@ public class Messages {
     @Transactional
     public void toDonor(String source, UUID donorId, Message message, Instant expiresAt) {
         if (!recipients.lock(donorId).erased()) {
-            messages.add(source, List.of(Audience.donor(donorId)), message, clock.instant())
+            add(source, List.of(Audience.donor(donorId)), message, clock.instant())
                     .ifPresent(id -> deliveries.add(source, id, donorId, message.kind(), expiresAt));
         }
     }
 
     @Transactional
     public void toStaff(String source, List<Audience> audiences, Message message) {
-        messages.add(source, audiences, message, clock.instant());
+        add(source, audiences, message, clock.instant());
+    }
+
+    private Optional<UUID> add(String source, List<Audience> audiences, Message message, Instant now) {
+        Optional<UUID> added = messages.add(source, audiences, message, now);
+        added.ifPresent(id -> events.publishEvent(InboxChange.message(id, audiences)));
+        return added;
     }
 
     @Transactional
@@ -65,8 +76,9 @@ public class Messages {
         Optional<UUID> open = messages.openStockMessage(bankId, now.minus(BURST));
         if (open.isPresent()) {
             messages.rewrite(open.get(), Texts.stockCritical(messages.addStock(open.get(), alert)));
+            events.publishEvent(InboxChange.message(open.get(), STOCK_STAFF));
         } else {
-            messages.add("stock:" + bankId + ":" + eventId, STOCK_STAFF, Texts.stockCritical(List.of(alert)), now)
+            add("stock:" + bankId + ":" + eventId, STOCK_STAFF, Texts.stockCritical(List.of(alert)), now)
                     .ifPresent(id -> messages.addStock(id, alert));
         }
     }

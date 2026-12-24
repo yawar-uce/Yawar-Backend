@@ -2,6 +2,7 @@ package ec.yawar.notifications;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -240,6 +242,7 @@ class RealTimeIT extends ApiIT {
         Donor donor = donor();
         Client client = open();
         client.auth(token(donor.user(), NOW.plusSeconds(60), null, "donor"));
+        client.next("ready");
         client.next("unread-count");
         CLOCK.advance(Duration.ofSeconds(59));
         realTime.sweep();
@@ -280,11 +283,11 @@ class RealTimeIT extends ApiIT {
         String value = "token-" + UUID.randomUUID();
         Jwt.Builder jwt = Jwt.withTokenValue(value).header("alg", "RS256").subject(user)
                 .issuedAt(NOW.minusSeconds(3600)).expiresAt(expiresAt)
-                .claim("realm_access", java.util.Map.of("roles", List.of(roles)));
+                .claim("realm_access", Map.of("roles", List.of(roles)));
         if (site != null) {
             jwt.claim("site", site);
         }
-        org.mockito.Mockito.doReturn(jwt.build()).when(jwtDecoder).decode(value);
+        doReturn(jwt.build()).when(jwtDecoder).decode(value);
         return value;
     }
 

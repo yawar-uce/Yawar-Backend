@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -35,6 +36,12 @@ class JdbcInboxStore implements InboxStore {
         return jdbc.sql("SELECT n.*, r.read_at" + MINE + "ORDER BY n.created_at DESC, n.id LIMIT :size OFFSET :offset")
                 .param("user", userId).param("audiences", keys(audiences)).param("unread", onlyUnread)
                 .param("size", size).param("offset", (long) page * size).query(JdbcInboxStore::entry).list();
+    }
+
+    @Override
+    public Optional<Entry> find(UUID message, String userId, Set<Audience> audiences) {
+        return jdbc.sql("SELECT n.*, r.read_at" + MINE + "AND n.id = :id").param("id", message).param("user", userId)
+                .param("audiences", keys(audiences)).param("unread", false).query(JdbcInboxStore::entry).optional();
     }
 
     @Override

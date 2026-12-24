@@ -19,10 +19,16 @@ class SecurityConfig {
     private static final String[] READERS = {"donor", "recruitment", "logistics", "hospital", "administrator",
         "auditor"};
 
+    /** Also for the token of the first frame of {@code /ws}. */
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        JwtAuthenticationConverter jwtConverter = new JwtAuthenticationConverter();
-        jwtConverter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRoleConverter());
+    JwtAuthenticationConverter jwtAuthenticationConverter() {
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRoleConverter());
+        return converter;
+    }
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthenticationConverter jwtConverter) throws Exception {
         return http
                 .authorizeHttpRequests(auth -> auth
                         // Error dispatches render the status of an already-authorized request (404, 400…).
@@ -40,6 +46,8 @@ class SecurityConfig {
                                 "/api/v1/notifications/read-all").hasAnyRole(READERS)
                         .requestMatchers(HttpMethod.GET, "/api/v1/notifications/deliveries")
                         .hasAnyRole("administrator", "auditor")
+                        // The handshake carries no token; the first frame does, and nothing is sent before it.
+                        .requestMatchers(HttpMethod.GET, "/ws").permitAll()
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.
