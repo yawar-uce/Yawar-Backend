@@ -1,5 +1,8 @@
 package ec.yawar.donors.infrastructure.messaging;
 
+import ec.yawar.platform.tracing.Correlation;
+import java.util.function.Supplier;
+import org.slf4j.MDC;
 import ec.yawar.donors.application.ResolveAudienceUseCase;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
@@ -50,8 +53,10 @@ public class ResolveAudienceConsumer extends BaseConsumer {
     @Override
     protected void handle(Envelope envelope) {
         ResolveAudienceMessage command = ResolveAudienceMessage.from(envelope);
-        ResolveAudienceUseCase.Outcome outcome = resolveAudience.execute(envelope.eventId(), command.audienceId(),
-                command.mode(), command.bloodType(), command.pointId());
+        Supplier<ResolveAudienceUseCase.Outcome> answer = () -> resolveAudience.execute(envelope.eventId(),
+                command.audienceId(), command.mode(), command.bloodType(), command.pointId());
+        ResolveAudienceUseCase.Outcome outcome =
+                command.mode() == ResolveAudienceUseCase.Mode.LAUNCH ? inAConversationOfItsOwn(answer) : answer.get();
         if (outcome.unreadable() > 0) {
             unreadable.increment(outcome.unreadable());
             log.warn("Audience command {}: {} donor row(s) could not be decrypted and were left out",
@@ -59,5 +64,31 @@ public class ResolveAudienceConsumer extends BaseConsumer {
         }
         log.info("Audience command {} ({}) answered with {} message(s)", envelope.eventId(), command.mode(),
                 outcome.answers());
+    }
+
+    /**
+     * The pages of a launch hold donor ids. While they are written the correlation id is a new one and there is no
+     * cause, so their envelopes share nothing with the launch that asked: otherwise the ledger of events would let
+     * anybody join those donors to the blood type of a campaign.
+     */
+    private static <T> T inAConversationOfItsOwn(Supplier<T> work) {
+        String correlation = MDC.get(Correlation.MDC_CORRELATION_ID);
+        String causation = MDC.get(Correlation.MDC_CAUSATION_ID);
+        MDC.put(Correlation.MDC_CORRELATION_ID, Correlation.newId());
+        MDC.remove(Correlation.MDC_CAUSATION_ID);
+        try {
+            return work.get();
+        } finally {
+            restore(Correlation.MDC_CORRELATION_ID, correlation);
+            restore(Correlation.MDC_CAUSATION_ID, causation);
+        }
+    }
+
+    private static void restore(String key, String value) {
+        if (value == null) {
+            MDC.remove(key);
+        } else {
+            MDC.put(key, value);
+        }
     }
 }
