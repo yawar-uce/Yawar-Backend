@@ -5,7 +5,7 @@ import ec.yawar.platform.inbox.ConsumerTopology;
 import ec.yawar.platform.support.PublisherConfirms;
 import java.io.IOException;
 import java.net.ServerSocket;
-import org.springframework.amqp.core.AnonymousQueue;
+import java.util.UUID;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
@@ -68,9 +68,12 @@ final class RabbitFixture {
         }
     }
 
-    /** Server-named queue bound to {@code yawar.events} with the pattern, to see what a relay sends. */
+    /**
+     * Queue bound to {@code yawar.events} with the pattern, to see what a relay sends. Exclusive but not auto-delete:
+     * a receive with a timeout cancels its consumer, and an auto-delete queue would disappear with it.
+     */
     String captureQueue(String routingKey) {
-        Queue queue = new AnonymousQueue();
+        Queue queue = new Queue("it.capture." + UUID.randomUUID(), false, true, false);
         admin.declareQueue(queue);
         admin.declareBinding(BindingBuilder.bind(queue).to(new TopicExchange(Exchanges.EVENTS)).with(routingKey));
         return queue.getName();
