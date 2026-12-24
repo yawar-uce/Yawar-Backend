@@ -121,7 +121,7 @@ for name in traceability; do
   expect "enabled: $s reads its Secret" "$(manifest Deployment "$s")" "name: $s-secrets"
   expect "enabled: the Job of ${name}_db" "$(manifest Job "$name-db-1")" "kind: Job"
   expect "enabled: the Job creates ${name}_db" "$(manifest Job "$name-db-1")" \
-    "- { name: ${name^^}_DB_NAME, value: \"${name}_db\" }"
+    "{ name: ${name^^}_DB_NAME, value: \"${name}_db\" }"
   cp "$qa.off" "$qa"
 done
 rm -f "$prod" "$prod.err" "$qa.on" "$qa.on.err" "$qa.off"

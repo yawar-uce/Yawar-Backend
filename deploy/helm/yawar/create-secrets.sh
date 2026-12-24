@@ -74,6 +74,7 @@ n8n_db=$(keep postgres-services N8N_DB_PASSWORD "$(random)")
 # Roles of ms-inventory and ms-distribution on PostgreSQL: in the Secret of each service, read by its pod and by the database Jobs.
 inventory_db=$(keep ms-inventory-secrets INVENTORY_DB_PASSWORD "$(random)")
 distribution_db=$(keep ms-distribution-secrets DISTRIBUTION_DB_PASSWORD "$(random)")
+traceability_db=$(keep ms-traceability-secrets TRACEABILITY_DB_PASSWORD "$(random)")
 rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
 redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
 config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
@@ -162,6 +163,9 @@ create ms-inventory-secrets INVENTORY_DB_USER inventory_app INVENTORY_DB_PASSWOR
   RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
 create ms-distribution-secrets DISTRIBUTION_DB_USER distribution_app DISTRIBUTION_DB_PASSWORD "$distribution_db" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+create ms-traceability-secrets TRACEABILITY_DB_USER traceability_app TRACEABILITY_DB_PASSWORD "$traceability_db" \
   RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
 create ms-cold-chain-secrets COLDCHAIN_DB_USER coldchain_app COLDCHAIN_DB_PASSWORD "$coldchain_db" \
