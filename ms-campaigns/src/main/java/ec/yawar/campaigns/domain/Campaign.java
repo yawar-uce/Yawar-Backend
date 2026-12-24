@@ -84,6 +84,11 @@ public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, bo
                 now.plus(Duration.ofDays(durationDays)), null, null, null, version + 1);
     }
 
+    /** The launch that also keeps the question it asks ms-donors. */
+    public Campaign launch(CampaignTemplate currentTemplate, UUID launchRequestId, Instant now) {
+        return launch(currentTemplate, now);
+    }
+
     public Campaign cancel(Instant now) {
         if (!status.open()) {
             throw new InvalidCampaignTransitionException(status, CampaignStatus.CANCELLED);
