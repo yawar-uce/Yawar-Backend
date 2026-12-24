@@ -95,6 +95,12 @@ class NotificationsRoutesIT extends GatewayRedisITSupport {
     }
 
     @Test
+    void theContactRequests_areOfTheAdministratorOnly() {
+        only(Set.of("administrator"), HttpMethod.POST, BASE + "/contact-requests");
+        only(Set.of("administrator"), HttpMethod.GET, BASE + "/contact-requests?donorId=" + UUID.randomUUID());
+    }
+
+    @Test
     void aToken_withoutAnyRole_isDenied() {
         denied(HttpMethod.GET, BASE);
         denied(HttpMethod.GET, BASE + "/settings");
