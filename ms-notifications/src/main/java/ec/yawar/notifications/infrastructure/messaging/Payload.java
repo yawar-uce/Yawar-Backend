@@ -2,6 +2,9 @@ package ec.yawar.notifications.infrastructure.messaging;
 
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.NonRetryableMessageException;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 
@@ -41,6 +44,31 @@ record Payload(String eventType, JsonNode body) {
             throw invalid(name);
         }
         return node.asString();
+    }
+
+    LocalDate date(String name) {
+        try {
+            return LocalDate.parse(text(name));
+        } catch (DateTimeException e) {
+            throw invalid(name);
+        }
+    }
+
+    /** Null when it is absent or null. */
+    Instant optionalInstant(String name) {
+        String value = optionalText(name);
+        try {
+            return value == null ? null : Instant.parse(value);
+        } catch (DateTimeException e) {
+            throw invalid(name);
+        }
+    }
+
+    int number(String name) {
+        if (!body.path(name).isInt()) {
+            throw invalid(name);
+        }
+        return body.path(name).asInt();
     }
 
     boolean flag(String name) {

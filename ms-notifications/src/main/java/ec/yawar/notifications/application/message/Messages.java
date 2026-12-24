@@ -1,0 +1,60 @@
+package ec.yawar.notifications.application.message;
+
+import ec.yawar.notifications.application.recipient.RecipientStore;
+import ec.yawar.notifications.domain.message.Audience;
+import ec.yawar.notifications.domain.message.Message;
+import ec.yawar.notifications.domain.message.StockAlert;
+import ec.yawar.notifications.domain.message.Texts;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Writes the messages, in the transaction of the event that causes them. */
+@Service
+public class Messages {
+
+    /** The stocks of a bank that fall together, for example when a thermal excursion blocks its units, are one message. */
+    static final Duration BURST = Duration.ofMinutes(15);
+    private static final List<Audience> STOCK_STAFF = List.of(Audience.role("logistics"),
+            Audience.role("administrator"));
+
+    private final MessageStore messages;
+    private final RecipientStore recipients;
+    private final Clock clock;
+
+    Messages(MessageStore messages, RecipientStore recipients, Clock clock) {
+        this.messages = messages;
+        this.recipients = recipients;
+        this.clock = clock;
+    }
+
+    /** The lock of the donor keeps this from crossing with the deletion of the account. */
+    @Transactional
+    public void toDonor(String source, UUID donorId, Message message) {
+        if (!recipients.lock(donorId).erased()) {
+            messages.add(source, List.of(Audience.donor(donorId)), message, clock.instant());
+        }
+    }
+
+    @Transactional
+    public void toStaff(String source, List<Audience> audiences, Message message) {
+        messages.add(source, audiences, message, clock.instant());
+    }
+
+    @Transactional
+    public void stockIsCritical(String eventId, UUID bankId, StockAlert alert) {
+        Instant now = clock.instant();
+        Optional<UUID> open = messages.openStockMessage(bankId, now.minus(BURST));
+        if (open.isPresent()) {
+            messages.rewrite(open.get(), Texts.stockCritical(messages.addStock(open.get(), alert)));
+        } else {
+            messages.add("stock:" + bankId + ":" + eventId, STOCK_STAFF, Texts.stockCritical(List.of(alert)), now)
+                    .ifPresent(id -> messages.addStock(id, alert));
+        }
+    }
+}

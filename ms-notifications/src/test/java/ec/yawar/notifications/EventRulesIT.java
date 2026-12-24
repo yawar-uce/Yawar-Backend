@@ -206,7 +206,7 @@ class EventRulesIT extends ApiIT {
 
     private List<Map<String, Object>> messages(String audience) {
         return jdbc.sql("SELECT id, kind, title, body, link, array_to_string(audiences, ',') AS audiences "
-                + "FROM notification WHERE audiences @> ARRAY[?]").param(audience).query().listOfRows();
+                + "FROM notification WHERE audiences @> ARRAY[?]::text[]").param(audience).query().listOfRows();
     }
 
     private Map<String, Object> stock(String text) {
