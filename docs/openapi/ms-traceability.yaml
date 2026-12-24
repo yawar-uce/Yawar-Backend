@@ -1,0 +1,933 @@
+openapi: 3.1.0
+info:
+  title: ms-traceability API
+  version: 0.1.0
+  description: |
+    The life of every blood unit, from the donation to the hospital, and the ledger of events it is built from. Reached
+    through the API Gateway (`/api/v1/traceability`); this file is the contract the web client works from.
+
+    **Read-only.** No operation changes anything, so there is no `ETag`, `If-Match` or `Idempotency-Key`. The current
+    state of a unit or a request belongs to ms-inventory and ms-distribution; this service answers what happened.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `GET /api/v1/traceability/units` | logistics, auditor, administrator |
+    | `GET /api/v1/traceability/units?donorId=` | auditor, administrator |
+    | `GET /api/v1/traceability/units/{id}` | logistics, auditor, administrator |
+    | `GET /api/v1/traceability/events` | auditor, administrator |
+    | `GET /api/v1/traceability/integrity` | auditor, administrator |
+    | `GET /api/v1/traceability/events/export` | auditor, administrator |
+
+    Any other role, path or method answers 403.
+
+    **The donor.** `donorId` is a pseudonymous id, and only auditor and administrator see it. For logistics the member
+    `donorId` is **absent** from every answer (not null), and the filter `donorId` answers 403
+    `donor-filter-not-allowed`. A caller with several roles gets the widest of them.
+
+    **When the history starts.** The ledger holds the events received since the service was first started; there is no
+    replay of older ones. A unit that is older has `complete: false` and `missingLinks` says what is not known. Events
+    arrive within seconds, in any order: a chain can be incomplete for a moment and complete itself afterwards.
+
+    **Times** are UTC instants (`date-time`). The parameters `from` and `to` are local dates (America/Guayaquil), both
+    included, compared with `occurredAt`.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last path
+    segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be shown
+    as they are. Codes of this service: `invalid-request` (400, with `fields` and sometimes `code`),
+    `donor-filter-not-allowed` (403) and `unit-not-found` (404). Any operation can also answer 404 `not-found` (no such
+    path), 405 `method-not-allowed` and 500 `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
+    decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
+    unavailable, 504 when the call was cut). Every operation can be repeated safely.
+
+    **Privacy.** No name, email, phone, Keycloak user id, diagnosis or laboratory result is stored or returned.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Units
+    description: The chain of a blood unit
+  - name: Ledger
+    description: The append-only ledger of events
+paths:
+  /api/v1/traceability/units:
+    get:
+      tags: [Units]
+      operationId: searchUnits
+      summary: Units, by unit, donation, request or donor
+      description: >-
+        Roles: logistics, auditor, administrator; the filter `donorId` only auditor and administrator. Filters combine
+        with AND; without any of them, every known unit. The unit with the latest event first (then by id). An id that
+        nobody knows gives an empty page, not a 404. With `donorId`, every unit of that donor with its state and its
+        hospital, also after the donor deleted the account.
+      parameters:
+        - name: unitId
+          in: query
+          required: false
+          description: Only this unit
+          schema:
+            type: string
+            format: uuid
+        - name: donationId
+          in: query
+          required: false
+          description: Only the units of this donation
+          schema:
+            type: string
+            format: uuid
+        - name: requestId
+          in: query
+          required: false
+          description: >-
+            Only the units that were ever reserved for this request of a hospital, also those that were released later
+          schema:
+            type: string
+            format: uuid
+        - name: donorId
+          in: query
+          required: false
+          description: Only the units of this donor (auditor and administrator)
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of units
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnitPage"
+              examples:
+                auditor:
+                  summary: Auditor or administrator
+                  value:
+                    items:
+                      - unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                        donationId: 0a4e7b52-6a55-4a53-8f0e-0d1a4a3c9b21
+                        donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                        component: WHOLE_BLOOD
+                        bloodType: O_NEG
+                        state: DELIVERED
+                        stateReason: null
+                        hospitalCode: quito-hcam
+                        requestId: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                        complete: true
+                        missingLinks: []
+                        lastEventAt: "2026-12-20T18:05:00Z"
+                    page: 0
+                    size: 20
+                    totalItems: 1
+                    totalPages: 1
+                logistics:
+                  summary: Logistics (no `donorId`)
+                  value:
+                    items:
+                      - unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                        donationId: null
+                        component: WHOLE_BLOOD
+                        bloodType: O_NEG
+                        state: AVAILABLE
+                        stateReason: null
+                        hospitalCode: null
+                        requestId: null
+                        complete: false
+                        missingLinks: [DONATION, REGISTRATION]
+                        lastEventAt: "2026-12-20T18:05:00Z"
+                    page: 0
+                    size: 20
+                    totalItems: 1
+                    totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            The token has none of the roles of the operation (no problem document of this service), or
+            `donor-filter-not-allowed`: the filter `donorId` without the role auditor or administrator
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/donor-filter-not-allowed
+                title: Búsqueda no permitida
+                status: 403
+                detail: Solo auditoría y administración pueden buscar por donante.
+                instance: /api/v1/traceability/units
+  /api/v1/traceability/units/{id}:
+    get:
+      tags: [Units]
+      operationId: getUnitChain
+      summary: The whole chain of one unit
+      description: >-
+        Roles: logistics, auditor, administrator. The donation, the fridge and its excursions, every reservation, the
+        final destination and the timeline of events, in one answer. Logistics get it without `donorId`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Id of the unit
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The chain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnitChain"
+              example:
+                unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                component: WHOLE_BLOOD
+                bloodType: O_NEG
+                state: DELIVERED
+                stateReason: null
+                bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                fridgeId: 9b1f6f0c-2f0d-4f0e-8f55-1f3f0f7b2c10
+                collectedAt: "2026-12-18T14:10:00Z"
+                expiresAt: "2027-01-22T14:10:00Z"
+                complete: true
+                missingLinks: []
+                donation:
+                  donationId: 0a4e7b52-6a55-4a53-8f0e-0d1a4a3c9b21
+                  donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                  appointmentId: 1c9d3a77-0b0e-4a0b-9f59-7f0e8f6a5d01
+                  pointId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                  donatedAt: "2026-12-18T14:10:00Z"
+                excursions:
+                  - excursionId: 44d0f7c2-1f3a-4c5e-8a7e-5f3b2a1c0d99
+                    fridgeId: 9b1f6f0c-2f0d-4f0e-8f55-1f3f0f7b2c10
+                    fridgeLabel: Refrigerador 1
+                    startedAt: "2026-12-19T03:00:00Z"
+                    endedAt: "2026-12-19T03:00:20Z"
+                    exceededAllowedTime: false
+                    minTemperature: 6.2
+                    maxTemperature: 6.8
+                    affectedUnit: false
+                    demo: false
+                reservations:
+                  - reservationId: 5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55
+                    requestId: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                    hospitalCode: quito-hcam
+                    status: DELIVERED
+                    reservedAt: "2026-12-20T15:00:02Z"
+                    dispatchedAt: "2026-12-20T15:20:00Z"
+                    deliveredAt: "2026-12-20T18:05:00Z"
+                    releasedAt: null
+                    releaseReason: null
+                destination:
+                  hospitalCode: quito-hcam
+                  requestId: a7c1d0e4-3b1f-4f5e-9d55-0f5d8c6b2a10
+                  reservationId: 5f8e2c0a-91a4-4f7e-8f0b-6a4f1f2d3c55
+                  dispatchedAt: "2026-12-20T15:20:00Z"
+                  deliveredAt: "2026-12-20T18:05:00Z"
+                timeline:
+                  - position: 101
+                    eventId: 6f1f0b7e-0f4e-4d39-9a43-0a7f5e1c2b01
+                    eventType: appointments.donation.recorded
+                    producer: ms-appointments
+                    occurredAt: "2026-12-18T14:10:00Z"
+                  - position: 102
+                    eventId: 6f1f0b7e-0f4e-4d39-9a43-0a7f5e1c2b02
+                    eventType: inventory.unit.registered
+                    producer: ms-inventory
+                    occurredAt: "2026-12-18T14:10:01Z"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`unit-not-found`: no event names that unit"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/unit-not-found
+                title: Unidad no encontrada
+                status: 404
+                detail: No hay ningún registro de esa unidad.
+                instance: /api/v1/traceability/units/3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+  /api/v1/traceability/events:
+    get:
+      tags: [Ledger]
+      operationId: listEvents
+      summary: Events of the ledger, filtered and paged
+      description: >-
+        Roles: auditor, administrator. The last one recorded first. Filters combine with AND.
+      parameters:
+        - $ref: "#/components/parameters/eventType"
+        - $ref: "#/components/parameters/aggregateId"
+        - name: from
+          in: query
+          required: false
+          description: First local date (America/Guayaquil) of `occurredAt`, included
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last local date (America/Guayaquil) of `occurredAt`, included; not before `from`
+          schema:
+            type: string
+            format: date
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPage"
+              example:
+                items:
+                  - position: 102
+                    eventId: 6f1f0b7e-0f4e-4d39-9a43-0a7f5e1c2b02
+                    eventType: inventory.unit.discarded
+                    aggregateId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                    aggregateVersion: 3
+                    occurredAt: "2026-12-18T14:10:01Z"
+                    recordedAt: "2026-12-18T14:10:02Z"
+                    producer: ms-inventory
+                    correlationId: 0d7a5b1c-2f63-4f5e-b1a0-7a3c5d9e8f10
+                    payload:
+                      unitId: 3f0c2f1e-8a53-4d53-9e0b-6c1d2b7a9f10
+                      bankId: 7f3c1d0e-5b7a-4a52-9c59-0d6c0f6f3a11
+                      component: WHOLE_BLOOD
+                      reason: DAMAGED
+                    previousHash: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                    hash: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/traceability/events/export:
+    get:
+      tags: [Ledger]
+      operationId: exportEvents
+      summary: Events of a range of dates as a CSV file
+      description: >-
+        Roles: auditor, administrator. `from` and `to` are required and span 31 days at most. UTF-8 with a header row,
+        comma separated, every value between double quotes, the oldest event first. Columns: `position`, `eventId`,
+        `eventType`, `aggregateId`, `aggregateVersion`, `occurredAt`, `recordedAt`, `producer`, `correlationId`,
+        `payload` (JSON), `previousHash`, `hash`. A value that a spreadsheet would run as a formula (it starts with
+        `=`, `+`, `-`, `@`, a tab or a carriage return) is preceded by a single quote.
+      parameters:
+        - $ref: "#/components/parameters/eventType"
+        - $ref: "#/components/parameters/aggregateId"
+        - name: from
+          in: query
+          required: true
+          description: First local date (America/Guayaquil) of `occurredAt`, included
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: >-
+            Last local date (America/Guayaquil) of `occurredAt`, included; not before `from` and at most 30 days after
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: The file, sent as an attachment
+          headers:
+            Content-Disposition:
+              description: '`attachment` with the file name, e.g. `yawar-events-2026-12-01-2026-12-23.csv`'
+              schema:
+                type: string
+            Cache-Control:
+              description: Always `no-store`
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: >-
+            `invalid-request`; `code` is `date-range-required`, `date-range-inverted` or `date-range-too-long` when the
+            dates are the reason
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: El rango de fechas no puede superar 31 días.
+                instance: /api/v1/traceability/events/export
+                fields: [from, to]
+                code: date-range-too-long
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/traceability/integrity:
+    get:
+      tags: [Ledger]
+      operationId: verifyIntegrity
+      summary: Check the hash chain of the ledger
+      description: >-
+        Roles: auditor, administrator. Recomputes the hashes from `fromPosition` and compares them. One call checks a
+        limited number of rows, so a long ledger takes several: while `finished` is false and `valid` is true, call
+        again with `fromPosition` = `nextPosition`. An altered, removed or inserted row gives `valid: false` and its
+        position.
+      parameters:
+        - name: fromPosition
+          in: query
+          required: false
+          description: First position to check
+          schema:
+            type: integer
+            format: int64
+            default: 1
+            minimum: 1
+      responses:
+        "200":
+          description: The result, valid or not
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IntegrityReport"
+              examples:
+                valid:
+                  value:
+                    valid: true
+                    finished: true
+                    checkedRows: 1520
+                    lastPosition: 1520
+                    nextPosition: null
+                    firstBrokenPosition: null
+                    reason: null
+                    checkedAt: "2026-12-23T20:00:00Z"
+                broken:
+                  value:
+                    valid: false
+                    finished: true
+                    checkedRows: 731
+                    lastPosition: 1520
+                    nextPosition: null
+                    firstBrokenPosition: 732
+                    reason: HASH_MISMATCH
+                    checkedAt: "2026-12-23T20:00:00Z"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number, from 0
+      schema:
+        type: integer
+        format: int32
+        default: 0
+        minimum: 0
+        maximum: 10000
+    size:
+      name: size
+      in: query
+      required: false
+      description: Items per page, 1 to 50
+      schema:
+        type: integer
+        format: int32
+        default: 20
+        minimum: 1
+        maximum: 50
+    eventType:
+      name: eventType
+      in: query
+      required: false
+      description: Only this type, exactly, e.g. `inventory.unit.discarded`
+      schema:
+        type: string
+        maxLength: 120
+    aggregateId:
+      name: aggregateId
+      in: query
+      required: false
+      description: Only the events of this aggregate (a unit, a reservation, a request, a donor…), exactly
+      schema:
+        type: string
+        maxLength: 200
+  responses:
+    InvalidRequest:
+      description: "`invalid-request`: a parameter or the id is malformed or out of range; `fields` names it"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: Revisa los datos enviados.
+            instance: /api/v1/traceability/units
+            fields: [size]
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
+        itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is the one of the gateway;
+        the service itself answers an empty body.
+  schemas:
+    UnitState:
+      type: string
+      description: >-
+        State of the unit after the last known event. QUARANTINE, AVAILABLE, RESERVED, IN_TRANSIT, DELIVERED and
+        DISCARDED as in ms-inventory (an expired unit is DISCARDED with the reason EXPIRED). UNKNOWN: the known events
+        do not tell
+      enum: [QUARANTINE, AVAILABLE, RESERVED, IN_TRANSIT, DELIVERED, DISCARDED, UNKNOWN]
+    MissingLink:
+      type: string
+      description: >-
+        A link of the chain without its event. DONATION: the donation. REGISTRATION: the entry of the unit in the stock.
+        RESERVATION: when a reservation that is named by another event was made. REQUEST: the request, and so the
+        hospital, of a reservation. DISPATCH: when a delivered unit left. EXCURSION: the excursion that blocked or
+        discarded the unit
+      enum: [DONATION, REGISTRATION, RESERVATION, REQUEST, DISPATCH, EXCURSION]
+    UnitSummary:
+      type: object
+      description: One unit in a list
+      required: [unitId, state, complete, missingLinks, lastEventAt]
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        donationId:
+          type: [string, "null"]
+          format: uuid
+          description: Null while no known event names it
+        donorId:
+          type: [string, "null"]
+          format: uuid
+          description: >-
+            Pseudonymous id of the donor; null when the donation is not known. **Absent** for logistics
+        component:
+          type: [string, "null"]
+          description: WHOLE_BLOOD, RBC, PLASMA or PLATELETS
+        bloodType:
+          type: [string, "null"]
+          description: Confirmed blood type of the unit, e.g. `O_NEG`; null until it is released
+        state:
+          $ref: "#/components/schemas/UnitState"
+        stateReason:
+          type: [string, "null"]
+          description: >-
+            Why it is in QUARANTINE again or DISCARDED, as in the event: e.g. COLD_CHAIN_EXCURSION, MANUAL,
+            COLD_CHAIN_BREACH, DAMAGED, EXPIRED. New values may be added
+        hospitalCode:
+          type: [string, "null"]
+          description: >-
+            Hospital the unit is reserved for, on its way to or delivered to; null when there is none or its request
+            is not known. A released reservation does not count
+        requestId:
+          type: [string, "null"]
+          format: uuid
+          description: Request of that hospital
+        complete:
+          type: boolean
+          description: No link is missing
+        missingLinks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MissingLink"
+        lastEventAt:
+          type: string
+          format: date-time
+          description: "`occurredAt` of the latest event of the unit"
+    UnitPage:
+      type: object
+      description: One page of units
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnitSummary"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Units that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    UnitChain:
+      type: object
+      description: Everything known about one unit
+      required: [unitId, state, complete, missingLinks, excursions, reservations, timeline]
+      properties:
+        unitId:
+          type: string
+          format: uuid
+        component:
+          type: [string, "null"]
+        bloodType:
+          type: [string, "null"]
+        state:
+          $ref: "#/components/schemas/UnitState"
+        stateReason:
+          type: [string, "null"]
+          description: As in the list of units
+        bankId:
+          type: [string, "null"]
+          format: uuid
+          description: Site that holds or held the unit
+        fridgeId:
+          type: [string, "null"]
+          format: uuid
+          description: Last known fridge
+        collectedAt:
+          type: [string, "null"]
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+        complete:
+          type: boolean
+        missingLinks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MissingLink"
+        donation:
+          description: The donation of the unit; null when it is not known
+          anyOf:
+            - $ref: "#/components/schemas/Donation"
+            - type: "null"
+        excursions:
+          type: array
+          description: >-
+            Excursions that blocked or discarded the unit, and those of its fridge while the unit was in it; the oldest
+            first
+          items:
+            $ref: "#/components/schemas/Excursion"
+        reservations:
+          type: array
+          description: Every reservation that held the unit, also the released ones; the oldest first
+          items:
+            $ref: "#/components/schemas/UnitReservation"
+        destination:
+          description: >-
+            Where the unit went or is going: only from the moment it was dispatched. Null before that; a reservation
+            that was released is never the destination
+          anyOf:
+            - $ref: "#/components/schemas/Destination"
+            - type: "null"
+        timeline:
+          type: array
+          description: Every event of the chain, the oldest first
+          items:
+            $ref: "#/components/schemas/TimelineEvent"
+    Donation:
+      type: object
+      required: [donationId]
+      properties:
+        donationId:
+          type: string
+          format: uuid
+        donorId:
+          type: [string, "null"]
+          format: uuid
+          description: Pseudonymous id of the donor. **Absent** for logistics
+        appointmentId:
+          type: [string, "null"]
+          format: uuid
+        pointId:
+          type: [string, "null"]
+          format: uuid
+          description: Donation point
+        donatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null when only the id of the donation is known (`missingLinks` has DONATION)
+    Excursion:
+      type: object
+      description: A temperature excursion of a fridge. The readings stay in ms-cold-chain
+      required: [excursionId, affectedUnit]
+      properties:
+        excursionId:
+          type: string
+          format: uuid
+        fridgeId:
+          type: [string, "null"]
+          format: uuid
+        fridgeLabel:
+          type: [string, "null"]
+          description: Name of the fridge
+        startedAt:
+          type: [string, "null"]
+          format: date-time
+        endedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null while it lasts, or when its end is not known
+        exceededAllowedTime:
+          type: [boolean, "null"]
+          description: It lasted longer than allowed; null when it is not known
+        minTemperature:
+          type: [number, "null"]
+          description: Degrees Celsius; known when the excursion ends
+        maxTemperature:
+          type: [number, "null"]
+          description: Degrees Celsius; known when the excursion ends
+        affectedUnit:
+          type: boolean
+          description: True when this excursion blocked or discarded the unit
+        demo:
+          type: [boolean, "null"]
+          description: The fridge is one of a demonstration
+    UnitReservation:
+      type: object
+      required: [reservationId, status]
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+        requestId:
+          type: [string, "null"]
+          format: uuid
+        hospitalCode:
+          type: [string, "null"]
+          description: Hospital of the request, e.g. `quito-hcam`
+        status:
+          type: string
+          description: >-
+            RESERVED, DISPATCHED, DELIVERED or RELEASED (the unit went back to the stock or was taken from it).
+            UNKNOWN: only its name is known
+          enum: [RESERVED, DISPATCHED, DELIVERED, RELEASED, UNKNOWN]
+        reservedAt:
+          type: [string, "null"]
+          format: date-time
+        dispatchedAt:
+          type: [string, "null"]
+          format: date-time
+        deliveredAt:
+          type: [string, "null"]
+          format: date-time
+        releasedAt:
+          type: [string, "null"]
+          format: date-time
+        releaseReason:
+          type: [string, "null"]
+          description: "REQUESTED, EXPIRED or UNIT_BLOCKED. New values may be added"
+    Destination:
+      type: object
+      required: [reservationId]
+      properties:
+        hospitalCode:
+          type: [string, "null"]
+          description: Null when the request is not known (`missingLinks` has REQUEST)
+        requestId:
+          type: [string, "null"]
+          format: uuid
+        reservationId:
+          type: string
+          format: uuid
+        dispatchedAt:
+          type: [string, "null"]
+          format: date-time
+        deliveredAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the unit is on its way
+    TimelineEvent:
+      type: object
+      required: [position, eventId, eventType, producer, occurredAt]
+      properties:
+        position:
+          type: integer
+          format: int64
+          description: Position in the ledger (the order of arrival, not of the facts)
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          description: E.g. `inventory.unit.registered`. New types may be added
+        producer:
+          type: string
+          description: Service that published it
+        occurredAt:
+          type: string
+          format: date-time
+    LedgerEvent:
+      type: object
+      description: One row of the ledger
+      required: [position, eventId, eventType, aggregateId, aggregateVersion, occurredAt, recordedAt, producer,
+        correlationId, payload, previousHash, hash]
+      properties:
+        position:
+          type: integer
+          format: int64
+          description: From 1, without gaps
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        aggregateId:
+          type: string
+        aggregateVersion:
+          type: integer
+          format: int64
+        occurredAt:
+          type: string
+          format: date-time
+        recordedAt:
+          type: string
+          format: date-time
+          description: When the ledger stored it
+        producer:
+          type: string
+        correlationId:
+          type: string
+        payload:
+          type: object
+          description: Payload of the event as stored, without `userId`
+          additionalProperties: true
+        previousHash:
+          type: string
+          description: Hash of the row before, 64 hexadecimal digits (all zeros for the first row)
+        hash:
+          type: string
+          description: SHA-256 of this row, 64 hexadecimal digits
+    EventPage:
+      type: object
+      description: One page of events
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerEvent"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Events that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    IntegrityReport:
+      type: object
+      description: Result of one check of the hash chain
+      required: [valid, finished, checkedRows, lastPosition, checkedAt]
+      properties:
+        valid:
+          type: boolean
+          description: No broken row was found among the checked ones
+        finished:
+          type: boolean
+          description: The end of the ledger was reached, or a broken row was found
+        checkedRows:
+          type: integer
+          format: int64
+          description: Rows found correct in this call
+        lastPosition:
+          type: integer
+          format: int64
+          description: Last position written in the ledger; 0 when it is empty
+        nextPosition:
+          type: [integer, "null"]
+          format: int64
+          description: Where to go on when `finished` is false; null otherwise
+        firstBrokenPosition:
+          type: [integer, "null"]
+          format: int64
+          description: First altered or missing position; null when `valid`
+        reason:
+          type: [string, "null"]
+          description: >-
+            HASH_MISMATCH: the row was altered. BROKEN_LINK: it does not follow the row before. MISSING_POSITION: the
+            row is not there. Null when `valid`
+          enum: [HASH_MISMATCH, BROKEN_LINK, MISSING_POSITION, null]
+        checkedAt:
+          type: string
+          format: date-time
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `unit-not-found`
+          examples: ["https://yawar.ec/problems/unit-not-found"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid parameters, sorted"
+          items:
+            type: string
+        code:
+          type: string
+          description: >-
+            `invalid-request` only, when there is a more precise reason: `date-range-required`, `date-range-inverted`
+            or `date-range-too-long`
