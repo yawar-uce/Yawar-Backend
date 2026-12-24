@@ -36,12 +36,21 @@ public class Messages {
         this.clock = clock;
     }
 
-    /** The lock of the donor keeps this from crossing with the deletion of the account. */
     @Transactional
     public void toDonor(String source, UUID donorId, Message message) {
+        toDonor(source, donorId, message, null);
+    }
+
+    /**
+     * The lock of the donor keeps this from crossing with the deletion of the account.
+     *
+     * @param expiresAt it does not leave the app from then on; null when it is always of use
+     */
+    @Transactional
+    public void toDonor(String source, UUID donorId, Message message, Instant expiresAt) {
         if (!recipients.lock(donorId).erased()) {
             messages.add(source, List.of(Audience.donor(donorId)), message, clock.instant())
-                    .ifPresent(id -> deliveries.add(source, id, donorId, message.kind()));
+                    .ifPresent(id -> deliveries.add(source, id, donorId, message.kind(), expiresAt));
         }
     }
 
