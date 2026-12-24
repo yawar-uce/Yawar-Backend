@@ -35,6 +35,11 @@ public final class Story {
                 "QUARANTINE");
     }
 
+    public Story skipMinutes(int minutes) {
+        now = now.plusSeconds(60L * minutes);
+        return this;
+    }
+
     /** A change of the unit whose event is added by hand. */
     public Story skipAVersion() {
         unitVersion++;
