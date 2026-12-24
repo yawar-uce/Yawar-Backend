@@ -82,6 +82,21 @@ EOF
 }
 
 service ms-traceability TRACEABILITY traceability_db 8087
+service ms-notifications NOTIFICATIONS notifications_db 8086
+# Its emails stay in Mailpit and no bot is configured unless somebody writes a token in deploy/local/.env.
+ok "ms-notifications: uses Redis and Mailpit, and has no bot token of its own" python3 - "$tmp/model.json" <<'EOF'
+import json, sys
+me = json.load(open(sys.argv[1]))["services"].get("ms-notifications", {"environment": {}, "depends_on": {}})
+env, problems = me["environment"], []
+if env.get("REDIS_HOST") != "redis" or env.get("NOTIFICATIONS_SMTP_HOST") != "mailpit":
+    problems.append("Redis or Mailpit is not set")
+if not {"redis", "mailpit"} <= set(me["depends_on"]):
+    problems.append("it does not wait for Redis and Mailpit")
+if env.get("NOTIFICATIONS_TELEGRAM_BOT_TOKEN") != "":
+    problems.append("the bot token must be there and empty")
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
 
 ok "the chart creates the databases with the same script" \
   cmp -s "$init" deploy/helm/yawar/files/postgres/01-create-databases.sh
