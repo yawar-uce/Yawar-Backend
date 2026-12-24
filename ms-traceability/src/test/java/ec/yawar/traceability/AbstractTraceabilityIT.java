@@ -74,7 +74,7 @@ public abstract class AbstractTraceabilityIT {
 
     /** Only a test can do this: it takes the guards of the ledger away for a moment. */
     protected void emptyTheLedger() {
-        withoutGuards("TRUNCATE event_ledger", "UPDATE ledger_head SET position = 0, hash = repeat('0', 64)");
+        withoutGuards("TRUNCATE event_ledger, event_ref, unit_trace, unit_link", "UPDATE ledger_head SET position = 0, hash = repeat('0', 64)");
     }
 
     protected void withoutGuards(String... statements) {

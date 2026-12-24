@@ -1,5 +1,6 @@
 package ec.yawar.traceability.application.ledger;
 
+import ec.yawar.traceability.application.chain.UnitChains;
 import ec.yawar.traceability.domain.ledger.DomainEvent;
 import ec.yawar.traceability.domain.ledger.LedgerEntry;
 import ec.yawar.traceability.domain.ledger.LedgerHead;
@@ -7,15 +8,17 @@ import java.time.Clock;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Writes one event at the end of the ledger, once. */
+/** Writes one event at the end of the ledger, once, and brings the chains it changes up to date. */
 @Service
 public class RecordEvent {
 
     private final LedgerStore ledger;
+    private final UnitChains chains;
     private final Clock clock;
 
-    RecordEvent(LedgerStore ledger, Clock clock) {
+    RecordEvent(LedgerStore ledger, UnitChains chains, Clock clock) {
         this.ledger = ledger;
+        this.chains = chains;
         this.clock = clock;
     }
 
@@ -26,7 +29,9 @@ public class RecordEvent {
         if (ledger.contains(event.eventId())) {
             return false;
         }
-        ledger.append(LedgerEntry.after(head, event, clock.instant()));
+        LedgerEntry entry = LedgerEntry.after(head, event, clock.instant());
+        ledger.append(entry);
+        chains.follow(entry.position());
         return true;
     }
 }
