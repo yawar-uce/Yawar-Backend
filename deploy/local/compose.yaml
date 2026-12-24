@@ -39,6 +39,10 @@ services:
       TRACEABILITY_DB_NAME: ${TRACEABILITY_DB_NAME:-traceability_db}
       TRACEABILITY_DB_USER: ${TRACEABILITY_DB_USER:-traceability_app}
       TRACEABILITY_DB_PASSWORD: ${TRACEABILITY_DB_PASSWORD:-}
+      # Optional as well: without a password the init script skips notifications_db (profile `notifications`).
+      NOTIFICATIONS_DB_NAME: ${NOTIFICATIONS_DB_NAME:-notifications_db}
+      NOTIFICATIONS_DB_USER: ${NOTIFICATIONS_DB_USER:-notifications_app}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
       KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME}
       KEYCLOAK_DB_USER: ${KEYCLOAK_DB_USER}
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
@@ -283,7 +287,7 @@ services:
   # Eureka server (YAW-217). Dashboard http://localhost:8761 (EUREKA_USER / EUREKA_PASSWORD). It imports its
   # configuration from config-server when that is running (optional import) and starts without it otherwise.
   discovery-service:
-    profiles: ["platform", "gateway", "traceability"]
+    profiles: ["platform", "gateway", "traceability", "notifications"]
     build:
       context: ../../discovery-service
     image: yawar/discovery-service:local
@@ -309,7 +313,7 @@ services:
   # Spring Cloud Config Server (YAW-216). Built from ../../config-server. CONFIG_SERVER_PROFILES=native reads the
   # local clone ../../../yawar-config (~/yawar/yawar-config); =git reads yawar-uce/yawar-config with CONFIG_GIT_TOKEN.
   config-server:
-    profiles: ["platform", "gateway", "traceability"]
+    profiles: ["platform", "gateway", "traceability", "notifications"]
     build:
       context: ../../config-server
     image: yawar/config-server:local
@@ -602,6 +606,68 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8087/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
+  # Messages to donors and the in-app inbox (YAW-386): profile `notifications`. Emails go to Mailpit
+  # (http://localhost:8025). Without NOTIFICATIONS_TELEGRAM_BOT_TOKEN only email is offered.
+  ms-notifications:
+    profiles: ["notifications"]
+    build:
+      context: ../..
+      dockerfile: ms-notifications/Dockerfile
+    image: yawar/ms-notifications:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      NOTIFICATIONS_DB_HOST: postgres
+      NOTIFICATIONS_DB_PORT: "5432"
+      NOTIFICATIONS_DB_NAME: ${NOTIFICATIONS_DB_NAME:-notifications_db}
+      NOTIFICATIONS_DB_USER: ${NOTIFICATIONS_DB_USER:-notifications_app}
+      # Not `:?`: an .env created before this service must keep working for the other profiles.
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
+      # The local container has no TLS; QA and production set `require` (RDS).
+      NOTIFICATIONS_DB_SSLMODE: disable
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis}
+      NOTIFICATIONS_SMTP_HOST: mailpit
+      NOTIFICATIONS_SMTP_PORT: "1025"
+      NOTIFICATIONS_TELEGRAM_BOT_TOKEN: ${NOTIFICATIONS_TELEGRAM_BOT_TOKEN:-}
+      NOTIFICATIONS_TELEGRAM_BOT_NAME: ${NOTIFICATIONS_TELEGRAM_BOT_NAME:-}
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${NOTIFICATIONS_PORT:-8086}:8086"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8086/health/ready >/dev/null || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 20
