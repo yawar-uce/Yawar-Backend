@@ -8,6 +8,7 @@
 # `coldchain-grafana` (YAW-244: the cold-chain dashboard in its own Grafana on 127.0.0.1:3001, with a read-only database role;
 # `make up PROFILE="platform coldchain coldchain-grafana"`, deploy/grafana/README.md),
 # `traceability` (YAW-379: ms-traceability with config-server and discovery-service, no other business service),
+# `campaigns` (YAW-406: MongoDB and ms-campaigns with config-server and discovery-service, no other business service),
 # `ad` (Samba AD), `idp-mock` (OIDC stub that stands in for Google in `make keycloak-check`; `make up PROFILE=idp-mock`), `gateway` (config-server, discovery-service and the API Gateway only).
 
 name: ${COMPOSE_PROJECT_NAME:-yawar}
@@ -287,7 +288,7 @@ services:
   # Eureka server (YAW-217). Dashboard http://localhost:8761 (EUREKA_USER / EUREKA_PASSWORD). It imports its
   # configuration from config-server when that is running (optional import) and starts without it otherwise.
   discovery-service:
-    profiles: ["platform", "gateway", "traceability", "notifications"]
+    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns"]
     build:
       context: ../../discovery-service
     image: yawar/discovery-service:local
@@ -313,7 +314,7 @@ services:
   # Spring Cloud Config Server (YAW-216). Built from ../../config-server. CONFIG_SERVER_PROFILES=native reads the
   # local clone ../../../yawar-config (~/yawar/yawar-config); =git reads yawar-uce/yawar-config with CONFIG_GIT_TOKEN.
   config-server:
-    profiles: ["platform", "gateway", "traceability", "notifications"]
+    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns"]
     build:
       context: ../../config-server
     image: yawar/config-server:local
@@ -679,6 +680,87 @@ services:
       retries: 20
       start_period: 60s
 
+  # MongoDB: campaigns_db of ms-campaigns (YAW-406). A replica set of ONE node, because ms-campaigns writes its state and
+  # its outbox message in one transaction and a standalone MongoDB has none. With access control: the administrator stays
+  # here and the service uses its own account, which can only read and write campaigns_db. The entrypoint refuses an empty
+  # password (as timescaledb does, and for the same reason: no ":?" in this file), initiates the replica set and creates
+  # that account; it changes nothing on a volume that already has them. The cache of WiredTiger is the smallest allowed
+  # (0.25 GB): by default it would be sized from the memory of the host, not from mem_limit.
+  mongodb:
+    profiles: ["campaigns"]
+    image: mongo:8.0.40
+    restart: unless-stopped
+    mem_limit: 512m
+    entrypoint: ["/bin/sh", "/opt/yawar/mongodb-entrypoint.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:-}
+      CAMPAIGNS_DB_NAME: ${CAMPAIGNS_DB_NAME:-campaigns_db}
+      CAMPAIGNS_DB_USER: ${CAMPAIGNS_DB_USER:-campaigns_app}
+      CAMPAIGNS_DB_PASSWORD: ${CAMPAIGNS_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${CAMPAIGNS_DB_PORT:-27017}:27017"
+    volumes:
+      - mongodb-data:/data/db
+      - ./mongodb:/opt/yawar:ro
+    healthcheck:
+      # Healthy when the account of ms-campaigns signs in and the node is the primary: both are done by the entrypoint.
+      test: ["CMD", "mongosh", "--quiet", "--nodb", "--file", "/opt/yawar/mongodb-health.js"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # ms-campaigns (YAW-406): donation campaigns for a blood type that is running short. Profile `campaigns`, alone or on top
+  # of the platform profile: `make up PROFILE=campaigns`. It only talks to MongoDB and RabbitMQ.
+  ms-campaigns:
+    profiles: ["campaigns"]
+    build:
+      context: ../..
+      dockerfile: ms-campaigns/Dockerfile
+    image: yawar/ms-campaigns:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      CAMPAIGNS_DB_HOST: mongodb
+      CAMPAIGNS_DB_PORT: "27017"
+      CAMPAIGNS_DB_NAME: ${CAMPAIGNS_DB_NAME:-campaigns_db}
+      CAMPAIGNS_DB_USER: ${CAMPAIGNS_DB_USER:-campaigns_app}
+      # Not `:?`: an .env created before this service must keep working for the other profiles.
+      CAMPAIGNS_DB_PASSWORD: ${CAMPAIGNS_DB_PASSWORD:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${CAMPAIGNS_PORT:-8088}:8088"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8088/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
   # API Gateway (YAW-33): the single entry point, http://localhost:8000/api/v1/... Validates Keycloak JWTs, role-based
   # access, 60 requests/minute per user (Redis), CORS and circuit breaker; routes lb://ms-donors through Eureka.
   api-gateway:
@@ -1025,3 +1107,4 @@ volumes:
   timescaledb-data:
   kafka-data:
   mosquitto-data:
+  mongodb-data:
