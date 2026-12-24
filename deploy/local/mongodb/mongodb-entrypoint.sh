@@ -21,12 +21,16 @@ for name in MONGO_INITDB_ROOT_PASSWORD CAMPAIGNS_DB_PASSWORD; do
 done
 
 key=${MONGODB_KEY_FILE:-/tmp/yawar-mongodb-keyfile}
-(umask 077 && printf '%s' "$MONGO_INITDB_ROOT_PASSWORD" | sha256sum | cut -d' ' -f1 > "$key")
-chmod 400 "$key"
+# Written beside the key file and moved over it: a container that restarts still has the read-only key file of its last
+# start, which cannot be opened for writing (not even by root in /tmp, where it belongs to another user).
+new=$(mktemp "$key.XXXXXX")
+printf '%s' "$MONGO_INITDB_ROOT_PASSWORD" | sha256sum | cut -d' ' -f1 > "$new"
+chmod 400 "$new"
 # The image's entrypoint drops from root to the user mongodb, who must own the key file.
 if [ "$(id -u)" = 0 ]; then
-  chown mongodb:mongodb "$key"
+  chown mongodb:mongodb "$new"
 fi
+mv -f "$new" "$key"
 
 # Initiates the replica set and creates the account of ms-campaigns once mongod answers; it changes nothing that is
 # already there. In the background: the image's entrypoint must stay the main process.
