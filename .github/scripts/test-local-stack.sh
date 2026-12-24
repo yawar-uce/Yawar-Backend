@@ -98,6 +98,35 @@ if problems:
     sys.exit("  " + "; ".join(problems))
 EOF
 
+# Who the donor is told to call and how long before an appointment they are reminded are settings of the environment:
+# deploy/local/.env decides them, with an example and the 24 hours of the service when it says nothing.
+cp "$tmp/env" "$tmp/env-own"
+printf '%s\n' 'NOTIFICATIONS_BLOOD_BANK_CONTACT="Banco de prueba, 02 111 1111, prueba@example.test"' \
+  'NOTIFICATIONS_REMINDER_LEAD=5m' >> "$tmp/env-own"
+docker compose --env-file "$tmp/env-own" -f deploy/local/compose.yaml --profile notifications config --format json \
+  > "$tmp/model-own.json"
+ok "ms-notifications: the contact of the blood bank and the lead of the reminders come from .env" \
+  python3 - "$tmp/model.json" "$tmp/model-own.json" deploy/local/.env.example <<'EOF'
+import json, re, sys
+def env(path):
+    return json.load(open(path))["services"].get("ms-notifications", {"environment": {}})["environment"]
+default, own, example = env(sys.argv[1]), env(sys.argv[2]), open(sys.argv[3]).read()
+problems = []
+if own.get("NOTIFICATIONS_BLOOD_BANK_CONTACT") != "Banco de prueba, 02 111 1111, prueba@example.test":
+    problems.append("the contact of .env does not reach the service: %r" % own.get("NOTIFICATIONS_BLOOD_BANK_CONTACT"))
+if own.get("NOTIFICATIONS_REMINDER_LEAD") != "5m":
+    problems.append("the lead of .env does not reach the service: %r" % own.get("NOTIFICATIONS_REMINDER_LEAD"))
+if "example.com" not in default.get("NOTIFICATIONS_BLOOD_BANK_CONTACT", ""):
+    problems.append("without a value the contact is not the example")
+if default.get("NOTIFICATIONS_REMINDER_LEAD") != "24h":
+    problems.append("without a value the lead is not 24h: %r" % default.get("NOTIFICATIONS_REMINDER_LEAD"))
+for name in ("NOTIFICATIONS_BLOOD_BANK_CONTACT", "NOTIFICATIONS_REMINDER_LEAD"):
+    if not re.search(r"^# ?%s=" % name, example, re.M):
+        problems.append(".env.example does not name %s (commented out: it is optional)" % name)
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
+
 ok "the chart creates the databases with the same script" \
   cmp -s "$init" deploy/helm/yawar/files/postgres/01-create-databases.sh
 
