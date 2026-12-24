@@ -35,4 +35,10 @@ if [ -n "${DISTRIBUTION_DB_PASSWORD:-}" ]; then
 else
   echo "distribution_db skipped: DISTRIBUTION_DB_PASSWORD is not set"
 fi
+# ms-traceability. Skipped without a password, for the same reason.
+if [ -n "${TRACEABILITY_DB_PASSWORD:-}" ]; then
+  create_db "${TRACEABILITY_DB_NAME:-traceability_db}" "${TRACEABILITY_DB_USER:-traceability_app}" "$TRACEABILITY_DB_PASSWORD"
+else
+  echo "traceability_db skipped: TRACEABILITY_DB_PASSWORD is not set"
+fi
 create_db "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"

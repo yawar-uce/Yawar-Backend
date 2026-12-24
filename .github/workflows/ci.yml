@@ -140,6 +140,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-changed-modules.sh
 
+      - name: Local stack (databases of the init script, profiles of their own)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-local-stack.sh
+
       - name: Image build cache covers what it caches
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-build-cache.sh
