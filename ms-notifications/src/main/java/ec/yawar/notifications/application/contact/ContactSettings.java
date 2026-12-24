@@ -2,11 +2,13 @@ package ec.yawar.notifications.application.contact;
 
 import ec.yawar.notifications.application.RefusedException;
 import ec.yawar.notifications.application.RefusedException.Refusal;
+import ec.yawar.notifications.application.appointment.AppointmentStore;
 import ec.yawar.notifications.application.recipient.RecipientStore;
 import ec.yawar.notifications.application.telegram.TelegramBot;
 import ec.yawar.notifications.domain.contact.Channel;
 import ec.yawar.notifications.domain.contact.Contact;
 import ec.yawar.notifications.domain.recipient.Recipient;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.OptionalLong;
 import org.springframework.stereotype.Service;
@@ -20,18 +22,23 @@ public class ContactSettings {
 
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final AppointmentStore appointments;
     private final TelegramBot bot;
+    private final Clock clock;
 
-    ContactSettings(RecipientStore recipients, ContactStore contacts, TelegramBot bot) {
+    ContactSettings(RecipientStore recipients, ContactStore contacts, AppointmentStore appointments,
+            TelegramBot bot, Clock clock) {
         this.recipients = recipients;
         this.contacts = contacts;
+        this.appointments = appointments;
         this.bot = bot;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public Settings of(String userId) {
         Recipient recipient = recipients.findByUser(userId).orElseThrow(ContactSettings::notReady);
-        return new Settings(recipient, contacts.find(recipient.donorId()), bot.available());
+        return settings(recipient, contacts.find(recipient.donorId()));
     }
 
     /** @param version the one the donor read; empty when what was sent is not a version */
@@ -45,8 +52,12 @@ public class ContactSettings {
         if (channel == Channel.TELEGRAM && contact.chatId() == null) {
             throw new RefusedException(Refusal.TELEGRAM_NOT_LINKED);
         }
-        return new Settings(recipient,
-                contact.channel() == channel ? contact : contacts.save(contact.choose(channel)), bot.available());
+        return settings(recipient, contact.channel() == channel ? contact : contacts.save(contact.choose(channel)));
+    }
+
+    private Settings settings(Recipient recipient, Contact contact) {
+        return new Settings(recipient, contact, bot.available(),
+                appointments.upcoming(recipient.donorId(), clock.instant()));
     }
 
     /**

@@ -1,6 +1,8 @@
 package ec.yawar.notifications.infrastructure.messaging;
 
+import ec.yawar.notifications.application.message.Messages;
 import ec.yawar.notifications.application.recipient.FollowDonors;
+import ec.yawar.notifications.domain.message.Texts;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
 import ec.yawar.platform.inbox.ConsumerSupport;
@@ -21,10 +23,12 @@ class DonorEventsConsumer extends BaseConsumer {
     private static final String DATA_PROCESSING = "DATA_PROCESSING";
 
     private final FollowDonors donors;
+    private final Messages messages;
 
-    DonorEventsConsumer(ConsumerSupport support, FollowDonors donors) {
+    DonorEventsConsumer(ConsumerSupport support, FollowDonors donors, Messages messages) {
         super(support);
         this.donors = donors;
+        this.messages = messages;
     }
 
     @Override
@@ -48,7 +52,9 @@ class DonorEventsConsumer extends BaseConsumer {
             case ELIGIBILITY -> {
                 String user = payload.optionalText("userId");
                 boolean eligible = payload.flag("eligible");
-                donors.change(donor, r -> r.withEligibility(user, eligible, version));
+                if (donors.change(donor, r -> r.withEligibility(user, eligible, version))) {
+                    messages.toDonor(envelope.eventId().toString(), donor, Texts.canDonateAgain());
+                }
             }
             default -> throw payload.invalid("eventType");
         }

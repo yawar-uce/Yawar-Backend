@@ -12,6 +12,9 @@ public interface AppointmentStore extends DonorData {
     /** {@link Appointment#unknown} when nothing is stored. */
     Appointment find(UUID id, UUID donorId);
 
+    /** Those of the donor that did not begin yet, the next one first. */
+    List<Appointment> upcoming(UUID donorId, Instant now);
+
     void save(Appointment appointment);
 
     /** Those whose reminder is due, without a lock: look again after locking the donor. */
