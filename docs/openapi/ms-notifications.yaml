@@ -1,0 +1,985 @@
+openapi: 3.1.0
+info:
+  title: ms-notifications API
+  version: 0.1.0
+  description: |
+    The in-app inbox of donors and staff, the channel each donor chose (Telegram or email), the delivery log and the
+    request to a donor to contact the blood bank. Reached through the API Gateway (`/api/v1/notifications`); this file is
+    the contract the web client works from. New messages are also pushed over `/ws`
+    (`docs/asyncapi/ms-notifications.yaml`); the inbox works without it.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count` | donor, recruitment, logistics, hospital, administrator, auditor |
+    | `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all` | the same |
+    | `GET`, `PUT /api/v1/notifications/settings` | donor |
+    | `POST /api/v1/notifications/telegram-links`, `DELETE /api/v1/notifications/telegram-link` | donor |
+    | `GET /api/v1/notifications/deliveries` | administrator, auditor |
+    | `POST`, `GET /api/v1/notifications/contact-requests` | administrator |
+
+    Any other role, path or method answers 403.
+
+    **Whose messages.** A donor reads their own; staff read those of their roles; a hospital reads those of its own
+    hospital, the claim `site` of the token (without it 403 `hospital-site-missing`, malformed 403
+    `hospital-site-invalid`). A message of somebody else answers 404 `notification-not-found`, as one that does not exist.
+    A message for a role is one message with a read mark for each user. A caller this service does not know yet has an
+    empty inbox, not an error.
+
+    **The email address** is never sent to this API. It is taken from the claims `email` and `email_verified` of the
+    token on any request of the donor, and only when it is verified. Nobody but the donor gets it back.
+
+    **Optimistic concurrency.** `GET` and `PUT /settings` carry an `ETag` with the form `"<version>"`. `PUT` must send it
+    back in `If-Match`: without the header 428 `if-match-required`; with another version, or a value that is not exactly
+    `"<digits>"`, 412 `stale-settings`. Linking or unlinking Telegram changes the version too: read again and repeat.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last path
+    segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be shown
+    as they are. Codes of this service: `invalid-request`, `idempotency-key-required` and `idempotency-key-invalid` (400);
+    `hospital-site-missing` and `hospital-site-invalid` (403); `notification-not-found` and `donor-not-found` (404);
+    `donor-not-ready`, `telegram-not-linked`, `telegram-not-available` and `donor-not-reachable` (409); `stale-settings`
+    (412); `idempotency-key-reused` (422); `if-match-required` (428) and `telegram-link-limit` (429). Any operation can also
+    answer 404 `not-found` (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and 500
+    `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
+    decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
+    unavailable, 504 when the call was cut).
+
+    **Privacy.** No message holds clinical data. The delivery log never holds an address, a chat id or a text.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Inbox
+    description: Messages of the caller
+  - name: Settings
+    description: Channel of the donor
+  - name: Deliveries
+    description: Delivery log
+  - name: Contact requests
+    description: Ask a donor to contact the blood bank
+paths:
+  /api/v1/notifications:
+    get:
+      tags: [Inbox]
+      operationId: listNotifications
+      summary: The inbox of the caller
+      description: >-
+        Roles: donor, recruitment, logistics, hospital, administrator, auditor. The newest first (then by id).
+      parameters:
+        - name: unread
+          in: query
+          required: false
+          description: "`true`: only the messages the caller has not read"
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+              example:
+                items:
+                  - id: 2b1c7f0e-6c55-4c39-8d2b-1b0a9f8e7d60
+                    kind: APPOINTMENT_BOOKED
+                    title: Tu cita para donar está confirmada
+                    body: >-
+                      Te esperamos el viernes 9 de enero de 2027 a las 09:30 en Centro de Donación Norte, Av. de la
+                      Prensa N45-12, Quito.
+                    link: /donor/appointments
+                    createdAt: "2026-12-23T15:00:00Z"
+                    readAt: null
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+  /api/v1/notifications/unread-count:
+    get:
+      tags: [Inbox]
+      operationId: countUnread
+      summary: How many messages the caller has not read
+      description: "Roles: donor, recruitment, logistics, hospital, administrator, auditor."
+      responses:
+        "200":
+          description: The number for the bell
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnreadCount"
+              example:
+                unread: 3
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+  /api/v1/notifications/{id}/read:
+    post:
+      tags: [Inbox]
+      operationId: markRead
+      summary: Mark a message as read
+      description: >-
+        Roles: donor, recruitment, logistics, hospital, administrator, auditor. For the caller only. Repeating it changes
+        nothing: the first time is kept. No body.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Id of the message
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: It is read
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+        "404":
+          description: "`notification-not-found`: no message has that id, or it is not of the caller"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/notification-not-found
+                title: Mensaje no encontrado
+                status: 404
+                detail: No encontramos ese mensaje en tu bandeja.
+                instance: /api/v1/notifications/2b1c7f0e-6c55-4c39-8d2b-1b0a9f8e7d60/read
+  /api/v1/notifications/read-all:
+    post:
+      tags: [Inbox]
+      operationId: markAllRead
+      summary: Mark every message as read
+      description: >-
+        Roles: donor, recruitment, logistics, hospital, administrator, auditor. Every message the caller has at this
+        moment. No body.
+      responses:
+        "204":
+          description: They are read
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/HospitalForbidden"
+  /api/v1/notifications/settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: The channel of the donor and everything stored about them
+      description: >-
+        Role: donor. Everything this service stores about the caller (right of access, LOPDP), except the messages,
+        which are in the inbox. Sent with `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: The settings
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+              example:
+                donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                channel: TELEGRAM
+                effectiveChannel: TELEGRAM
+                email: persona@example.com
+                telegram:
+                  available: true
+                  linked: true
+                  chatId: "123456789"
+                  linkedAt: "2026-12-23T15:04:00Z"
+                consents:
+                  dataProcessing: true
+                  communications: false
+                eligible: true
+                appointments:
+                  - appointmentId: 1c9d3a77-0b0e-4a0b-9f59-7f0e8f6a5d01
+                    date: "2027-01-08"
+                    startsAt: "2027-01-08T14:30:00Z"
+                    pointName: Centro de Donación Norte
+                    pointAddress: Av. de la Prensa N45-12, Quito
+                    reminderAt: "2027-01-07T14:30:00Z"
+                version: 4
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/DonorNotReady"
+    put:
+      tags: [Settings]
+      operationId: updateSettings
+      summary: Choose the channel
+      description: >-
+        Role: donor. TELEGRAM needs a linked chat (409 `telegram-not-linked`). PUSH is accepted and, until it exists,
+        delivered by email: see `effectiveChannel`.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: >-
+            ETag of the version being changed, exactly as received, e.g. `"3"`. Missing: 428 `if-match-required`. Not
+            the current version: 412
+          schema:
+            type: string
+          example: '"3"'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettings"
+            example:
+              channel: EMAIL
+      responses:
+        "200":
+          description: The new settings
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            `telegram-not-linked` (TELEGRAM without a linked chat) or `donor-not-ready` (with `Retry-After`: the donor is
+            not known here yet)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/telegram-not-linked
+                title: Telegram sin vincular
+                status: 409
+                detail: Vincula primero tu cuenta de Telegram.
+                instance: /api/v1/notifications/settings
+        "412":
+          description: "`stale-settings`: `If-Match` is not the current version; read the settings again and repeat"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "428":
+          description: "`if-match-required`: the `If-Match` header is missing"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/notifications/telegram-links:
+    post:
+      tags: [Settings]
+      operationId: createTelegramLink
+      summary: A one-time link to connect Telegram
+      description: >-
+        Role: donor. The donor opens `url` and presses Start in Telegram; the bot then links that chat and the channel
+        becomes TELEGRAM. The link works once and until `expiresAt` (10 minutes); a new one cancels the one before. To
+        see the result read the settings again. No body.
+      responses:
+        "201":
+          description: "The link. Sent with `Cache-Control: no-store`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramLink"
+              example:
+                url: https://t.me/yawar_bot?start=ONE-TIME-CODE
+                expiresAt: "2026-12-23T15:10:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: >-
+            `telegram-not-available` (this environment has no bot: `telegram.available` is false in the settings) or
+            `donor-not-ready` (with `Retry-After`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/telegram-not-available
+                title: Telegram no disponible
+                status: 409
+                detail: Por ahora solo podemos escribirte por correo.
+                instance: /api/v1/notifications/telegram-links
+        "429":
+          description: "`telegram-link-limit`: too many links in one hour; wait for `Retry-After` seconds"
+          headers:
+            Retry-After:
+              description: Seconds to wait
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /api/v1/notifications/telegram-link:
+    delete:
+      tags: [Settings]
+      operationId: deleteTelegramLink
+      summary: Disconnect Telegram
+      description: >-
+        Role: donor. The chat id is erased and a pending link stops working; the channel TELEGRAM goes back to EMAIL.
+        Without a linked chat it changes nothing.
+      responses:
+        "204":
+          description: No chat is linked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/DonorNotReady"
+  /api/v1/notifications/deliveries:
+    get:
+      tags: [Deliveries]
+      operationId: listDeliveries
+      summary: Delivery log
+      description: >-
+        Roles: administrator, auditor. One entry per message and channel, the newest first. Never an address, a chat id
+        or the text. Filters combine with AND.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only this status
+          schema:
+            $ref: "#/components/schemas/DeliveryStatus"
+        - name: channel
+          in: query
+          required: false
+          description: Only this channel
+          schema:
+            $ref: "#/components/schemas/DeliveryChannel"
+        - name: donorId
+          in: query
+          required: false
+          description: Only the deliveries to this donor
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of deliveries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeliveryPage"
+              example:
+                items:
+                  - id: 8a6e3c52-7c41-4b0a-9f0d-2c1b0a9f8e7d
+                    notificationId: 2b1c7f0e-6c55-4c39-8d2b-1b0a9f8e7d60
+                    donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                    kind: APPOINTMENT_BOOKED
+                    channel: TELEGRAM
+                    status: SENT
+                    attempts: 1
+                    errorCode: null
+                    createdAt: "2026-12-23T15:00:00Z"
+                    nextAttemptAt: null
+                    sentAt: "2026-12-23T15:00:01Z"
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/notifications/contact-requests:
+    post:
+      tags: [Contact requests]
+      operationId: createContactRequest
+      summary: Ask a donor to contact the blood bank
+      description: >-
+        Role: administrator. Sends a fixed text with the contact data of the blood bank, through the channel of the donor
+        and the inbox. It never says why, and no text can be added. It does not depend on the consent COMMUNICATIONS.
+        Who asked and when is stored. `Idempotency-Key` is required: a repeat with the same key and donor returns the
+        stored request (201 again) and sends nothing; the same key for another donor answers 422
+        `idempotency-key-reused`.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: >-
+            Client-chosen key (8 to 64 characters of letters, digits and `. _ : -`; a UUID is fine), the same for every
+            retry of one request
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 64
+            pattern: "^[A-Za-z0-9._:-]{8,64}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateContactRequest"
+            example:
+              donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+      responses:
+        "201":
+          description: Stored; the message goes out in the background
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContactRequest"
+              example:
+                id: 71d3c9b0-3c5b-4d8e-8b7a-6f5e4d3c2b1a
+                donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                requestedBy: 0b7f6a3e-58c1-4a0e-9c36-1f2d3e4a5b6c
+                requestedAt: "2026-12-23T15:00:00Z"
+                status: PENDING
+        "400":
+          description: >-
+            `idempotency-key-required` (header missing or blank), `idempotency-key-invalid` or `invalid-request` (`fields`
+            names the member)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`donor-not-found`: this service does not know that donor"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`donor-not-reachable`: the donor deleted the account and there is no way to write to them"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/donor-not-reachable
+                title: Donante no contactable
+                status: 409
+                detail: La persona eliminó su cuenta y no conservamos sus datos de contacto.
+                instance: /api/v1/notifications/contact-requests
+        "422":
+          description: "`idempotency-key-reused`: the key was already used for another donor"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      tags: [Contact requests]
+      operationId: listContactRequests
+      summary: Requests already made to a donor, and whether the donor can be reached
+      description: "Role: administrator. The newest first."
+      parameters:
+        - name: donorId
+          in: query
+          required: true
+          description: The donor (pseudonymous id, from the traceability of a unit)
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of requests; empty for a donor nobody asked yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContactRequestPage"
+              example:
+                donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                reachability: REACHABLE
+                items:
+                  - id: 71d3c9b0-3c5b-4d8e-8b7a-6f5e4d3c2b1a
+                    donorId: 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+                    requestedBy: 0b7f6a3e-58c1-4a0e-9c36-1f2d3e4a5b6c
+                    requestedAt: "2026-12-23T15:00:00Z"
+                    status: SENT
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number, from 0
+      schema:
+        type: integer
+        format: int32
+        default: 0
+        minimum: 0
+        maximum: 10000
+    size:
+      name: size
+      in: query
+      required: false
+      description: Items per page, 1 to 50
+      schema:
+        type: integer
+        format: int32
+        default: 20
+        minimum: 1
+        maximum: 50
+  headers:
+    ETag:
+      description: Version of the settings in the strong form `"<version>"`; send it back in `If-Match`
+      schema:
+        type: string
+      example: '"4"'
+  responses:
+    InvalidRequest:
+      description: "`invalid-request`: a parameter, a member or the id is malformed or out of range; `fields` names it"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: Revisa los datos enviados.
+            instance: /api/v1/notifications
+            fields: [size]
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
+        itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is the one of the gateway;
+        the service itself answers an empty body.
+    HospitalForbidden:
+      description: >-
+        The token has none of the roles of the operation (no problem document of this service), or it has the role
+        hospital and no usable hospital: `hospital-site-missing` (no claim `site`) or `hospital-site-invalid` (not
+        lowercase letters, digits and single hyphens)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/hospital-site-missing
+            title: Cuenta sin hospital asignado
+            status: 403
+            detail: Tu cuenta no tiene un hospital asignado. Pide al administrador que registre tu sede.
+            instance: /api/v1/notifications
+    DonorNotReady:
+      description: >-
+        `donor-not-ready`: the registration of the donor has not reached this service yet (seconds after the first
+        sign-in); repeat after `Retry-After` seconds
+      headers:
+        Retry-After:
+          description: Seconds to wait
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/donor-not-ready
+            title: Tu perfil se está preparando
+            status: 409
+            detail: Estamos terminando de preparar tu perfil. Intenta de nuevo en unos segundos.
+            instance: /api/v1/notifications/settings
+  schemas:
+    NotificationKind:
+      type: string
+      description: >-
+        What the message is about, to choose an icon. For donors: APPOINTMENT_BOOKED, APPOINTMENT_RESCHEDULED,
+        APPOINTMENT_REMINDER, APPOINTMENT_CANCELLED (the point closed), DONATION_THANKS, CAN_DONATE_AGAIN and
+        CONTACT_BLOOD_BANK. For staff: STOCK_CRITICAL and REQUEST_FAILED. For hospitals: the REQUEST_ ones. New values
+        may be added
+      enum:
+        - APPOINTMENT_BOOKED
+        - APPOINTMENT_RESCHEDULED
+        - APPOINTMENT_REMINDER
+        - APPOINTMENT_CANCELLED
+        - DONATION_THANKS
+        - CAN_DONATE_AGAIN
+        - CONTACT_BLOOD_BANK
+        - STOCK_CRITICAL
+        - REQUEST_RESERVED
+        - REQUEST_DISPATCHED
+        - REQUEST_DELIVERED
+        - REQUEST_REJECTED
+        - REQUEST_CANCELLED
+        - REQUEST_FAILED
+    Channel:
+      type: string
+      description: Channel a donor can choose. PUSH does not exist yet and is delivered by email
+      enum: [EMAIL, TELEGRAM, PUSH]
+    DeliveryChannel:
+      type: string
+      description: Channel a message really goes out by
+      enum: [EMAIL, TELEGRAM]
+    DeliveryStatus:
+      type: string
+      description: >-
+        PENDING (to be sent or retried), SENT, FAILED (the attempts ran out; a Telegram message then also has an EMAIL
+        delivery when there is an address) or CANCELLED (the donor withdrew the consent or deleted the account first)
+      enum: [PENDING, SENT, FAILED, CANCELLED]
+    Notification:
+      type: object
+      description: One message of the inbox
+      required: [id, kind, title, body, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/NotificationKind"
+        title:
+          type: string
+          description: Short title (Spanish)
+        body:
+          type: string
+          description: The whole text (Spanish), without markup. It is understood without opening the link
+        link:
+          type: [string, "null"]
+          description: Path of the web app where to go on, e.g. `/donor/appointments`; null when there is none
+        createdAt:
+          type: string
+          format: date-time
+        readAt:
+          type: [string, "null"]
+          format: date-time
+          description: When this caller read it; null when unread
+    NotificationPage:
+      type: object
+      description: One page of the inbox
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Notification"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Messages that match the filter
+        totalPages:
+          type: integer
+          format: int32
+    UnreadCount:
+      type: object
+      required: [unread]
+      properties:
+        unread:
+          type: integer
+          format: int64
+          minimum: 0
+    UpdateSettings:
+      type: object
+      required: [channel]
+      properties:
+        channel:
+          $ref: "#/components/schemas/Channel"
+    Settings:
+      type: object
+      description: Everything stored about the donor, except the messages
+      required: [donorId, channel, telegram, consents, appointments, version]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        channel:
+          $ref: "#/components/schemas/Channel"
+        effectiveChannel:
+          type: [string, "null"]
+          description: >-
+            By which channel messages go out now. Null: only the inbox, because there is no verified email nor linked
+            chat
+          enum: [EMAIL, TELEGRAM, null]
+        email:
+          type: [string, "null"]
+          description: Address of the account, taken from the token; null while no verified one is known
+        telegram:
+          $ref: "#/components/schemas/TelegramSettings"
+        consents:
+          $ref: "#/components/schemas/Consents"
+        eligible:
+          type: [boolean, "null"]
+          description: Last known answer to "can donate now" (time since the last donation); null while it is not known
+        appointments:
+          type: array
+          description: Appointments that are kept to send their reminder
+          items:
+            $ref: "#/components/schemas/ReminderAppointment"
+        version:
+          type: integer
+          format: int64
+          description: Version; the ETag is "<version>"
+    TelegramSettings:
+      type: object
+      required: [available, linked]
+      properties:
+        available:
+          type: boolean
+          description: This environment has a bot; when false only email is offered
+        linked:
+          type: boolean
+        chatId:
+          type: [string, "null"]
+          description: Telegram chat that is stored, as text
+        linkedAt:
+          type: [string, "null"]
+          format: date-time
+    Consents:
+      type: object
+      required: [dataProcessing, communications]
+      properties:
+        dataProcessing:
+          type: boolean
+          description: Appointment messages depend on this one
+        communications:
+          type: boolean
+          description: >-
+            "You can donate again" depends on this one; false also while it is not known. It is changed in the profile
+            (`POST /api/v1/donors/me/consents`)
+    ReminderAppointment:
+      type: object
+      required: [appointmentId, date]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+          description: Local date (America/Guayaquil)
+        startsAt:
+          type: [string, "null"]
+          format: date-time
+        pointName:
+          type: [string, "null"]
+        pointAddress:
+          type: [string, "null"]
+        reminderAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the reminder goes out; null when there will be none (booked too late, or already sent)
+    TelegramLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Open it in a new tab; it holds a one-time code, so do not store or log it
+        expiresAt:
+          type: string
+          format: date-time
+    Delivery:
+      type: object
+      description: One attempt series to deliver a message through one channel
+      required: [id, notificationId, kind, channel, status, attempts, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        notificationId:
+          type: string
+          format: uuid
+        donorId:
+          type: [string, "null"]
+          format: uuid
+          description: Pseudonymous id of the donor; null after the account was deleted
+        kind:
+          $ref: "#/components/schemas/NotificationKind"
+        channel:
+          $ref: "#/components/schemas/DeliveryChannel"
+        status:
+          $ref: "#/components/schemas/DeliveryStatus"
+        attempts:
+          type: integer
+          format: int32
+        errorCode:
+          type: [string, "null"]
+          description: >-
+            Why the last attempt failed: TIMEOUT, UNAVAILABLE, RATE_LIMITED, BLOCKED (the donor blocked the bot), REJECTED
+            or NO_ADDRESS. New values may be added
+        createdAt:
+          type: string
+          format: date-time
+        nextAttemptAt:
+          type: [string, "null"]
+          format: date-time
+          description: Only while PENDING
+        sentAt:
+          type: [string, "null"]
+          format: date-time
+    DeliveryPage:
+      type: object
+      description: One page of the delivery log
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delivery"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Deliveries that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    CreateContactRequest:
+      type: object
+      required: [donorId]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+          description: Pseudonymous id of the donor, from the traceability of the unit
+    ContactRequest:
+      type: object
+      description: A request to a donor to contact the blood bank. Never a reason
+      required: [id, donorId, requestedBy, requestedAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        donorId:
+          type: string
+          format: uuid
+        requestedBy:
+          type: string
+          description: User id (`sub`) of the administrator who asked
+        requestedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          description: >-
+            PENDING, SENT or FAILED as in the delivery log. IN_APP_ONLY: there is no address, the message is only in the
+            inbox
+          enum: [PENDING, SENT, FAILED, IN_APP_ONLY]
+    ContactRequestPage:
+      type: object
+      description: One page of the requests made to a donor
+      required: [donorId, reachability, items, page, size, totalItems, totalPages]
+      properties:
+        donorId:
+          type: string
+          format: uuid
+        reachability:
+          type: string
+          description: >-
+            REACHABLE: by email or Telegram. IN_APP_ONLY: no address, only the inbox. UNREACHABLE: the account was
+            deleted, a request answers 409. UNKNOWN: this service does not know the donor, a request answers 404
+          enum: [REACHABLE, IN_APP_ONLY, UNREACHABLE, UNKNOWN]
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContactRequest"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Requests made to the donor
+        totalPages:
+          type: integer
+          format: int32
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `stale-settings`
+          examples: ["https://yawar.ec/problems/stale-settings"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
+          items:
+            type: string
