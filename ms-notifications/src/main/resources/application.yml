@@ -144,7 +144,12 @@ info:
     environment: ${YAWAR_ENV:dev}
 
 yawar:
+  platform:
+    resilience:
+      timeout: 5s                # a mail server outside the cluster needs more than the 2 s of the default
   notifications:
+    mail:
+      from: ${NOTIFICATIONS_MAIL_FROM:Yawar <no-reply@yawar.local>}
     contact:
       # Key of the addresses and chats at rest, 32 characters or more. Without it the service does not start.
       key: ${NOTIFICATIONS_CONTACT_KEY:}
