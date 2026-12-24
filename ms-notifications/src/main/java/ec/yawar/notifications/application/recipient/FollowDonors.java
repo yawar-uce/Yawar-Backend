@@ -19,8 +19,9 @@ public class FollowDonors {
         this.data = data;
     }
 
+    /** @return whether the donor has to be told that they can donate again */
     @Transactional
-    public void change(UUID donorId, UnaryOperator<Recipient> change) {
+    public boolean change(UUID donorId, UnaryOperator<Recipient> change) {
         Recipient before = recipients.lock(donorId);
         Recipient after = change.apply(before);
         if (!after.equals(before)) {
@@ -29,5 +30,6 @@ public class FollowDonors {
         if (after.erased()) {
             data.forEach(d -> d.erase(donorId));
         }
+        return after.canDonateAgainSince(before);
     }
 }

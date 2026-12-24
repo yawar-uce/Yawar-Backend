@@ -45,6 +45,11 @@ record SettingsResponse(
             @Schema(types = {"string", "null"}) String pointName,
             @Schema(types = {"string", "null"}) String pointAddress,
             @Schema(types = {"string", "null"}, format = "date-time") Instant reminderAt) {
+
+        static Appointment from(ec.yawar.notifications.domain.appointment.Appointment a) {
+            return new Appointment(a.id(), a.visit().date(), a.visit().startsAt(), a.visit().pointName(),
+                    a.visit().pointAddress(), a.remindAt());
+        }
     }
 
     static SettingsResponse from(Settings settings) {
@@ -52,6 +57,7 @@ record SettingsResponse(
         return new SettingsResponse(c.donorId(), c.channel(), c.effectiveChannel(), c.email(),
                 new Telegram(settings.telegramAvailable(), c.chatId() != null, c.chatId(), c.linkedAt()),
                 new Consents(!settings.recipient().erased(), settings.recipient().communications()),
-                settings.recipient().eligible(), List.of(), c.version());
+                settings.recipient().eligible(),
+                settings.appointments().stream().map(Appointment::from).toList(), c.version());
     }
 }

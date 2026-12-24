@@ -31,6 +31,11 @@ public record Recipient(UUID donorId, String userId, boolean communications, lon
                 : new Recipient(donorId, user, communications, consentVersion, canDonate, version, false);
     }
 
+    /** The wait after a donation ended just now, and the donor agreed to be told. A first snapshot is not a change. */
+    public boolean canDonateAgainSince(Recipient before) {
+        return communications && Boolean.FALSE.equals(before.eligible) && Boolean.TRUE.equals(eligible);
+    }
+
     /** Only the id is left, so that a late event finds that the donor is gone. */
     public Recipient erase() {
         return new Recipient(donorId, null, false, NEVER, null, NEVER, true);

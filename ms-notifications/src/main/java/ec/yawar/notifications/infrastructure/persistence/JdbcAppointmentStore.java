@@ -38,6 +38,13 @@ class JdbcAppointmentStore implements AppointmentStore {
     }
 
     @Override
+    public List<Appointment> upcoming(UUID donorId, Instant now) {
+        return jdbc.sql("SELECT * FROM appointment WHERE donor_id = :donor AND visit_date IS NOT NULL "
+                        + "AND forget_after > :now ORDER BY forget_after, id")
+                .param("donor", donorId).param("now", utc(now)).query(JdbcAppointmentStore::appointment).list();
+    }
+
+    @Override
     public void save(Appointment a) {
         Visit visit = a.visit();
         jdbc.sql("""

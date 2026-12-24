@@ -99,7 +99,7 @@ public abstract class AbstractNotificationsIT {
     }
 
     protected Envelope envelope(String type, String aggregateId, long version, String payload) {
-        return new Envelope(UUID.randomUUID(), type, aggregateId, version, Instant.now(), 1,
+        return new Envelope(UUID.randomUUID(), type, aggregateId, version, CLOCK.instant(), 1,
                 UUID.randomUUID().toString(), null, null, "ms-" + type.substring(0, type.indexOf('.')),
                 codec.mapper().readTree(payload));
     }
