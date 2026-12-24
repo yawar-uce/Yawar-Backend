@@ -24,6 +24,10 @@ spring:
           httpclient:
             connect-timeout: 1000          # ms; YAW-DOC-07 §9.4
             response-timeout: 2s
+          # A browser names its page in the handshake, and the gateway refuses any that is not here: the same pages
+          # that may call the API (YAW-378).
+          websocket:
+            allowed-origin-patterns: ${yawar.gateway.cors.allowed-origin-patterns}
           default-filters:
             # The service and the gateway must not both add CORS headers (the gateway's win).
             - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST

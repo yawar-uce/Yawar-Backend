@@ -644,8 +644,10 @@ services:
       NOTIFICATIONS_SMTP_PORT: "1025"
       # As in ms-donors: a default for an .env created before this service. It only encrypts local data.
       NOTIFICATIONS_CONTACT_KEY: ${NOTIFICATIONS_CONTACT_KEY:-change-me-notifications-contact-key-local}
-      # An example: the end of the text that asks a donor to contact the blood bank.
-      NOTIFICATIONS_BLOOD_BANK_CONTACT: Banco de Sangre de ejemplo, 02 000 0000, banco@example.com
+      # The end of the text that asks a donor to contact the blood bank. Without a value in .env, an example.
+      NOTIFICATIONS_BLOOD_BANK_CONTACT: "${NOTIFICATIONS_BLOOD_BANK_CONTACT:-Banco de Sangre de ejemplo, 02 000 0000, banco@example.com}"
+      # How long before an appointment the donor is reminded: a short one in .env shows a reminder without waiting a day.
+      NOTIFICATIONS_REMINDER_LEAD: ${NOTIFICATIONS_REMINDER_LEAD:-24h}
       NOTIFICATIONS_TELEGRAM_BOT_TOKEN: ${NOTIFICATIONS_TELEGRAM_BOT_TOKEN:-}
       NOTIFICATIONS_TELEGRAM_BOT_NAME: ${NOTIFICATIONS_TELEGRAM_BOT_NAME:-}
       # The token's iss is what the browser sees (localhost); the keys come from the container network.

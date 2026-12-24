@@ -70,6 +70,39 @@ class WebSocketRouteIT extends GatewayRedisITSupport {
         }
     }
 
+    /** A browser always says which page opens the socket; a Java client, like the one of the test above, does not. */
+    @Test
+    void aBrowserOpensItFromThePageOfTheWebApp() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            WebSocket socket = http.newWebSocketBuilder().header("Origin", "http://localhost:5173")
+                    .buildAsync(URI.create("ws://localhost:" + port + "/ws"), new WebSocket.Listener() {
+                        @Override
+                        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+                            frames.add(data.toString());
+                            ws.request(1);
+                            return null;
+                        }
+                    }).join();
+            socket.sendText("from a browser", true).join();
+            assertThat(frames.poll(10, TimeUnit.SECONDS)).isEqualTo("from a browser");
+            socket.abort();
+        }
+    }
+
+    /** The same list as CORS: a page of another site is still refused. */
+    @Test
+    void aPageOfAnotherSiteDoesNotOpenIt() {
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            assertThat(http.newWebSocketBuilder().header("Origin", "https://other.example")
+                    .buildAsync(URI.create("ws://localhost:" + port + "/ws"), new WebSocket.Listener() { }))
+                    .failsWithin(10, TimeUnit.SECONDS).withThrowableThat()
+                    .havingCause().isInstanceOf(java.net.http.WebSocketHandshakeException.class)
+                    .satisfies(refused -> assertThat(((java.net.http.WebSocketHandshakeException) refused)
+                            .getResponse().statusCode()).isEqualTo(403));
+        }
+    }
+
     @Test
     void onlyThatPathIsOpen() {
         client.get().uri("/ws/other").exchange().expectStatus().isUnauthorized();
