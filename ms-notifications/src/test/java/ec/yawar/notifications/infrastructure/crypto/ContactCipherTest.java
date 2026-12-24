@@ -41,4 +41,14 @@ class ContactCipherTest {
         assertThatThrownBy(() -> new ContactCipher("short", "v1")).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("NOTIFICATIONS_CONTACT_KEY").hasMessageNotContaining("short");
     }
+
+    @Test
+    void theRetentionHasAKeyOfItsOwn() {
+        String contactKey = "k".repeat(32);
+
+        assertThatThrownBy(() -> ContactCipher.lookback(contactKey, contactKey))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("NOTIFICATIONS_LOOKBACK_KEY");
+        assertThatThrownBy(() -> ContactCipher.lookback("", contactKey))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("NOTIFICATIONS_LOOKBACK_KEY");
+    }
 }

@@ -9,6 +9,7 @@ import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -29,14 +30,27 @@ public class ContactCipher {
     private final String keyId;
     private final SecureRandom random = new SecureRandom();
 
+    @Autowired
     ContactCipher(@Value("${yawar.notifications.contact.key:}") String secret,
             @Value("${yawar.notifications.contact.key-id:v1}") String keyId) {
+        this("NOTIFICATIONS_CONTACT_KEY", secret, keyId);
+    }
+
+    private ContactCipher(String variable, String secret, String keyId) {
         if (secret.length() < MIN_SECRET_LENGTH) {
-            throw new IllegalStateException("NOTIFICATIONS_CONTACT_KEY must have at least " + MIN_SECRET_LENGTH
+            throw new IllegalStateException(variable + " must have at least " + MIN_SECRET_LENGTH
                     + " characters");
         }
         this.key = new SecretKeySpec(sha256(secret), "AES");
         this.keyId = keyId;
+    }
+
+    /** The one of the restricted retention (ADR-056): whoever has the key of the contacts cannot open those. */
+    public static ContactCipher lookback(String secret, String contactKey) {
+        if (secret.equals(contactKey)) {
+            throw new IllegalStateException("NOTIFICATIONS_LOOKBACK_KEY must not be NOTIFICATIONS_CONTACT_KEY");
+        }
+        return new ContactCipher("NOTIFICATIONS_LOOKBACK_KEY", secret, "lookback-v1");
     }
 
     public byte[] seal(UUID donorId, String field, String text) {

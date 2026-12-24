@@ -2,6 +2,7 @@ package ec.yawar.notifications.application.delivery;
 
 import ec.yawar.notifications.application.contact.ContactStore;
 import ec.yawar.notifications.application.recipient.RecipientStore;
+import ec.yawar.notifications.application.request.RetainedContacts;
 import ec.yawar.notifications.domain.contact.Channel;
 import ec.yawar.notifications.domain.contact.Contact;
 import ec.yawar.notifications.domain.message.Kind;
@@ -32,14 +33,16 @@ public class Deliveries {
     private final DeliveryStore store;
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final RetainedContacts retained;
     private final DeliveryEvents events;
     private final Clock clock;
 
-    Deliveries(DeliveryStore store, RecipientStore recipients, ContactStore contacts, DeliveryEvents events,
-            Clock clock) {
+    Deliveries(DeliveryStore store, RecipientStore recipients, ContactStore contacts, RetainedContacts retained,
+            DeliveryEvents events, Clock clock) {
         this.store = store;
         this.recipients = recipients;
         this.contacts = contacts;
+        this.retained = retained;
         this.events = events;
         this.clock = clock;
     }
@@ -51,7 +54,7 @@ public class Deliveries {
     /** In the transaction of the message. Without an address the message is only in the inbox. */
     @Transactional
     public void add(String source, UUID notificationId, UUID donorId, Kind kind, Instant expiresAt) {
-        Channel channel = contacts.find(donorId).effectiveChannel();
+        Channel channel = contact(recipients.find(donorId), kind).map(Contact::effectiveChannel).orElse(null);
         if (channel != null) {
             store.add(source, notificationId, donorId, kind, channel, expiresAt, clock.instant());
         }
@@ -78,15 +81,21 @@ public class Deliveries {
                 }
                 continue;
             }
-            if (allowed(recipients.find(delivery.donorId()), delivery.message().kind())) {
-                return Optional.of(new Ready(delivery, address(contacts.find(delivery.donorId()), channel)));
+            Optional<Contact> contact = contact(recipients.find(delivery.donorId()), delivery.message().kind());
+            if (contact.isPresent()) {
+                return Optional.of(new Ready(delivery, address(contact.get(), channel)));
             }
             store.cancel(delivery.id());
         }
     }
 
-    private static boolean allowed(Recipient donor, Kind kind) {
-        return !donor.erased() && (kind != Kind.CAN_DONATE_AGAIN || donor.communications());
+    /** Empty when that message may not go to that donor. After the deletion there is one kind that may (ADR-056). */
+    private Optional<Contact> contact(Recipient donor, Kind kind) {
+        if (donor.erased()) {
+            return kind == Kind.CONTACT_BLOOD_BANK ? retained.find(donor.donorId()) : Optional.empty();
+        }
+        return kind != Kind.CAN_DONATE_AGAIN || donor.communications() ? Optional.of(contacts.find(donor.donorId()))
+                : Optional.empty();
     }
 
     private static String address(Contact contact, Channel channel) {
@@ -126,15 +135,16 @@ public class Deliveries {
     private void giveUp(Ready ready, int attempts, String error, Instant now) {
         Delivery delivery = ready.delivery();
         // The same order of locks as the rest: first the donor. It also keeps this from crossing with the deletion.
-        if (recipients.lock(delivery.donorId()).erased() || !store.failed(delivery.id(), attempts, error)) {
+        Recipient donor = recipients.lock(delivery.donorId());
+        if (!store.failed(delivery.id(), attempts, error)) {
             return;
         }
         events.failed(delivery, error);
         if (delivery.channel() != Channel.TELEGRAM) {
             return;
         }
-        Contact contact = contacts.find(delivery.donorId());
-        if (Outcome.BLOCKED.equals(error) && ready.address().equals(contact.chatId())) {
+        Contact contact = contact(donor, delivery.message().kind()).orElse(Contact.none(delivery.donorId()));
+        if (!donor.erased() && Outcome.BLOCKED.equals(error) && ready.address().equals(contact.chatId())) {
             contacts.save(contact.unlink());
         }
         if (contact.email() != null) {

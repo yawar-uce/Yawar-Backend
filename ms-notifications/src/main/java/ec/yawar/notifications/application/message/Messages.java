@@ -59,6 +59,14 @@ public class Messages {
         }
     }
 
+    /** To who deleted the account (ADR-056): there is no inbox to show it in, it only goes out. */
+    @Transactional
+    public void toFormerDonor(String source, UUID donorId, Message message) {
+        recipients.lock(donorId);
+        add(source, List.of(), message, clock.instant())
+                .ifPresent(id -> deliveries.add(source, id, donorId, message.kind(), null));
+    }
+
     @Transactional
     public void toStaff(String source, List<Audience> audiences, Message message) {
         add(source, audiences, message, clock.instant());

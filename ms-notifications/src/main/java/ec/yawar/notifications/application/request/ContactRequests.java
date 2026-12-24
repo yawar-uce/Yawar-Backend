@@ -6,6 +6,7 @@ import ec.yawar.notifications.application.RefusedException.Refusal;
 import ec.yawar.notifications.application.contact.ContactStore;
 import ec.yawar.notifications.application.message.Messages;
 import ec.yawar.notifications.application.recipient.RecipientStore;
+import ec.yawar.notifications.domain.message.Message;
 import ec.yawar.notifications.domain.message.Texts;
 import ec.yawar.notifications.domain.recipient.Recipient;
 import java.time.Clock;
@@ -19,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ContactRequests {
 
-    /** REACHABLE: outside the app too. UNREACHABLE: the account was deleted. UNKNOWN: no event told us of the donor. */
+    /** REACHABLE: outside the app too. UNREACHABLE: the account was deleted and nothing was kept. UNKNOWN: no event told us of the donor. */
     public enum Reachability {
         REACHABLE, IN_APP_ONLY, UNREACHABLE, UNKNOWN
     }
@@ -27,15 +28,18 @@ public class ContactRequests {
     private final ContactRequestStore requests;
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final RetainedContacts retained;
     private final Messages messages;
     private final String bloodBank;
     private final Clock clock;
 
-    ContactRequests(ContactRequestStore requests, RecipientStore recipients, ContactStore contacts, Messages messages,
+    ContactRequests(ContactRequestStore requests, RecipientStore recipients, ContactStore contacts,
+            RetainedContacts retained, Messages messages,
             @Value("${yawar.notifications.blood-bank-contact}") String bloodBank, Clock clock) {
         this.requests = requests;
         this.recipients = recipients;
         this.contacts = contacts;
+        this.retained = retained;
         this.messages = messages;
         this.bloodBank = bloodBank;
         this.clock = clock;
@@ -54,7 +58,13 @@ public class ContactRequests {
         }
         UUID id = UUID.randomUUID();
         if (requests.add(id, donorId, requestedBy, key, clock.instant())) {
-            messages.toDonor(ContactRequest.source(id), donorId, Texts.contactBloodBank(bloodBank));
+            Message message = Texts.contactBloodBank(bloodBank);
+            if (recipients.lock(donorId).erased()) {
+                retained.used(id, donorId, requestedBy);
+                messages.toFormerDonor(ContactRequest.source(id), donorId, message);
+            } else {
+                messages.toDonor(ContactRequest.source(id), donorId, message);
+            }
         }
         return sameDonor(requests.find(requestedBy, key).orElseThrow(), donorId);
     }
@@ -75,7 +85,7 @@ public class ContactRequests {
     public Reachability reachability(UUID donorId) {
         Recipient donor = recipients.find(donorId);
         if (donor.erased()) {
-            return Reachability.UNREACHABLE;
+            return retained.find(donorId).isPresent() ? Reachability.REACHABLE : Reachability.UNREACHABLE;
         }
         if (donor.equals(Recipient.unknown(donorId))) {
             return Reachability.UNKNOWN;

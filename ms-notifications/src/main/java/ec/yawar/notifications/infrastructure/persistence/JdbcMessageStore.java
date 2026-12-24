@@ -64,6 +64,13 @@ class JdbcMessageStore implements MessageStore {
     }
 
     @Override
+    public boolean hasDonated(UUID donorId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM notification WHERE audiences @> ARRAY[:donor]::text[] "
+                        + "AND kind = 'DONATION_THANKS')").param("donor", Audience.donor(donorId).key())
+                .query(Boolean.class).single();
+    }
+
+    @Override
     public void rewrite(UUID message, Message text) {
         jdbc.sql("UPDATE notification SET title = :title, body = :body WHERE id = :id")
                 .param("title", text.title()).param("body", text.body()).param("id", message).update();
