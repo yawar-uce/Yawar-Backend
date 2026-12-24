@@ -43,17 +43,29 @@ public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, bo
                 Audience.pending(audienceRequestId), now, null, null, null, null, null, 1);
     }
 
-    /** Changes what the campaign asks for; the number is no longer valid, so it goes back to DRAFT. */
+    /**
+     * Changes what the campaign asks for. With another blood type or point the number is no longer valid: the campaign
+     * goes back to DRAFT and waits for {@code audienceRequestId}. With the same ones it keeps its status and its number
+     * (or the question it is waiting for), and {@code audienceRequestId} is not used.
+     */
     public Campaign edit(Definition definition, UUID audienceRequestId) {
         requireNotLaunched();
-        return new Campaign(id, CampaignStatus.DRAFT, origin, demo, definition.bloodType(), definition.pointId(),
-                definition.template().id(), definition.template().version(), definition.durationDays(), forecastWeek,
-                Audience.pending(audienceRequestId), createdAt, null, null, null, null, null, version + 1);
+        boolean sameDonors = bloodType == definition.bloodType() && Objects.equals(pointId, definition.pointId());
+        return new Campaign(id, sameDonors ? status : CampaignStatus.DRAFT, origin, demo, definition.bloodType(),
+                definition.pointId(), definition.template().id(), definition.template().version(),
+                definition.durationDays(), forecastWeek, sameDonors ? audience : Audience.pending(audienceRequestId),
+                createdAt, null, null, null, null, null, version + 1);
     }
 
-    /** The number is asked for again: DRAFT until it arrives. */
+    /**
+     * The number is asked for again: DRAFT until it arrives. A draft is already waiting for its number, so asking
+     * changes nothing (the same instance).
+     */
     public Campaign recount(UUID audienceRequestId) {
         requireNotLaunched();
+        if (status == CampaignStatus.DRAFT) {
+            return this;
+        }
         return with(CampaignStatus.DRAFT, Audience.pending(audienceRequestId));
     }
 
