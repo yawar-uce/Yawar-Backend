@@ -9,7 +9,9 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import tools.jackson.databind.JsonNode;
@@ -35,6 +37,7 @@ public final class FakeTelegram {
     private final List<Update> updates = new ArrayList<>();
     private final List<Sent> sent = new ArrayList<>();
     private final Deque<Answer> nextSends = new ArrayDeque<>();
+    private final Map<String, Answer> refusals = new HashMap<>();
     private final AtomicLong ids = new AtomicLong(1000);
     private int polls;
     private int failingPolls;
@@ -73,6 +76,11 @@ public final class FakeTelegram {
     /** The next message is answered like this instead of being sent. */
     public synchronized void answerNext(int status, String body) {
         nextSends.add(new Answer(status, body));
+    }
+
+    /** Every message to that chat is answered like this. */
+    public synchronized void answerTo(String chat, int status, String body) {
+        refusals.put(chat, new Answer(status, body));
     }
 
     public synchronized void failPolls(int times) {
@@ -144,6 +152,10 @@ public final class FakeTelegram {
     private synchronized Answer record(JsonNode body) {
         if (!nextSends.isEmpty()) {
             return nextSends.poll();
+        }
+        Answer refusal = refusals.get(body.path("chat_id").asString());
+        if (refusal != null) {
+            return refusal;
         }
         sent.add(new Sent(body.path("chat_id").asString(), body.path("text").asString()));
         return new Answer(200, "{\"ok\":true,\"result\":{\"message_id\":7}}");

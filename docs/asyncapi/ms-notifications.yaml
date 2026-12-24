@@ -1,6 +1,6 @@
 asyncapi: 3.1.0
 info:
-  title: ms-notifications real time
+  title: ms-notifications real time and events
   version: 0.1.0
   description: |
     The WebSocket `/ws`, by which ms-notifications pushes to a signed-in user each new message of the inbox and the
@@ -36,7 +36,15 @@ info:
     **Nothing is replayed.** What arrived while the client was disconnected is in the inbox: after each `ready`, read it
     again. A message can arrive twice (by `id` it is the same one). Who receives what is decided as in the inbox: a donor
     their own messages, staff those of their roles, a hospital those of its `site`.
+
+    **Events.** On RabbitMQ (topic exchange `yawar.events`, transactional outbox, at least once) the service tells how each
+    message that left the app ended. Identifiers, channel and template only: never the address, the chat or the text.
 servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
   gateway:
     host: localhost:8000
     pathname: /ws
@@ -59,6 +67,36 @@ channels:
         $ref: '#/components/messages/Notification'
       UnreadCount:
         $ref: '#/components/messages/UnreadCount'
+  notificationSent:
+    address: notifications.notification.sent
+    description: A message was accepted by Telegram or by the mail server.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      NotificationSent:
+        $ref: '#/components/messages/NotificationSent'
+  notificationFailed:
+    address: notifications.notification.failed
+    description: A message will not go out by that channel. A Telegram one may still go out by email, as another delivery.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      NotificationFailed:
+        $ref: '#/components/messages/NotificationFailed'
 operations:
   receiveAuth:
     action: receive
@@ -88,6 +126,20 @@ operations:
       $ref: '#/channels/realTime'
     messages:
       - $ref: '#/channels/realTime/messages/UnreadCount'
+  publishNotificationSent:
+    action: send
+    summary: Publish NotificationSent (consumers ms-analytics, ms-traceability)
+    channel:
+      $ref: '#/channels/notificationSent'
+    messages:
+      - $ref: '#/channels/notificationSent/messages/NotificationSent'
+  publishNotificationFailed:
+    action: send
+    summary: Publish NotificationFailed (consumers ms-analytics, ms-traceability)
+    channel:
+      $ref: '#/channels/notificationFailed'
+    messages:
+      - $ref: '#/channels/notificationFailed/messages/NotificationFailed'
 components:
   messages:
     Auth:
@@ -145,6 +197,38 @@ components:
           payload:
             type: unread-count
             unread: 3
+    NotificationSent:
+      name: NotificationSent
+      title: Notification sent
+      summary: The end of one delivery.
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: notifications.notification.sent
+              producer:
+                const: ms-notifications
+              payload:
+                $ref: '#/components/schemas/NotificationSent'
+    NotificationFailed:
+      name: NotificationFailed
+      title: Notification failed
+      summary: The end of one delivery.
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: notifications.notification.failed
+              producer:
+                const: ms-notifications
+              payload:
+                $ref: '#/components/schemas/NotificationFailed'
   schemas:
     Auth:
       type: object
@@ -204,3 +288,93 @@ components:
         unread:
           type: integer
           minimum: 0
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id; consumers deduplicate with it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the event.
+        aggregateId:
+          type: string
+          description: Id of the delivery.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: Always 1, a delivery ends once.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type: [string, 'null']
+          description: Id of the message or request that caused this one.
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service; each message below fixes it.
+        payload:
+          type: object
+    NotificationSent:
+      type: object
+      additionalProperties: false
+      required: [deliveryId, notificationId, donorId, channel, template]
+      properties:
+        deliveryId:
+          type: string
+          format: uuid
+        notificationId:
+          type: string
+          format: uuid
+          description: The message of the inbox.
+        donorId:
+          type: string
+          format: uuid
+          description: Pseudonymous id of ms-donors.
+        channel:
+          type: string
+          enum: [EMAIL, TELEGRAM]
+        template:
+          type: string
+          description: As `NotificationKind` in docs/openapi/ms-notifications.yaml; new values may be added.
+    NotificationFailed:
+      type: object
+      additionalProperties: false
+      required: [deliveryId, notificationId, donorId, channel, template, errorCode]
+      properties:
+        deliveryId:
+          type: string
+          format: uuid
+        notificationId:
+          type: string
+          format: uuid
+          description: The message of the inbox.
+        donorId:
+          type: string
+          format: uuid
+          description: Pseudonymous id of ms-donors.
+        channel:
+          type: string
+          enum: [EMAIL, TELEGRAM]
+        template:
+          type: string
+          description: As `NotificationKind` in docs/openapi/ms-notifications.yaml; new values may be added.
+        errorCode:
+          type: string
+          description: >-
+            TIMEOUT, UNAVAILABLE, BLOCKED (the donor blocked the bot), REJECTED or NO_ADDRESS. New values may be added.

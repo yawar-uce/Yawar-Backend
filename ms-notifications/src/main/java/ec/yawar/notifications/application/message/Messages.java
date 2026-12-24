@@ -1,5 +1,6 @@
 package ec.yawar.notifications.application.message;
 
+import ec.yawar.notifications.application.delivery.Deliveries;
 import ec.yawar.notifications.application.recipient.RecipientStore;
 import ec.yawar.notifications.domain.message.Audience;
 import ec.yawar.notifications.domain.message.Message;
@@ -25,11 +26,13 @@ public class Messages {
 
     private final MessageStore messages;
     private final RecipientStore recipients;
+    private final Deliveries deliveries;
     private final Clock clock;
 
-    Messages(MessageStore messages, RecipientStore recipients, Clock clock) {
+    Messages(MessageStore messages, RecipientStore recipients, Deliveries deliveries, Clock clock) {
         this.messages = messages;
         this.recipients = recipients;
+        this.deliveries = deliveries;
         this.clock = clock;
     }
 
@@ -37,7 +40,8 @@ public class Messages {
     @Transactional
     public void toDonor(String source, UUID donorId, Message message) {
         if (!recipients.lock(donorId).erased()) {
-            messages.add(source, List.of(Audience.donor(donorId)), message, clock.instant());
+            messages.add(source, List.of(Audience.donor(donorId)), message, clock.instant())
+                    .ifPresent(id -> deliveries.add(source, id, donorId, message.kind()));
         }
     }
 
