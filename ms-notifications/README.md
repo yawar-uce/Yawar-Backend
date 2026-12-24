@@ -33,6 +33,10 @@ All need a token. The gateway and the service apply the same roles. "Every perso
 | `GET`, `PUT /settings`; `POST /telegram-links`; `DELETE /telegram-link` | donor |
 | `GET /deliveries` | auditor, administrator |
 
+`GET /ws` opens the WebSocket. It has no token in the request: the first frame brings it, and the service closes who sends
+none in 5 seconds. The edge must let it through without authorization, allow connections of hours (there is a ping every 30
+seconds) and keep it on the host of the load balancer, because an HTTP API does not carry WebSocket.
+
 ## Settings
 | Variable | Default | Use |
 |---|---|---|

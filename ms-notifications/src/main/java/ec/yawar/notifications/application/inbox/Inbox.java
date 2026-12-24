@@ -7,9 +7,11 @@ import ec.yawar.notifications.application.recipient.RecipientStore;
 import ec.yawar.notifications.domain.message.Audience;
 import java.time.Clock;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,11 +26,13 @@ public class Inbox {
 
     private final InboxStore store;
     private final RecipientStore recipients;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    Inbox(InboxStore store, RecipientStore recipients, Clock clock) {
+    Inbox(InboxStore store, RecipientStore recipients, ApplicationEventPublisher events, Clock clock) {
         this.store = store;
         this.recipients = recipients;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -41,7 +45,17 @@ public class Inbox {
 
     @Transactional(readOnly = true)
     public long unread(Reader reader) {
-        return store.count(reader.userId(), audiences(reader), true);
+        return unread(reader.userId(), audiences(reader));
+    }
+
+    @Transactional(readOnly = true)
+    public long unread(String userId, Set<Audience> audiences) {
+        return store.count(userId, audiences, true);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<Entry> find(String userId, Set<Audience> audiences, UUID message) {
+        return store.find(message, userId, audiences);
     }
 
     @Transactional
@@ -49,11 +63,13 @@ public class Inbox {
         if (!store.read(message, reader.userId(), audiences(reader), clock.instant())) {
             throw new RefusedException(Refusal.NOTIFICATION_NOT_FOUND);
         }
+        events.publishEvent(InboxChange.readBy(reader.userId()));
     }
 
     @Transactional
     public void readAll(Reader reader) {
         store.readAll(reader.userId(), audiences(reader), clock.instant());
+        events.publishEvent(InboxChange.readBy(reader.userId()));
     }
 
     /** A donor that is not known yet has none, so their inbox is empty until the registration arrives. */

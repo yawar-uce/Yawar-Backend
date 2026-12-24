@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /** One page of the inbox. */
 @Schema(name = "NotificationPage")
-record NotificationPageResponse(
+public record NotificationPageResponse(
         @Schema(requiredMode = RequiredMode.REQUIRED) List<Item> items,
         @Schema(description = "Page number, from 0", requiredMode = RequiredMode.REQUIRED) int page,
         @Schema(description = "Requested page size", requiredMode = RequiredMode.REQUIRED) int size,
@@ -19,7 +19,7 @@ record NotificationPageResponse(
         @Schema(requiredMode = RequiredMode.REQUIRED) int totalPages) {
 
     @Schema(name = "Notification", description = "One message of the inbox")
-    record Item(
+    public record Item(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
             @Schema(requiredMode = RequiredMode.REQUIRED) Kind kind,
             @Schema(requiredMode = RequiredMode.REQUIRED) String title,
@@ -29,7 +29,7 @@ record NotificationPageResponse(
             @Schema(types = {"string", "null"}, format = "date-time", description = "Null when unread")
             Instant readAt) {
 
-        static Item from(Entry e) {
+        public static Item from(Entry e) {
             return new Item(e.id(), e.message().kind(), e.message().title(), e.message().body(), e.message().link(),
                     e.createdAt(), e.readAt());
         }

@@ -22,6 +22,8 @@ yawar:
       poll-timeout: 0s
       retry-delay: 50ms
     # The tests run the jobs themselves; the rate has its own test.
+    real-time:
+      sweep-interval: 1h
     reminders:
       interval: 1h
     sending:

@@ -8,7 +8,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /** Reads from the token who is asking. */
-final class Readers {
+public final class Readers {
 
     private static final String ROLE = "ROLE_";
 
@@ -19,7 +19,7 @@ final class Readers {
         return of(user.getToken(), user.getAuthorities());
     }
 
-    static Reader of(Jwt token, Collection<? extends GrantedAuthority> authorities) {
+    public static Reader of(Jwt token, Collection<? extends GrantedAuthority> authorities) {
         return new Reader(token.getSubject(), authorities.stream().map(GrantedAuthority::getAuthority)
                 .filter(a -> a.startsWith(ROLE)).map(a -> a.substring(ROLE.length())).collect(Collectors.toSet()),
                 token.getClaimAsString("site"));
