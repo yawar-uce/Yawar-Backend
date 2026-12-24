@@ -1,0 +1,106 @@
+# ms-campaigns. Local defaults; config-server (yawar-config/ms-campaigns.yml, application*.yml) overrides them per
+# environment. Secrets only from the environment (deploy/local/.env, Kubernetes Secrets): nothing here is a credential.
+server:
+  port: ${CAMPAIGNS_PORT:8088}
+  shutdown: graceful
+
+spring:
+  application:
+    name: ms-campaigns
+  config:
+    # Optional locally (the service also starts from the IDE without config-server); Kubernetes sets
+    # CONFIG_IMPORT_MODE to an empty value so the import is required (with CONFIG_FAIL_FAST=true).
+    import: "${CONFIG_IMPORT_MODE:optional:}configserver:${CONFIG_SERVER_URL:http://localhost:8888/config}"
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+      profile: ${YAWAR_ENV:dev}
+      fail-fast: ${CONFIG_FAIL_FAST:false}
+      request-read-timeout: 5000
+  threads:
+    virtual:
+      enabled: true
+  mongodb:
+    # Everything comes from the environment. Either the whole connection string (CAMPAIGNS_DB_URI, what the Helm chart
+    # sets) or its parts. The user and the password go inside the string, so the password holds letters and digits only.
+    # MongoDB runs as a replica set of one node (transactions need a replica set); directConnection talks to that node
+    # without asking it for the other members, whose names only resolve inside the container network.
+    # YAW-DOC-07 §9.4: no operation waits longer than 5 s, no connection attempt longer than 2 s; at most 20 connections.
+    uri: ${CAMPAIGNS_DB_URI:mongodb://${CAMPAIGNS_DB_USER:campaigns_app}:${CAMPAIGNS_DB_PASSWORD}@${CAMPAIGNS_DB_HOST:localhost}:${CAMPAIGNS_DB_PORT:27017}/${CAMPAIGNS_DB_NAME:campaigns_db}?${CAMPAIGNS_DB_OPTIONS:directConnection=true&connectTimeoutMS=2000&serverSelectionTimeoutMS=5000&socketTimeoutMS=5000&maxPoolSize=20}}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:yawar}
+    password: ${RABBITMQ_PASSWORD:}
+    virtual-host: ${RABBITMQ_VHOST:yawar-dev}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        prefetch: 20
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # The token's iss as the browser sees Keycloak; keys fetched from jwk-set-uri (inside compose/k8s
+          # Keycloak has another host name). audiences: tokens issued for other clients are rejected.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/yawar-dev}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8080/realms/yawar-dev/protocol/openid-connect/certs}
+          audiences: yawar-api
+
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      # Same expression as yawar-config/application.yml (which overrides it when config-server runs).
+      defaultZone: http://${EUREKA_USER:eureka}:${EUREKA_PASSWORD:}@${EUREKA_HOST:localhost}:${EUREKA_PORT:8761}/eureka/
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health,info
+  info:
+    env:
+      enabled: true           # info.* properties (environment, config refresh demo) at /info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        live:
+          include: livenessState
+        ready:
+          include: readinessState,mongo,rabbit
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${SWAGGER_UI_ENABLED:true}
+
+info:
+  yawar:
+    environment: ${YAWAR_ENV:dev}
+
+yawar:
+  platform:
+    resilience:
+      # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
+      timeout: 1500ms
