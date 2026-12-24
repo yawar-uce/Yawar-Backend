@@ -40,7 +40,8 @@ profile() { # <profile>: the compose model with only that profile, as JSON
 service() { # <service> <PREFIX> <database> <port>
   local s=$1 p=$2 db=$3 port=$4 app=${3%_db}_app out
   run_init "$tmp/with" "${p}_DB_PASSWORD=x" > "$tmp/out"
-  ok "$s: with a password the init script creates $db for $app" grep -qx "db=$db usr=$app " "$tmp/with"
+  ok "$s: with a password the init script creates $db for $app, once" \
+    test "$(grep -cx "db=$db usr=$app " "$tmp/with")" = 1
   run_init "$tmp/without" > "$tmp/out"
   ok "$s: without a password $db is skipped, and says so" grep -q "^$db skipped" "$tmp/out"
   ok "$s: without a password the other databases are still created" grep -q "db=keycloak_db" "$tmp/without"
