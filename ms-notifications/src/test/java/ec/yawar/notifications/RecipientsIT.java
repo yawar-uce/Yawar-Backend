@@ -79,7 +79,7 @@ class RecipientsIT extends AbstractNotificationsIT {
         waitFor("user_id IS NOT NULL");
         UUID other = UUID.randomUUID();
         publish("donors.eligibility.changed", other.toString(), 0,
-                eligibility(user, true).replace(donor.toString(), other.toString()));
+                eligibility(user, true).replace("{\"donorId\":\"" + donor, "{\"donorId\":\"" + other));
 
         waitFor("user_id IS NULL");
         assertThat(jdbc.sql("SELECT donor_id FROM recipient WHERE user_id = ?").param(user).query(UUID.class).list())

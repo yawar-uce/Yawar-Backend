@@ -22,15 +22,17 @@ public record Recipient(UUID donorId, String userId, boolean communications, lon
     }
 
     public Recipient withCommunications(boolean granted, long version) {
-        return this;   // red: not implemented yet
+        return erased || version <= consentVersion ? this
+                : new Recipient(donorId, userId, granted, version, eligible, eligibilityVersion, false);
     }
 
     public Recipient withEligibility(String user, boolean canDonate, long version) {
-        return this;   // red: not implemented yet
+        return erased || version <= eligibilityVersion ? this
+                : new Recipient(donorId, user, communications, consentVersion, canDonate, version, false);
     }
 
     /** Only the id is left, so that a late event finds that the donor is gone. */
     public Recipient erase() {
-        return this;   // red: not implemented yet
+        return new Recipient(donorId, null, false, NEVER, null, NEVER, true);
     }
 }
