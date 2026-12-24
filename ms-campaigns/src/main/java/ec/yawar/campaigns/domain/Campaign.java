@@ -1,12 +1,19 @@
 package ec.yawar.campaigns.domain;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
- * A donation campaign for one blood type and one point (or every point). Immutable: every change gives a new value
- * with the next version.
+ * A donation campaign for one blood type and one point (or every point, {@code pointId} null). Immutable: every
+ * change gives a new value with the next version, and a change the status does not allow throws
+ * {@link InvalidCampaignTransitionException}.
+ *
+ * @param templateVersion version of the text; fixed at the launch
+ * @param forecastWeek    only for a campaign born from a forecast: Monday of the week the shortage is expected in
+ * @param closesAt        when an ACTIVE campaign closes by itself
  */
 public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, boolean demo, BloodType bloodType,
                        UUID pointId, String templateId, int templateVersion, int durationDays, LocalDate forecastWeek,
@@ -18,39 +25,96 @@ public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, bo
 
     /** What staff or an alert decides about a campaign that is not launched yet. */
     public record Definition(BloodType bloodType, UUID pointId, CampaignTemplate template, int durationDays) {
+
+        public Definition {
+            Objects.requireNonNull(bloodType, "bloodType");
+            Objects.requireNonNull(template, "template");
+            if (durationDays < 1 || durationDays > MAX_DURATION_DAYS) {
+                throw new IllegalArgumentException("durationDays must be between 1 and " + MAX_DURATION_DAYS);
+            }
+        }
     }
 
+    /** A new campaign, DRAFT, whose number of donors was just asked for with {@code audienceRequestId}. */
     public static Campaign draft(UUID id, CampaignOrigin origin, boolean demo, Definition definition,
                                  LocalDate forecastWeek, UUID audienceRequestId, Instant now) {
-        return new Campaign(id, null, origin, demo, null, null, null, 0, 0, null, null, null, null, null, null, null,
-                null, 0);
+        return new Campaign(id, CampaignStatus.DRAFT, origin, demo, definition.bloodType(), definition.pointId(),
+                definition.template().id(), definition.template().version(), definition.durationDays(), forecastWeek,
+                Audience.pending(audienceRequestId), now, null, null, null, null, null, 1);
     }
 
+    /** Changes what the campaign asks for; the number is no longer valid, so it goes back to DRAFT. */
     public Campaign edit(Definition definition, UUID audienceRequestId) {
-        return this;
+        requireNotLaunched();
+        return new Campaign(id, CampaignStatus.DRAFT, origin, demo, definition.bloodType(), definition.pointId(),
+                definition.template().id(), definition.template().version(), definition.durationDays(), forecastWeek,
+                Audience.pending(audienceRequestId), createdAt, null, null, null, null, null, version + 1);
     }
 
+    /** The number is asked for again: DRAFT until it arrives. */
     public Campaign recount(UUID audienceRequestId) {
-        return this;
+        requireNotLaunched();
+        return with(CampaignStatus.DRAFT, Audience.pending(audienceRequestId));
     }
 
+    /**
+     * The number arrived. Only the answer to the question in flight counts: one to an older question, a repeated one,
+     * or one that arrives after a cancellation leaves the campaign as it is (the same instance).
+     */
     public Campaign counted(UUID audienceRequestId, int total, Instant now) {
-        return this;
+        if (status != CampaignStatus.DRAFT || !Objects.equals(audience.requestId(), audienceRequestId)) {
+            return this;
+        }
+        return with(CampaignStatus.READY, Audience.counted(total, now));
     }
 
+    /**
+     * @param currentTemplate the text as it is today: the version that goes out is the one of the launch
+     * @throws CampaignWithoutRecipientsException the number is zero
+     */
     public Campaign launch(CampaignTemplate currentTemplate, Instant now) {
-        return this;
+        if (status != CampaignStatus.READY) {
+            throw new InvalidCampaignTransitionException(status, CampaignStatus.ACTIVE);
+        }
+        if (audience.total() == null || audience.total() == 0) {
+            throw new CampaignWithoutRecipientsException();
+        }
+        return new Campaign(id, CampaignStatus.ACTIVE, origin, demo, bloodType, pointId, templateId,
+                currentTemplate.version(), durationDays, forecastWeek, audience, createdAt, now,
+                now.plus(Duration.ofDays(durationDays)), null, null, null, version + 1);
     }
 
     public Campaign cancel(Instant now) {
-        return this;
+        if (!status.open()) {
+            throw new InvalidCampaignTransitionException(status, CampaignStatus.CANCELLED);
+        }
+        return new Campaign(id, CampaignStatus.CANCELLED, origin, demo, bloodType, pointId, templateId,
+                templateVersion, durationDays, forecastWeek, audience, createdAt, launchedAt, closesAt, null, null, now,
+                version + 1);
     }
 
     public Campaign close(CloseReason reason, Instant now) {
-        return this;
+        if (status != CampaignStatus.ACTIVE) {
+            throw new InvalidCampaignTransitionException(status, CampaignStatus.CLOSED);
+        }
+        return new Campaign(id, CampaignStatus.CLOSED, origin, demo, bloodType, pointId, templateId, templateVersion,
+                durationDays, forecastWeek, audience, createdAt, launchedAt, closesAt, now, reason, null, version + 1);
     }
 
+    /** True for an ACTIVE campaign whose last day has passed. */
     public boolean expired(Instant now) {
-        return false;
+        return status == CampaignStatus.ACTIVE && !now.isBefore(closesAt);
+    }
+
+    private void requireNotLaunched() {
+        if (status != CampaignStatus.DRAFT && status != CampaignStatus.READY) {
+            throw new InvalidCampaignTransitionException(status, CampaignStatus.DRAFT);
+        }
+    }
+
+    private Campaign with(CampaignStatus newStatus, Audience newAudience) {
+        return new Campaign(id, newStatus, origin, demo, bloodType, pointId, templateId, templateVersion, durationDays,
+                forecastWeek, newAudience, createdAt, launchedAt, closesAt, closedAt, closeReason, cancelledAt,
+                version + 1);
     }
 }
