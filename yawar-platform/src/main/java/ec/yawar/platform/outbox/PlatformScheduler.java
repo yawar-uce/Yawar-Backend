@@ -16,15 +16,15 @@ public class PlatformScheduler implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(PlatformScheduler.class);
 
-    private final OutboxRelay relay;
-    private final Housekeeping housekeeping;
+    private final MessageRelay relay;
+    private final Purge housekeeping;
     private final Duration pollInterval;
     private final Duration purgeInterval;
     private ScheduledExecutorService executor;
     private volatile boolean running;
 
     /** {@code relay} or {@code housekeeping} may be {@code null} when disabled. */
-    public PlatformScheduler(OutboxRelay relay, Housekeeping housekeeping, Duration pollInterval,
+    public PlatformScheduler(MessageRelay relay, Purge housekeeping, Duration pollInterval,
                              Duration purgeInterval) {
         this.relay = relay;
         this.housekeeping = housekeeping;

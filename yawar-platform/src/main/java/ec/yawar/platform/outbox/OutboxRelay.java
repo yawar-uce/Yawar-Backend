@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
  * (1 s, 2 s, 4 s … up to 60 s) and never dropped; a row that cannot even be serialized is retried the same way
  * and never blocks the rows behind it. Delivery is at least once: consumers deduplicate with the inbox.
  */
-public class OutboxRelay {
+public class OutboxRelay implements MessageRelay {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
     private static final long MAX_BACKOFF_SECONDS = 60;
@@ -81,16 +81,12 @@ public class OutboxRelay {
         this.confirmTimeout = confirmTimeout;
     }
 
-    /** Fails fast when confirms or returns are off: without them a lost message would be marked as sent. */
+    @Override
     public void verifyPublisherConfirms() {
         PublisherConfirms.verify(rabbitTemplate);
     }
 
-    /**
-     * Publishes one batch.
-     *
-     * @return number of rows marked as published
-     */
+    @Override
     public int relayOnce() {
         Integer published = transactionTemplate.execute(status -> {
             List<PendingRow> rows = jdbc.sql(SELECT_PENDING)

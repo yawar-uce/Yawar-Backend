@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * @param confirmTimeout max wait for the broker to confirm a DLQ publish
  */
 public record ConsumerSupport(
-        InboxStore inbox,
+        IdempotentInbox inbox,
         TransactionTemplate transactionTemplate,
         EnvelopeCodec codec,
         TraceContextProvider traceContextProvider,
