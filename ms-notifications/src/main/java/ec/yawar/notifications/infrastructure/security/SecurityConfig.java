@@ -46,6 +46,10 @@ class SecurityConfig {
                                 "/api/v1/notifications/read-all").hasAnyRole(READERS)
                         .requestMatchers(HttpMethod.GET, "/api/v1/notifications/deliveries")
                         .hasAnyRole("administrator", "auditor")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/notifications/contact-requests")
+                        .hasRole("administrator")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/notifications/contact-requests")
+                        .hasRole("administrator")
                         // The handshake carries no token; the first frame does, and nothing is sent before it.
                         .requestMatchers(HttpMethod.GET, "/ws").permitAll()
                         .anyRequest().denyAll())

@@ -51,6 +51,12 @@ public final class Texts {
                 APPOINTMENTS);
     }
 
+    /** Fixed, and without a reason: somebody else may read it on the screen of the phone (YAW-397). */
+    public static Message contactBloodBank(String contact) {
+        return new Message(Kind.CONTACT_BLOOD_BANK, "Comunícate con el banco de sangre",
+                ("Te pedimos que te comuniques con el banco de sangre. " + contact).strip(), null);
+    }
+
     public static Message canDonateAgain() {
         return new Message(Kind.CAN_DONATE_AGAIN, "Ya puedes volver a donar",
                 "Ya pasó el tiempo de espera desde tu última donación. Reserva una cita cuando quieras.", APPOINTMENTS);
