@@ -12,3 +12,4 @@ Architecture Decision Records (Nygard format).
 | [ADR-053](ADR-053-ms-distribution-saga.md) | ms-distribution: dispatch saga, priority before the outbox, hospital from the claim `site` | Proposed |
 | [ADR-054](ADR-054-ms-traceability-ledger.md) | ms-traceability: append-only ledger with a hash chain, the chains of the units, who sees the donor | Proposed |
 | [ADR-055](ADR-055-ms-notifications.md) | ms-notifications: who is told what, the contact directory, consent, its own Telegram bot | Proposed |
+| [ADR-056](ADR-056-contact-after-deletion.md) | Asking a donor to contact the blood bank, and a restricted retention that is off (amends ADR-047) | Proposed |
