@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Tests of the local stack of the services that have a compose profile of their own (YAW-379): the init script creates
+# their database only when it has a password, and the profile starts the service without any other business service.
+# Needs docker compose (nothing is started) and python3. psql is a fake that writes down what it is asked.
+#
+# Usage: test-local-stack.sh
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+init=deploy/local/postgres/init/01-create-databases.sh
+tmp=$(mktemp -d)
+trap 'rm -rf -- "${tmp:?}"' EXIT
+failures=0
+
+ok() { # <name> <command...>
+  if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
+}
+
+mkdir "$tmp/bin"
+cat > "$tmp/bin/psql" <<'EOF'
+#!/bin/sh
+for a in "$@"; do case "$a" in db=* | usr=*) printf '%s ' "$a" ;; esac; done >> "$PSQL_LOG"
+echo >> "$PSQL_LOG"
+cat > /dev/null
+EOF
+chmod +x "$tmp/bin/psql"
+
+run_init() { # <log> [VAR=value...]: the init script with the variables every stack has, plus these
+  : > "$1"
+  env -i PATH="$tmp/bin:$PATH" PSQL_LOG="$1" POSTGRES_USER=admin \
+    DONORS_DB_NAME=donors_db DONORS_DB_USER=donors_app DONORS_DB_PASSWORD=x \
+    KEYCLOAK_DB_NAME=keycloak_db KEYCLOAK_DB_USER=keycloak_app KEYCLOAK_DB_PASSWORD=x "${@:2}" sh "$init"
+}
+
+cp deploy/local/.env.example "$tmp/env"
+profile() { # <profile>: the compose model with only that profile, as JSON
+  docker compose --env-file "$tmp/env" -f deploy/local/compose.yaml --profile "$1" config --format json
+}
+
+service() { # <service> <PREFIX> <database> <port>
+  local s=$1 p=$2 db=$3 port=$4 app=${3%_db}_app out
+  run_init "$tmp/with" "${p}_DB_PASSWORD=x" > "$tmp/out"
+  ok "$s: with a password the init script creates $db for $app" grep -qx "db=$db usr=$app " "$tmp/with"
+  run_init "$tmp/without" > "$tmp/out"
+  ok "$s: without a password $db is skipped, and says so" grep -q "^$db skipped" "$tmp/out"
+  ok "$s: without a password the other databases are still created" grep -q "db=keycloak_db" "$tmp/without"
+  ok "$s: .env.example only has a dummy password" grep -qx "${p}_DB_PASSWORD=change-me-${s#ms-}" deploy/local/.env.example
+
+  if ! profile "${s#ms-}" > "$tmp/model.json" 2> "$tmp/err"; then
+    echo "FAIL $s: the profile ${s#ms-} is not valid: $(tail -1 "$tmp/err")"
+    failures=$((failures + 1))
+    return
+  fi
+  ok "$s: its profile starts it alone, on 127.0.0.1:$port, with its database and a memory limit" \
+    python3 - "$tmp/model.json" "$s" "$p" "$db" "$port" <<'EOF'
+import json, sys
+path, name, prefix, database, port = sys.argv[1:]
+services = json.load(open(path))["services"]
+business = {"ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "ms-traceability",
+            "ms-notifications"}
+problems = []
+if name not in services:
+    sys.exit(f"  {name} is not in its profile")
+others = sorted(business & set(services) - {name})
+if others:
+    problems.append(f"other business services start too: {others}")
+me = services[name]
+if business & set(me["depends_on"]):
+    problems.append("it depends on another business service")
+if [(p["host_ip"], p["published"], p["target"]) for p in me["ports"]] != [("127.0.0.1", port, int(port))]:
+    problems.append(f"ports {me['ports']}")
+if me["environment"].get(prefix + "_DB_NAME") != database:
+    problems.append("no database name")
+if not me.get("mem_limit"):
+    problems.append("no memory limit")
+if port not in " ".join(me["healthcheck"]["test"]):
+    problems.append("the health check looks at another port")
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
+}
+
+service ms-traceability TRACEABILITY traceability_db 8087
+
+ok "the chart creates the databases with the same script" \
+  cmp -s "$init" deploy/helm/yawar/files/postgres/01-create-databases.sh
+
+if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
+echo "all passed"
