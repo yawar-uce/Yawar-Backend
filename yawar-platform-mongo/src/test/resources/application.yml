@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: platform-mongo-it
+  main:
+    web-application-type: none
+  rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        prefetch: 10
+yawar:
+  platform:
+    outbox:
+      poll-interval: 100ms
