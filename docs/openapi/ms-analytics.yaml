@@ -1,0 +1,1205 @@
+openapi: 3.1.0
+info:
+  title: ms-analytics API
+  version: 0.1.0
+  description: |
+    Indicators of the network, the units at risk of expiring, the forecast of the weekly demand and its models, and the
+    reports. Reached through the API Gateway (`/api/v1/analytics`); this file is the contract the web client works
+    from. The service keeps the history of the events of the other services; it never asks them anything.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `GET /api/v1/analytics/dashboard` | recruitment, logistics, administrator, auditor |
+    | `GET /api/v1/analytics/expiry-risk` | logistics, administrator, auditor |
+    | `GET /api/v1/analytics/forecasts` | recruitment, logistics, administrator, auditor, agent |
+    | `GET /api/v1/analytics/models` | recruitment, logistics, administrator, auditor |
+    | `POST /api/v1/analytics/models/train`, `GET /api/v1/analytics/models/runs/{id}` | administrator |
+    | `GET /api/v1/analytics/reports` | recruitment, logistics, administrator, auditor |
+
+    Donors and hospitals have no access. Any other role, path or method answers 403.
+
+    **Two datasets that never mix.** `dataset=REAL` (the default) is what really happened. `dataset=DEMO` is fictitious
+    demand, generated to show the forecast while the real history is short. Every read accepts `dataset` and says in the
+    answer which one it used: show "DATOS FICTICIOS" whenever it is DEMO.
+
+    **What every read answers.** `dataset`; `period` (the local dates, America/Guayaquil, the figures cover); `updatedAt`
+    (when the newest event of that dataset was stored); and `dataSince` (since when there are data). The service only
+    knows what happened after it began to listen: before `dataSince` there is nothing, which is different from zero.
+    `dataSince` and `updatedAt` are null while there are no data at all.
+
+    **Weeks** go from Monday to Sunday in America/Guayaquil; `weekStart` is the Monday.
+
+    **Forecast.** One per blood type and component, for the next weeks, with an 80 % interval that is never negative.
+    `method` says how it was computed: HOLT_WINTERS (two years of weeks or more), HOLT, or MOVING_AVERAGE (the baseline,
+    and the only one with fewer than 12 weeks: then `shortHistory` is true). With fewer than 4 weeks there is no number:
+    `status` is INSUFFICIENT_DATA and `weeks` is empty. The errors come from a backtest over the last 8 weeks: `wape`
+    always, and `mape` without the weeks of zero demand (`mapeSkippedWeeks` says how many were skipped).
+
+    **Models.** A training produces a version. It replaces the current one only when its error (`wape`) is lower over
+    the same weeks; otherwise it is stored as REJECTED and the current one stays. Training is asked with `POST
+    /models/train`, which answers 202 at once: follow the run with `GET /models/runs/{id}`. Only one training runs at a
+    time; the others wait as QUEUED.
+
+    **Idempotency.** `POST /models/train` requires `Idempotency-Key`. A repeat with the same key and body returns the same
+    run (202 again) and starts nothing; the same key with another body answers 422 `idempotency-key-reused`.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last path
+    segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be shown
+    as they are. Codes of this service: `invalid-request` (400, with `fields`, and with `code` `date-range-inverted` or
+    `date-range-too-long` when the dates are the reason), `idempotency-key-required` and `idempotency-key-invalid` (400);
+    `training-run-not-found` (404); `idempotency-key-reused` (422) and `analytics-unavailable` (503, with `Retry-After`:
+    the analytical database does not answer; never zeros in its place). Any operation can also answer 404 `not-found`
+    (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and 500 `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
+    decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
+    unavailable, 504 when the call was cut).
+
+    **Privacy.** No answer holds a donor or a user: the service does not store their ids.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Indicators
+    description: The dashboard and the expiry risk
+  - name: Forecast
+    description: Weekly demand, models and training
+  - name: Reports
+    description: Files with the figures of the dashboard
+paths:
+  /api/v1/analytics/dashboard:
+    get:
+      tags: [Indicators]
+      operationId: getDashboard
+      summary: Indicators of a period
+      description: >-
+        Roles: recruitment, logistics, administrator, auditor. Without dates, the last 30 days up to today. With
+        `pointId`, the stock, the donations, the expiry and the stock alerts are those of that point; the demand, the
+        time to delivery, the excursions and the campaigns are always those of the whole network.
+      parameters:
+        - $ref: "#/components/parameters/from"
+        - $ref: "#/components/parameters/to"
+        - name: pointId
+          in: query
+          required: false
+          description: Only this donation point (the bank of ms-inventory has the same id)
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/dataset"
+      responses:
+        "200":
+          description: The indicators
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+              example:
+                dataset: REAL
+                period:
+                  from: "2026-12-13"
+                  to: "2027-01-11"
+                updatedAt: "2027-01-11T14:59:58Z"
+                dataSince: "2026-12-01T13:00:00Z"
+                pointId: null
+                stock:
+                  items:
+                    - bloodType: O_NEG
+                      component: RBC
+                      available: 4
+                      reserved: 1
+                  unknownUnits: 2
+                donations:
+                  total: 37
+                  byWeek:
+                    - weekStart: "2027-01-04"
+                      count: 9
+                expiry:
+                  expired: 3
+                  ended: 40
+                  rate: 0.075
+                demand:
+                  requests: 21
+                  units: 48
+                  byWeek:
+                    - weekStart: "2027-01-04"
+                      units: 13
+                  delivered: 17
+                  medianHoursToDelivery: 5.5
+                  p90HoursToDelivery: 20.0
+                alerts:
+                  stockCritical: 4
+                  excursions: 1
+                campaigns:
+                  launched: 2
+                  closed: 1
+                  invited: 100
+                  appointments: 12
+                  donations: 0
+                  masked: true
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/expiry-risk:
+    get:
+      tags: [Indicators]
+      operationId: getExpiryRisk
+      summary: Units that will probably expire before they are used
+      description: >-
+        Roles: logistics, administrator, auditor. Per blood type and component, the available units that expire before
+        the forecast demand reaches them, taking the units that expire first (FEFO). `period` goes from today to the
+        last expiry date that was looked at. Sorted by `unitsAtRisk`, the highest first.
+      parameters:
+        - $ref: "#/components/parameters/dataset"
+      responses:
+        "200":
+          description: The risk as of now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpiryRisk"
+              example:
+                dataset: REAL
+                period:
+                  from: "2027-01-11"
+                  to: "2027-02-22"
+                updatedAt: "2027-01-11T14:59:58Z"
+                dataSince: "2026-12-01T13:00:00Z"
+                totalAtRisk: 3
+                items:
+                  - bloodType: AB_POS
+                    component: PLATELETS
+                    available: 5
+                    unitsAtRisk: 3
+                    firstExpiry: "2027-01-13"
+                    weeklyDemand: 2.4
+                    forecastStatus: OK
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/forecasts:
+    get:
+      tags: [Forecast]
+      operationId: listForecasts
+      summary: Forecast of the weekly demand
+      description: >-
+        Roles: recruitment, logistics, administrator, auditor, agent. One item per blood type and component (32 without
+        filters), sorted by blood type and component, computed by the current model. `period` covers the forecast weeks.
+        Before the first training `modelVersion` is null and every item is INSUFFICIENT_DATA.
+      parameters:
+        - name: bloodType
+          in: query
+          required: false
+          description: Only this blood type
+          schema:
+            $ref: "#/components/schemas/BloodType"
+        - name: component
+          in: query
+          required: false
+          description: Only this component
+          schema:
+            $ref: "#/components/schemas/Component"
+        - $ref: "#/components/parameters/dataset"
+      responses:
+        "200":
+          description: The forecasts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForecastList"
+              example:
+                dataset: DEMO
+                period:
+                  from: "2027-01-18"
+                  to: "2027-02-14"
+                updatedAt: "2027-01-11T14:59:58Z"
+                dataSince: "2024-01-01T05:00:00Z"
+                modelVersion: 3
+                trainedAt: "2027-01-11T06:00:12Z"
+                items:
+                  - bloodType: O_POS
+                    component: RBC
+                    status: OK
+                    method: HOLT_WINTERS
+                    shortHistory: false
+                    weeksUsed: 148
+                    weeks:
+                      - weekStart: "2027-01-18"
+                        demand: 41.2
+                        low: 33.0
+                        high: 49.5
+                    mape: 0.14
+                    mapeSkippedWeeks: 0
+                    wape: 0.13
+                    intervalCoverage: 0.75
+                  - bloodType: AB_NEG
+                    component: PLATELETS
+                    status: INSUFFICIENT_DATA
+                    method: null
+                    shortHistory: true
+                    weeksUsed: 2
+                    weeks: []
+                    mape: null
+                    mapeSkippedWeeks: 0
+                    wape: null
+                    intervalCoverage: null
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/models:
+    get:
+      tags: [Forecast]
+      operationId: listModels
+      summary: Versions of the forecast model and their errors
+      description: >-
+        Roles: recruitment, logistics, administrator, auditor. The newest version first. `period` covers the weeks the
+        current version was trained with.
+      parameters:
+        - $ref: "#/components/parameters/dataset"
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of versions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPage"
+              example:
+                dataset: DEMO
+                period:
+                  from: "2024-01-01"
+                  to: "2027-01-10"
+                updatedAt: "2027-01-11T14:59:58Z"
+                dataSince: "2024-01-01T05:00:00Z"
+                items:
+                  - version: 3
+                    status: CURRENT
+                    trainedAt: "2027-01-11T06:00:12Z"
+                    runId: 4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+                    weeksUsed: 148
+                    backtestWeeks: 8
+                    wape: 0.13
+                    mape: 0.14
+                    mapeSkippedWeeks: 0
+                    intervalCoverage: 0.78
+                    series:
+                      - bloodType: O_POS
+                        component: RBC
+                        method: HOLT_WINTERS
+                        parameters:
+                          alpha: 0.2
+                          beta: 0.05
+                          gamma: 0.1
+                          seasonLength: 52
+                        weeksUsed: 148
+                        wape: 0.13
+                        mape: 0.14
+                        mapeSkippedWeeks: 0
+                        intervalCoverage: 0.75
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/models/train:
+    post:
+      tags: [Forecast]
+      operationId: trainModels
+      summary: Train the forecast again
+      description: >-
+        Role: administrator. Answers 202 at once with the run, QUEUED; the training happens in the background, one at a
+        time. `Idempotency-Key` is required.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrainModels"
+            example:
+              dataset: DEMO
+      responses:
+        "202":
+          description: The run was accepted
+          headers:
+            Location:
+              description: Path of the run
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingRun"
+              example:
+                id: 4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+                dataset: DEMO
+                trigger: MANUAL
+                status: QUEUED
+                requestedAt: "2027-01-11T06:00:00Z"
+                startedAt: null
+                finishedAt: null
+                outcome: null
+                modelVersion: null
+                errorCode: null
+        "400":
+          description: >-
+            `idempotency-key-required` (header missing or blank), `idempotency-key-invalid` or `invalid-request` (`fields`
+            names the member)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: "`idempotency-key-reused`: the key was already used with another body"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/models/runs/{id}:
+    get:
+      tags: [Forecast]
+      operationId: getTrainingRun
+      summary: One training run
+      description: "Role: administrator. Read it again until `status` is SUCCEEDED or FAILED."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Id of the run
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The run
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrainingRun"
+              example:
+                id: 4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+                dataset: DEMO
+                trigger: MANUAL
+                status: SUCCEEDED
+                requestedAt: "2027-01-11T06:00:00Z"
+                startedAt: "2027-01-11T06:00:01Z"
+                finishedAt: "2027-01-11T06:00:12Z"
+                outcome: KEPT_CURRENT
+                modelVersion: 4
+                errorCode: null
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`training-run-not-found`: no run has that id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/training-run-not-found
+                title: Entrenamiento no encontrado
+                status: 404
+                detail: No encontramos ese entrenamiento.
+                instance: /api/v1/analytics/models/runs/4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/analytics/reports:
+    get:
+      tags: [Reports]
+      operationId: downloadReport
+      summary: The figures of the dashboard as a file
+      description: >-
+        Roles: recruitment, logistics, administrator, auditor. The same figures as `GET /dashboard` for the same period
+        and dataset. `from` and `to` are required here and cover 366 days at most (400 `invalid-request` with `code`
+        `date-range-too-long`). The CSV is UTF-8 with a header row and one row per figure (`section`, `indicator`,
+        `bloodType`, `component`, `weekStart`, `value`); a cell that could be read as a formula is neutralised. The PDF
+        states the period, the dataset and when it was generated; with DEMO every page says "DATOS FICTICIOS". Sent with
+        `Content-Disposition: attachment` and `Cache-Control: no-store`.
+      parameters:
+        - name: format
+          in: query
+          required: true
+          description: File type
+          schema:
+            type: string
+            enum: [csv, pdf]
+        - name: from
+          in: query
+          required: true
+          description: First local date (America/Guayaquil), included
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: Last local date (America/Guayaquil), included; not before `from` and at most 366 days in all
+          schema:
+            type: string
+            format: date
+        - $ref: "#/components/parameters/dataset"
+      responses:
+        "200":
+          description: The file
+          headers:
+            Content-Disposition:
+              description: "`attachment` with a file name such as `yawar-indicadores-2026-12-13-2027-01-11.csv`"
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+              example: |
+                section,indicator,bloodType,component,weekStart,value
+                donations,total,,,,37
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    dataset:
+      name: dataset
+      in: query
+      required: false
+      description: Which data to read; they never mix
+      schema:
+        $ref: "#/components/schemas/Dataset"
+    from:
+      name: from
+      in: query
+      required: false
+      description: First local date (America/Guayaquil), included. Default, 29 days before `to`
+      schema:
+        type: string
+        format: date
+    to:
+      name: to
+      in: query
+      required: false
+      description: >-
+        Last local date (America/Guayaquil), included; not before `from` and at most 366 days in all. Default, today
+      schema:
+        type: string
+        format: date
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Client-chosen key (8 to 64 characters of letters, digits and `. _ : -`; a UUID is fine), the same for every
+        retry of one request
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+        pattern: "^[A-Za-z0-9._:-]{8,64}$"
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number, from 0
+      schema:
+        type: integer
+        format: int32
+        default: 0
+        minimum: 0
+        maximum: 10000
+    size:
+      name: size
+      in: query
+      required: false
+      description: Items per page, 1 to 50
+      schema:
+        type: integer
+        format: int32
+        default: 20
+        minimum: 1
+        maximum: 50
+  responses:
+    InvalidRequest:
+      description: >-
+        `invalid-request`: a parameter, a member or the id is malformed or out of range; `fields` names it. With the
+        dates, `code` is `date-range-inverted` or `date-range-too-long`
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: El período no puede pasar de 366 días.
+            instance: /api/v1/analytics/dashboard
+            fields: [from, to]
+            code: date-range-too-long
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
+        itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is the one of the gateway;
+        the service itself answers an empty body.
+    Unavailable:
+      description: >-
+        `analytics-unavailable`: the analytical database does not answer; repeat after `Retry-After` seconds. The
+        service recovers by itself
+      headers:
+        Retry-After:
+          description: Seconds to wait
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/analytics-unavailable
+            title: Indicadores no disponibles
+            status: 503
+            detail: No pudimos consultar los indicadores. Intenta de nuevo en unos segundos.
+            instance: /api/v1/analytics/dashboard
+  schemas:
+    Dataset:
+      type: string
+      description: REAL (what happened) or DEMO (fictitious demand, to show the forecast)
+      enum: [REAL, DEMO]
+      default: REAL
+    BloodType:
+      type: string
+      description: ABO group and Rh factor of units and requests. Never the blood type of a person
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    Component:
+      type: string
+      enum: [WHOLE_BLOOD, RBC, PLASMA, PLATELETS]
+    Period:
+      type: object
+      description: Local dates (America/Guayaquil), both included
+      required: [from, to]
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+    Dashboard:
+      type: object
+      description: Indicators of one period
+      required: [dataset, period, updatedAt, dataSince, stock, donations, expiry, demand, alerts, campaigns]
+      properties:
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+        period:
+          $ref: "#/components/schemas/Period"
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the newest event of this dataset was stored; null without data
+        dataSince:
+          type: [string, "null"]
+          format: date-time
+          description: Since when there are data; before it nothing is known, which is not zero. Null without data
+        pointId:
+          type: [string, "null"]
+          format: uuid
+          description: The point that was asked for; null for the whole network
+        stock:
+          $ref: "#/components/schemas/StockIndicator"
+        donations:
+          $ref: "#/components/schemas/DonationsIndicator"
+        expiry:
+          $ref: "#/components/schemas/ExpiryIndicator"
+        demand:
+          $ref: "#/components/schemas/DemandIndicator"
+        alerts:
+          $ref: "#/components/schemas/AlertsIndicator"
+        campaigns:
+          $ref: "#/components/schemas/CampaignsIndicator"
+    StockIndicator:
+      type: object
+      description: The stock as it is now (not of the period)
+      required: [items, unknownUnits]
+      properties:
+        items:
+          type: array
+          description: One per blood type and component with units, sorted by both
+          items:
+            $ref: "#/components/schemas/StockLevel"
+        unknownUnits:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Units the service heard of only in part (they were registered before `dataSince`): their blood type or
+            their state is not known, so they are in no item. Unknown, not zero
+    StockLevel:
+      type: object
+      required: [bloodType, component, available, reserved]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        available:
+          type: integer
+          format: int64
+          minimum: 0
+          description: AVAILABLE units that have not expired
+        reserved:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Units reserved for a request
+    DonationsIndicator:
+      type: object
+      required: [total, byWeek]
+      properties:
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Donations recorded in the period
+        byWeek:
+          type: array
+          description: Every week that touches the period, the oldest first; a week without donations has 0
+          items:
+            $ref: "#/components/schemas/WeekCount"
+    WeekCount:
+      type: object
+      required: [weekStart, count]
+      properties:
+        weekStart:
+          type: string
+          format: date
+          description: Monday of the week
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+    ExpiryIndicator:
+      type: object
+      description: How many of the units whose life ended in the period ended by expiring
+      required: [expired, ended, rate]
+      properties:
+        expired:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Units that expired in the period
+        ended:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Units delivered, discarded or expired in the period
+        rate:
+          type: [number, "null"]
+          format: double
+          minimum: 0
+          maximum: 1
+          description: "`expired` / `ended`; null when `ended` is 0"
+    DemandIndicator:
+      type: object
+      description: What the hospitals asked for, and how long the deliveries took
+      required: [requests, units, byWeek, delivered, medianHoursToDelivery, p90HoursToDelivery]
+      properties:
+        requests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests created in the period
+        units:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Units those requests asked for
+        byWeek:
+          type: array
+          description: Units asked for per week, the oldest first; a week without requests has 0
+          items:
+            $ref: "#/components/schemas/WeekUnits"
+        delivered:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Requests delivered in the period whose creation is also known
+        medianHoursToDelivery:
+          type: [number, "null"]
+          format: double
+          description: Median of the hours from the creation of a request to its delivery; null when `delivered` is 0
+        p90HoursToDelivery:
+          type: [number, "null"]
+          format: double
+          description: 90th percentile of the same hours; null when `delivered` is 0
+    WeekUnits:
+      type: object
+      required: [weekStart, units]
+      properties:
+        weekStart:
+          type: string
+          format: date
+          description: Monday of the week
+        units:
+          type: integer
+          format: int64
+          minimum: 0
+    AlertsIndicator:
+      type: object
+      required: [stockCritical, excursions]
+      properties:
+        stockCritical:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Low-stock alerts in the period
+        excursions:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Cold-chain excursions detected in the period (those of demo fridges are not counted in REAL)
+    CampaignsIndicator:
+      type: object
+      required: [launched, closed, invited, appointments, donations, masked]
+      properties:
+        launched:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Campaigns launched in the period
+        closed:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Campaigns closed in the period
+        invited:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of the invitations of the campaigns closed in the period
+        appointments:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of their appointments
+        donations:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of their donations
+        masked:
+          type: boolean
+          description: >-
+            True when some campaign published one of its totals as "fewer than 5": that total was added as 0, so the
+            sums are a lower bound
+    ExpiryRisk:
+      type: object
+      required: [dataset, period, updatedAt, dataSince, totalAtRisk, items]
+      properties:
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+        period:
+          $ref: "#/components/schemas/Period"
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+        dataSince:
+          type: [string, "null"]
+          format: date-time
+        totalAtRisk:
+          type: integer
+          format: int64
+          minimum: 0
+        items:
+          type: array
+          description: Only the blood types and components with available units
+          items:
+            $ref: "#/components/schemas/ExpiryRiskItem"
+    ExpiryRiskItem:
+      type: object
+      required: [bloodType, component, available, unitsAtRisk, firstExpiry, weeklyDemand, forecastStatus]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        available:
+          type: integer
+          format: int64
+          minimum: 0
+        unitsAtRisk:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Available units that expire before the forecast demand uses them
+        firstExpiry:
+          type: [string, "null"]
+          format: date
+          description: Local date on which the first available unit expires
+        weeklyDemand:
+          type: [number, "null"]
+          format: double
+          minimum: 0
+          description: Forecast demand per week that was used; null without a forecast
+        forecastStatus:
+          $ref: "#/components/schemas/ForecastStatus"
+    ForecastStatus:
+      type: string
+      description: >-
+        OK, or INSUFFICIENT_DATA (fewer than 4 weeks of history: there is no number, and in the expiry risk every
+        available unit that expires within 7 days counts as at risk)
+      enum: [OK, INSUFFICIENT_DATA]
+    ForecastMethod:
+      type: string
+      description: MOVING_AVERAGE (baseline), HOLT (level and trend) or HOLT_WINTERS (also the season of the year)
+      enum: [MOVING_AVERAGE, HOLT, HOLT_WINTERS]
+    ForecastList:
+      type: object
+      required: [dataset, period, updatedAt, dataSince, modelVersion, trainedAt, items]
+      properties:
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+        period:
+          $ref: "#/components/schemas/Period"
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+        dataSince:
+          type: [string, "null"]
+          format: date-time
+        modelVersion:
+          type: [integer, "null"]
+          format: int32
+          description: Version of the current model; null before the first training
+        trainedAt:
+          type: [string, "null"]
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Forecast"
+    Forecast:
+      type: object
+      description: Forecast of one blood type and component
+      required: [bloodType, component, status, method, shortHistory, weeksUsed, weeks, mape, mapeSkippedWeeks, wape,
+        intervalCoverage]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        status:
+          $ref: "#/components/schemas/ForecastStatus"
+        method:
+          type: [string, "null"]
+          description: As `ForecastMethod`; null when INSUFFICIENT_DATA
+          enum: [MOVING_AVERAGE, HOLT, HOLT_WINTERS, null]
+        shortHistory:
+          type: boolean
+          description: Fewer than 12 weeks of history, so only the moving average was possible
+        weeksUsed:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Weeks of history the model was trained with
+        weeks:
+          type: array
+          description: The next weeks, the nearest first (4 by default); empty when INSUFFICIENT_DATA
+          items:
+            $ref: "#/components/schemas/ForecastWeek"
+        mape:
+          type: [number, "null"]
+          format: double
+          description: >-
+            Mean absolute percentage error of the backtest, as a fraction (0.14 = 14 %), without the weeks of zero
+            demand; null when every week was skipped or there is no backtest
+        mapeSkippedWeeks:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Weeks of zero demand left out of `mape`
+        wape:
+          type: [number, "null"]
+          format: double
+          description: Sum of the absolute errors divided by the sum of the demand, as a fraction; null without backtest
+        intervalCoverage:
+          type: [number, "null"]
+          format: double
+          description: Fraction of the backtest weeks whose real demand fell inside the 80 % interval
+    ForecastWeek:
+      type: object
+      required: [weekStart, demand, low, high]
+      properties:
+        weekStart:
+          type: string
+          format: date
+          description: Monday of the week
+        demand:
+          type: number
+          format: double
+          minimum: 0
+          description: Units expected
+        low:
+          type: number
+          format: double
+          minimum: 0
+          description: Lower end of the 80 % interval, never negative
+        high:
+          type: number
+          format: double
+          minimum: 0
+          description: Upper end of the 80 % interval
+    ModelStatus:
+      type: string
+      description: >-
+        CURRENT (the one the forecasts use), REPLACED (it was the current one) or REJECTED (it was not better than the
+        current one over the same weeks)
+      enum: [CURRENT, REPLACED, REJECTED]
+    ModelVersion:
+      type: object
+      description: The result of one training, for every blood type and component
+      required: [version, status, trainedAt, runId, weeksUsed, backtestWeeks, wape, mape, mapeSkippedWeeks,
+        intervalCoverage, series]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        status:
+          $ref: "#/components/schemas/ModelStatus"
+        trainedAt:
+          type: string
+          format: date-time
+        runId:
+          type: string
+          format: uuid
+          description: The training run that produced it
+        weeksUsed:
+          type: integer
+          format: int32
+          description: Weeks of history of the longest series
+        backtestWeeks:
+          type: integer
+          format: int32
+          description: Weeks of the backtest (8, fewer with a short history)
+        wape:
+          type: [number, "null"]
+          format: double
+          description: Error over every series together; what decides whether a version replaces the current one
+        mape:
+          type: [number, "null"]
+          format: double
+        mapeSkippedWeeks:
+          type: integer
+          format: int32
+          minimum: 0
+        intervalCoverage:
+          type: [number, "null"]
+          format: double
+        series:
+          type: array
+          description: One per blood type and component with history, sorted by both
+          items:
+            $ref: "#/components/schemas/ModelSeries"
+    ModelSeries:
+      type: object
+      required: [bloodType, component, method, parameters, weeksUsed, wape, mape, mapeSkippedWeeks, intervalCoverage]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        component:
+          $ref: "#/components/schemas/Component"
+        method:
+          $ref: "#/components/schemas/ForecastMethod"
+        parameters:
+          type: object
+          description: >-
+            Parameters of the method: `window` for MOVING_AVERAGE; `alpha` and `beta` for HOLT; `alpha`, `beta`,
+            `gamma` and `seasonLength` for HOLT_WINTERS
+          additionalProperties:
+            type: number
+        weeksUsed:
+          type: integer
+          format: int32
+        wape:
+          type: [number, "null"]
+          format: double
+        mape:
+          type: [number, "null"]
+          format: double
+        mapeSkippedWeeks:
+          type: integer
+          format: int32
+          minimum: 0
+        intervalCoverage:
+          type: [number, "null"]
+          format: double
+    ModelPage:
+      type: object
+      description: One page of model versions
+      required: [dataset, period, updatedAt, dataSince, items, page, size, totalItems, totalPages]
+      properties:
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+        period:
+          oneOf:
+            - $ref: "#/components/schemas/Period"
+            - type: "null"
+          description: Weeks the current version was trained with; null before the first training
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+        dataSince:
+          type: [string, "null"]
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelVersion"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Versions of this dataset
+        totalPages:
+          type: integer
+          format: int32
+    TrainModels:
+      type: object
+      properties:
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+    TrainingRun:
+      type: object
+      description: One training, from the request to its end
+      required: [id, dataset, trigger, status, requestedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        dataset:
+          $ref: "#/components/schemas/Dataset"
+        trigger:
+          type: string
+          description: MANUAL (this API) or SCHEDULED (the weekly one)
+          enum: [MANUAL, SCHEDULED]
+        status:
+          type: string
+          description: QUEUED (waiting its turn), RUNNING, SUCCEEDED or FAILED
+          enum: [QUEUED, RUNNING, SUCCEEDED, FAILED]
+        requestedAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: [string, "null"]
+          format: date-time
+        finishedAt:
+          type: [string, "null"]
+          format: date-time
+        outcome:
+          type: [string, "null"]
+          description: >-
+            Only when SUCCEEDED. PROMOTED: the new version is the current one. KEPT_CURRENT: the new version was not
+            better and the current one stays. NO_DATA: there were not 4 weeks of history in any series, no version was
+            created
+          enum: [PROMOTED, KEPT_CURRENT, NO_DATA, null]
+        modelVersion:
+          type: [integer, "null"]
+          format: int32
+          description: The version this run created, promoted or not; null while it runs, when FAILED and with NO_DATA
+        errorCode:
+          type: [string, "null"]
+          description: "Only when FAILED: DATABASE_UNAVAILABLE or INTERNAL. New values may be added"
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `analytics-unavailable`
+          examples: ["https://yawar.ec/problems/analytics-unavailable"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
+          items:
+            type: string
+        code:
+          type: string
+          description: "`invalid-request` only, when the dates are the reason: `date-range-inverted` or `date-range-too-long`"
