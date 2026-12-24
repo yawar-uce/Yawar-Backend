@@ -124,6 +124,12 @@ yawar:
       # "-" turns it off. It was off while the snapshots had no publication points (the job marks a donor as
       # published); with them in place it runs. Deploy ms-appointments first (ADR-052, section 9).
       job-cron: "0 0 * * * *"
+    audience:
+      # The answers to donors.resolve-audience hold donor ids: their outbox rows are deleted this long after they were
+      # published (YAW-407). The job runs every 10 minutes, so an id stays 40 minutes at most; the service refuses to
+      # start with more than PT50M, which would let a row outlive the hour.
+      answer-retention: PT30M
+      purge-cron: "0 */10 * * * *"
     blood-type:
       # Health data, encrypted at rest (RNF-02). Only from the environment (Kubernetes Secret ms-donors-secrets,
       # deploy/local/.env): changing it makes the stored values unreadable.
