@@ -86,14 +86,15 @@ class NotificationsOpenApiContractIT extends ApiIT {
         JsonNode actual = served().path("components").path("schemas");
         JsonNode documented = committed.path("components").path("schemas");
         for (String[] member : new String[][] {{"Notification", "kind", "NotificationKind"},
-                {"Settings", "channel", "Channel"}, {"UpdateSettings", "channel", "Channel"}}) {
+                {"Settings", "channel", "Channel"}, {"UpdateSettings", "channel", "Channel"},
+                {"Delivery", "kind", "NotificationKind"}, {"Delivery", "channel", "DeliveryChannel"},
+                {"Delivery", "status", "DeliveryStatus"}}) {
             assertThat(texts(documented.path(member[2]).path("enum"))).as("%s.%s", member[0], member[1])
                     .isEqualTo(texts(actual.path(member[0]).path("properties").path(member[1]).path("enum")))
                     .isNotEmpty();
         }
-        for (String member : List.of("/Settings/properties/effectiveChannel", "/Delivery/properties/channel",
-                "/Delivery/properties/status", "/ContactRequest/properties/status",
-                "/ContactRequestPage/properties/reachability")) {
+        for (String member : List.of("/Settings/properties/effectiveChannel",
+                "/ContactRequest/properties/status", "/ContactRequestPage/properties/reachability")) {
             assertThat(texts(documented.at(member + "/enum"))).as(member).isEqualTo(texts(actual.at(member + "/enum")))
                     .isNotEmpty();
         }

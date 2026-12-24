@@ -150,6 +150,8 @@ yawar:
   notifications:
     # The links of the messages.
     web-url: ${NOTIFICATIONS_WEB_URL:http://localhost:5173}
+    # Name, phone and email of the blood bank: the end of the text that asks a donor to contact it (YAW-397).
+    blood-bank-contact: ${NOTIFICATIONS_BLOOD_BANK_CONTACT:}
     real-time:
       sweep-interval: 1s                      # looks for expired tokens, silent clients and pings that are due
     reminders:

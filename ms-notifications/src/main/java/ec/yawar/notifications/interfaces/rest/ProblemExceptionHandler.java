@@ -17,6 +17,7 @@ import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -37,6 +38,16 @@ class ProblemExceptionHandler {
     static ErrorResponseException ifMatchRequired() {
         return refusal(problem(HttpStatus.PRECONDITION_REQUIRED, "if-match-required", "Falta If-Match",
                 "Envía en If-Match la versión que estás editando."));
+    }
+
+    static ErrorResponseException idempotencyKeyRequired() {
+        return refusal(problem(HttpStatus.BAD_REQUEST, "idempotency-key-required", "Falta Idempotency-Key",
+                "Envía en Idempotency-Key una clave única para esta solicitud."));
+    }
+
+    static ErrorResponseException idempotencyKeyInvalid() {
+        return refusal(problem(HttpStatus.BAD_REQUEST, "idempotency-key-invalid", "Idempotency-Key no válida",
+                "La clave debe tener de 8 a 64 letras, dígitos o los signos . _ : -"));
     }
 
     static ErrorResponseException invertedDates() {
@@ -68,6 +79,12 @@ class ProblemExceptionHandler {
                     "Tu cuenta no tiene un hospital asignado. Pide al administrador que registre tu sede.");
             case HOSPITAL_SITE_INVALID -> problem(HttpStatus.FORBIDDEN, "hospital-site-invalid", "Hospital no válido",
                     "La sede de tu cuenta no tiene un formato válido. Pide al administrador que la corrija.");
+            case DONOR_NOT_FOUND -> problem(HttpStatus.NOT_FOUND, "donor-not-found", "Donante no encontrado",
+                    "No existe un donante con ese id.");
+            case DONOR_NOT_REACHABLE -> problem(HttpStatus.CONFLICT, "donor-not-reachable", "Donante no contactable",
+                    "La persona eliminó su cuenta y no conservamos sus datos de contacto.");
+            case IDEMPOTENCY_KEY_REUSED -> problem(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused",
+                    "Clave de idempotencia ya usada", "Esa clave ya se usó para una solicitud con otros datos.");
         };
         ResponseEntity.BodyBuilder response = ResponseEntity.status(problem.getStatus())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);
@@ -101,6 +118,11 @@ class ProblemExceptionHandler {
     ProblemDetail invalidParameter(HandlerMethodValidationException e) {
         return invalidRequest(e.getParameterValidationResults().stream()
                 .map(r -> r.getMethodParameter().getParameterName()).distinct().sorted().toList());
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ProblemDetail missingParameter(MissingServletRequestParameterException e) {
+        return invalidRequest(List.of(e.getParameterName()));
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
