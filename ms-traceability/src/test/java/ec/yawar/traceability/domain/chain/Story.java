@@ -35,6 +35,12 @@ public final class Story {
                 "QUARANTINE");
     }
 
+    /** A change of the unit whose event is added by hand. */
+    public Story skipAVersion() {
+        unitVersion++;
+        return this;
+    }
+
     public Story available() {
         return available(fridge);
     }

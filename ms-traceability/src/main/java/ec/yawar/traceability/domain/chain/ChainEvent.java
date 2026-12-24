@@ -35,7 +35,29 @@ public record ChainEvent(long position, UUID eventId, String eventType, String a
 
     /** What the event is about; empty for a type that is no part of a chain. */
     public Set<Ref> refs() {
-        return Set.of();   // red: not implemented yet
+        Set<Ref> refs = new LinkedHashSet<>();
+        if (is(DONATION_RECORDED)) {
+            add(refs, Ref.Kind.DONATION, "donationId");
+        } else if (isOfUnit()) {
+            add(refs, Ref.Kind.UNIT, "unitId");
+        } else if (isOfReservation()) {
+            add(refs, Ref.Kind.RESERVATION, "reservationId");
+            units().forEach(unit -> refs.add(new Ref(Ref.Kind.UNIT, unit)));
+        } else if (isOfRequest()) {
+            add(refs, Ref.Kind.REQUEST, "requestId");
+            units().forEach(unit -> refs.add(new Ref(Ref.Kind.UNIT, unit)));
+        } else if (isOfExcursion()) {
+            add(refs, Ref.Kind.EXCURSION, "excursionId");
+            add(refs, Ref.Kind.FRIDGE, "fridgeId");
+        }
+        return refs;
+    }
+
+    private void add(Set<Ref> refs, Ref.Kind kind, String member) {
+        UUID id = uuid(member);
+        if (id != null) {
+            refs.add(new Ref(kind, id));
+        }
     }
 
     boolean is(String type) {

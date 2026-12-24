@@ -124,7 +124,7 @@ class UnitChainTest {
 
     @Test
     void anOldVersionDoesNotReplaceANewerOneEvenWithALaterClock() {
-        story.registered().available().discarded("DAMAGED", null, null);
+        story.registered().skipAVersion().available().discarded("DAMAGED", null, null);
         story.add("inventory.unit.available", story.unit, 1, "unitId", story.unit, "fridgeId", UUID.randomUUID());
 
         assertThat(chain().state()).isEqualTo(State.DISCARDED);

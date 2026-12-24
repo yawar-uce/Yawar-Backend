@@ -3,9 +3,12 @@ package ec.yawar.traceability.domain.chain;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** Everything the ledger knows about one unit ({@code docs/openapi/ms-traceability.yaml}, UnitChain). */
 public record UnitChain(UUID unitId, String component, String bloodType, State state, String stateReason, UUID bankId,
@@ -43,8 +46,7 @@ public record UnitChain(UUID unitId, String component, String bloodType, State s
      * of the events, and events about other units are ignored.
      */
     public static UnitChain of(UUID unitId, Collection<ChainEvent> events) {
-        return new UnitChain(unitId, null, null, State.UNKNOWN, null, null, null, null, null, Set.of(), null,
-                List.of(), List.of(), null, List.of(), null);   // red: not implemented yet
+        return new ChainBuilder(unitId, events).build();
     }
 
     public boolean complete() {
@@ -53,16 +55,31 @@ public record UnitChain(UUID unitId, String component, String bloodType, State s
 
     /** What the chain is tied to: the events about these refs belong to it as well. */
     public Set<Ref> links() {
-        return Set.of();   // red: not implemented yet
+        Set<Ref> links = new LinkedHashSet<>();
+        if (donation != null) {
+            links.add(new Ref(Ref.Kind.DONATION, donation.donationId()));
+        }
+        for (Reservation reservation : reservations) {
+            links.add(new Ref(Ref.Kind.RESERVATION, reservation.reservationId()));
+            if (reservation.requestId() != null) {
+                links.add(new Ref(Ref.Kind.REQUEST, reservation.requestId()));
+            }
+        }
+        excursions.stream().filter(Excursion::affectedUnit)
+                .forEach(e -> links.add(new Ref(Ref.Kind.EXCURSION, e.excursionId())));
+        return links;
     }
 
     /** The fridges that held the unit: their excursions belong to its chain. */
     public Set<Ref> fridges() {
-        return Set.of();   // red: not implemented yet
+        return timeline.stream().filter(ChainEvent::isOfUnit).map(e -> e.uuid("fridgeId")).filter(Objects::nonNull)
+                .map(id -> new Ref(Ref.Kind.FRIDGE, id)).collect(Collectors.toSet());
     }
 
     /** The reservation the unit is in now, or the one it left with. Null when there is none. */
     public Reservation current() {
-        return null;   // red: not implemented yet
+        return reservations.stream().filter(r -> r.status() == ReservationStatus.RESERVED
+                || r.status() == ReservationStatus.DISPATCHED || r.status() == ReservationStatus.DELIVERED)
+                .reduce((a, b) -> b).orElse(null);
     }
 }
