@@ -20,6 +20,8 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | `POST /api/v1/appointments`, `GET /api/v1/appointments/me`, `GET`, `PUT`, `DELETE /api/v1/appointments/{id}` | role `donor` | `lb://ms-appointments` |
 | `POST /api/v1/appointments/{id}/donation`, `GET /api/v1/appointments?pointId&date` | role `recruitment` only (not `administrator`) | `lb://ms-appointments` |
 | `GET /api/v1/fridges`, `POST /api/v1/fridges`, `GET /api/v1/fridges/summary`, `GET /api/v1/fridges/{id}`, `GET /api/v1/fridges/{id}/readings`, `GET /api/v1/fridges/{id}/excursions` | role `logistics` only (a donor gets 403) | `lb://ms-cold-chain` (YAW-241, YAW-244, ADR-049) |
+| `GET /api/v1/traceability/units`, `GET /api/v1/traceability/units/{unitId}` | roles `logistics`, `auditor`, `administrator` (the service leaves the donor out for logistics) | `lb://ms-traceability` (YAW-383, ADR-054) |
+| `GET /api/v1/traceability/events`, `GET /api/v1/traceability/events/export`, `GET /api/v1/traceability/integrity` | roles `auditor`, `administrator` | `lb://ms-traceability` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |
 | anything else | denied (401 without a token, 403 with one) | - |

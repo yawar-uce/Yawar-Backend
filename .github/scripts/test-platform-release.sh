@@ -6,6 +6,9 @@
 #
 # Also what only qa runs (YAW-370): ms-inventory and ms-distribution are deployed together with the qa values, on the node
 # they share, with their database Jobs and their images; production does not render them.
+#
+# And what no environment runs yet (YAW-383): ms-traceability is not rendered with the qa nor the production values, and
+# enabling it renders the service with its database Job.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -87,6 +90,41 @@ done
 for job in inventory-db-1 distribution-db-1; do
   expect "qa: the Job $job creates the database" "$(manifest Job "$job")" "kind: Job"
 done
+# --- not deployed yet (YAW-383): nothing of them with the values of qa and production; on, with a database Job ---
+prod=$(mktemp)
+render_with() { # <file> <values file> <extra arguments...>
+  local out=$1 values=$2; shift 2
+  helm template yawar "$chart" -n yawar-test -f "$chart/$values" --set global.publicUrl=https://yawar.example \
+    --set global.image.registry=registry.example --set-string global.image.tag=aaaa \
+    --set-string web.image.tag=bbbb "$@" >"$out" 2>"$out.err" ||
+    { echo "FAIL the chart does not render with $values $*"; grep -v 'walk.go' "$out.err"; exit 1; }
+}
+render_with "$prod" values-prod.yaml
+for name in traceability; do
+  s="ms-$name"
+  for file in "$qa" "$prod"; do
+    if grep -Eq -- "name: \"?(ms-)?$name(-|\"|$)" "$file"; then
+      echo "FAIL $s is rendered with the values of $([ "$file" = "$qa" ] && echo qa || echo production)"
+      failures=$((failures + 1))
+    else
+      echo "PASS $s is not rendered with the values of $([ "$file" = "$qa" ] && echo qa || echo production)"
+    fi
+  done
+  if .github/scripts/build-images.sh --list | grep -qx "$s"; then
+    echo "FAIL the image of $s is published although nothing runs it"; failures=$((failures + 1))
+  else
+    echo "PASS the image of $s is not published"
+  fi
+  render_with "$qa.on" values-qa.yaml --set "$s.enabled=true"
+  cp "$qa" "$qa.off"; cp "$qa.on" "$qa"    # manifest() reads $qa
+  expect "enabled: $s is deployed" "$(manifest Deployment "$s")" "kind: Deployment"
+  expect "enabled: $s reads its Secret" "$(manifest Deployment "$s")" "name: $s-secrets"
+  expect "enabled: the Job of ${name}_db" "$(manifest Job "$name-db-1")" "kind: Job"
+  expect "enabled: the Job creates ${name}_db" "$(manifest Job "$name-db-1")" \
+    "{ name: ${name^^}_DB_NAME, value: \"${name}_db\" }"
+  cp "$qa.off" "$qa"
+done
+rm -f "$prod" "$prod.err" "$qa.on" "$qa.on.err" "$qa.off"
 rm -f "$qa" "$qa.err"
 
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed"; exit 1; }

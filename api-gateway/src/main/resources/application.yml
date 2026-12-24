@@ -83,6 +83,18 @@ spring:
                     name: ms-distribution
                     fallbackUri: forward:/fallback/ms-distribution
                     statusCodes: 502,503,504
+            # ms-traceability (YAW-383): the chain of the units and the ledger of events, read only, path unchanged like
+            # the other services. Own circuit; the default bulkhead. The fallback is a plain 503.
+            - id: ms-traceability
+              uri: lb://ms-traceability
+              predicates:
+                - Path=/api/v1/traceability/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-traceability
+                    fallbackUri: forward:/fallback/ms-traceability
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain
