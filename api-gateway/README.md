@@ -24,6 +24,7 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | `GET /api/v1/traceability/events`, `GET /api/v1/traceability/events/export`, `GET /api/v1/traceability/integrity` | roles `auditor`, `administrator` | `lb://ms-traceability` |
 | `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all` | every role but `agent` (the service shows each one their own) | `lb://ms-notifications` (YAW-392, ADR-055) |
 | `GET`, `PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/telegram-links`, `DELETE /api/v1/notifications/telegram-link` | role `donor` | `lb://ms-notifications` |
+| `GET /ws` | public: the token goes in the first frame and the service checks it | `lb:ws://ms-notifications` (YAW-378) |
 | `GET /api/v1/notifications/deliveries` | roles `auditor`, `administrator` | `lb://ms-notifications` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |

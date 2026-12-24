@@ -95,6 +95,12 @@ spring:
                     name: ms-traceability
                     fallbackUri: forward:/fallback/ms-traceability
                     statusCodes: 502,503,504
+            # The WebSocket of ms-notifications (YAW-378). No circuit breaker: there is no answer to replace, and the client
+            # connects again by itself.
+            - id: ms-notifications-ws
+              uri: lb:ws://ms-notifications
+              predicates:
+                - Path=/ws
             # ms-notifications (YAW-392): inbox, channels of the donor and delivery log, path unchanged like the other
             # services. Own circuit; the default bulkhead. The fallback is a plain 503.
             - id: ms-notifications
