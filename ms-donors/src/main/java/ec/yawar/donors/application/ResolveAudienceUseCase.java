@@ -3,6 +3,8 @@ package ec.yawar.donors.application;
 import ec.yawar.donors.application.port.AudienceCandidates;
 import ec.yawar.donors.domain.BloodType;
 import ec.yawar.platform.outbox.Outbox;
+import ec.yawar.platform.outbox.OutboxMessage;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -10,7 +12,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Answers the command {@code donors.resolve-audience} of ms-campaigns (YAW-407) with the command
- * {@code campaigns.audience-resolved}, through the outbox.
+ * {@code campaigns.audience-resolved}, through the outbox and in the transaction of the caller (the consumer's, with
+ * the inbox row: a command delivered again never gets here).
+ *
+ * <p>The donors are read in pages and only counted; a launch reads them a second time to write its pages of
+ * {@value #IDS_PER_PAGE} ids. The two readings are two statements, so a donor may change in between (a consent, a
+ * donation): then the numbers differ, {@link AudienceChangedException} rolls everything back and the command is
+ * retried. The answer never repeats the blood type, and the type is in no log and in no exception.
  */
 @Service
 public class ResolveAudienceUseCase {
@@ -56,7 +64,65 @@ public class ResolveAudienceUseCase {
      */
     @Transactional
     public Outcome execute(UUID commandId, UUID audienceId, Mode mode, BloodType type, UUID pointId) {
-        return new Outcome(0, 0, 0);
+        long total = 0;
+        int unreadable = 0;
+        UUID after = null;
+        AudienceCandidates.Page read;
+        do {
+            read = candidates.next(type, pointId, after, AudienceCandidates.PAGE_SIZE);
+            total += read.donors().size();
+            unreadable += read.unreadable();
+            after = read.last();
+        } while (read.more());
+
+        if (mode == Mode.COUNT) {
+            answer(commandId, audienceId, new Counted(audienceId, mode, total));
+            return new Outcome(total, 1, unreadable);
+        }
+        return new Outcome(total, answerInPages(commandId, audienceId, type, pointId, total), unreadable);
+    }
+
+    /**
+     * Reads the donors a second time and writes a page whenever {@value #IDS_PER_PAGE} ids are waiting, so at most one
+     * page read and one page to answer are in memory. Every page needs the total, which is why the count comes first.
+     */
+    private int answerInPages(UUID commandId, UUID audienceId, BloodType type, UUID pointId, long total) {
+        int pages = (int) Math.max(1, (total + IDS_PER_PAGE - 1) / IDS_PER_PAGE);
+        List<UUID> waiting = new ArrayList<>(IDS_PER_PAGE);
+        int page = 0;
+        long found = 0;
+        UUID after = null;
+        AudienceCandidates.Page read;
+        do {
+            read = candidates.next(type, pointId, after, AudienceCandidates.PAGE_SIZE);
+            for (UUID donor : read.donors()) {
+                found++;
+                waiting.add(donor);
+                // A donor too many: the audience grew. Stop before writing a page the count did not announce.
+                if (found > total) {
+                    throw new AudienceChangedException();
+                }
+                if (waiting.size() == IDS_PER_PAGE) {
+                    answer(commandId, audienceId, new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages,
+                            List.copyOf(waiting)));
+                    waiting.clear();
+                }
+            }
+            after = read.last();
+        } while (read.more());
+        if (found != total) {
+            throw new AudienceChangedException();
+        }
+        if (!waiting.isEmpty() || total == 0) {
+            answer(commandId, audienceId, new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages,
+                    List.copyOf(waiting)));
+        }
+        return page;
+    }
+
+    private void answer(UUID commandId, UUID audienceId, Object payload) {
+        outbox.append(OutboxMessage.command(ANSWER, "audience", audienceId.toString(), 1, payload)
+                .withCausationId(commandId.toString()));
     }
 
     /** The donors changed between the count and the pages of a launch: nothing was answered, the command is retried. */
