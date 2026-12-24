@@ -51,6 +51,11 @@ public final class Texts {
                 APPOINTMENTS);
     }
 
+    /** Red: not written yet. */
+    public static Message contactBloodBank(String contact) {
+        return new Message(Kind.CONTACT_BLOOD_BANK, "", "", null);
+    }
+
     public static Message canDonateAgain() {
         return new Message(Kind.CAN_DONATE_AGAIN, "Ya puedes volver a donar",
                 "Ya pasó el tiempo de espera desde tu última donación. Reserva una cita cuando quieras.", APPOINTMENTS);

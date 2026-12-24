@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,9 +43,8 @@ class NotificationsOpenApiContractIT extends ApiIT {
     }
 
     @Test
-    void contract_everyServedOperationIsDocumented() throws Exception {
-        // Until the last endpoint of the contract is served; from then on both must be equal.
-        assertThat(operations(served())).isNotEmpty().isSubsetOf(operations(committed));
+    void contract_everyOperationIsServedAndDocumented() throws Exception {
+        assertThat(operations(served())).isNotEmpty().isEqualTo(operations(committed));
     }
 
     @Test
@@ -91,8 +91,12 @@ class NotificationsOpenApiContractIT extends ApiIT {
                     .isEqualTo(texts(actual.path(member[0]).path("properties").path(member[1]).path("enum")))
                     .isNotEmpty();
         }
-        String effective = "/Settings/properties/effectiveChannel/enum";
-        assertThat(texts(documented.at(effective))).isEqualTo(texts(actual.at(effective))).isNotEmpty();
+        for (String member : List.of("/Settings/properties/effectiveChannel", "/Delivery/properties/channel",
+                "/Delivery/properties/status", "/ContactRequest/properties/status",
+                "/ContactRequestPage/properties/reachability")) {
+            assertThat(texts(documented.at(member + "/enum"))).as(member).isEqualTo(texts(actual.at(member + "/enum")))
+                    .isNotEmpty();
+        }
     }
 
     @Test

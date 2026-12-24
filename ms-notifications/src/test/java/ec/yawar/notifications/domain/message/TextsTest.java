@@ -99,4 +99,18 @@ class TextsTest {
                     assertThat(m.link()).startsWith("/donor/");
                 });
     }
+
+    /** Somebody else may read it on the screen of the phone. */
+    @Test
+    void theRequestToContactTheBloodBankSaysNothingClinical() {
+        Message message = Texts.contactBloodBank("Banco de Sangre, 02 000 0000");
+
+        assertThat(message.title()).isEqualTo("Comunícate con el banco de sangre");
+        assertThat(message.body()).isEqualTo(
+                "Te pedimos que te comuniques con el banco de sangre. Banco de Sangre, 02 000 0000");
+        assertThat(message.link()).isNull();
+        assertThat((message.title() + " " + message.body()).toLowerCase(Locale.ROOT)).doesNotContain("enferm",
+                "result", "prueba", "examen", "anális", "infecc", "virus", "vih", "hepatitis", "positiv", "diagn",
+                "salud", "médic", "tratamiento", "urgen", "riesgo", "unidad", "donación");
+    }
 }

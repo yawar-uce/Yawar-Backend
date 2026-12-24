@@ -22,6 +22,7 @@ yawar:
       poll-timeout: 0s
       retry-delay: 50ms
     # The tests run the jobs themselves; the rate has its own test.
+    blood-bank-contact: Banco de Sangre de prueba, 02 000 0000, banco@example.com
     real-time:
       sweep-interval: 1h
     reminders:
