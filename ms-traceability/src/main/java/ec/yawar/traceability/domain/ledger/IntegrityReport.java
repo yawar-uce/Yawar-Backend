@@ -31,6 +31,31 @@ public record IntegrityReport(long checkedRows, long lastPosition, Long nextPosi
      * @param head   the last row, as the ledger remembers it
      */
     public static IntegrityReport of(LedgerHead before, List<LedgerEntry> rows, int limit, LedgerHead head) {
-        return new IntegrityReport(0, 0, null, null, null);   // red: not implemented yet
+        LedgerHead last = before;
+        for (LedgerEntry row : rows) {
+            long expected = last.position() + 1;
+            long checked = last.position() - before.position();
+            if (row.position() != expected && expected <= head.position()) {
+                return broken(checked, head, expected, Reason.MISSING_POSITION);
+            }
+            if (!row.isIntact()) {
+                return broken(checked, head, row.position(), Reason.HASH_MISMATCH);
+            }
+            boolean fitsTheHead = row.position() != head.position() || row.hash().equals(head.hash());
+            if (row.position() > head.position() || !row.previousHash().equals(last.hash()) || !fitsTheHead) {
+                return broken(checked, head, row.position(), Reason.BROKEN_LINK);
+            }
+            last = row.asHead();
+        }
+        long checked = last.position() - before.position();
+        if (last.position() >= head.position()) {
+            return new IntegrityReport(checked, head.position(), null, null, null);
+        }
+        return rows.size() < limit ? broken(checked, head, last.position() + 1, Reason.MISSING_POSITION)
+                : new IntegrityReport(checked, head.position(), last.position() + 1, null, null);
+    }
+
+    private static IntegrityReport broken(long checked, LedgerHead head, long position, Reason reason) {
+        return new IntegrityReport(checked, head.position(), null, position, reason);
     }
 }
