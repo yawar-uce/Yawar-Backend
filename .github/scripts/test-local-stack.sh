@@ -226,6 +226,13 @@ ok "mongodb: as the replica set rs0, with a key file and the smallest cache" gre
   "^mongod .*--replSet rs0 .*--keyFile $started/keyfile .*--wiredTigerCacheSizeGB 0.25" "$started/entry.log"
 ok "mongodb: the key file can be read by its owner only" sh -c '[ "$(stat -c %a "$0" 2>/dev/null)" = 400 ]' \
   "$started/keyfile"
+# A container that restarts still has the key file of its last start, read-only.
+ok "mongodb: it starts again when the key file of the last start is still there" \
+  start_mongodb "$started" MONGO_INITDB_ROOT_PASSWORD=x CAMPAIGNS_DB_PASSWORD=y
+ok "mongodb: the key depends on the administrator password and on nothing else" sh -c \
+  'a=$(cat "$0/keyfile") && "$@" && [ -n "$a" ] && [ "$a" != "$(cat "$0/keyfile")" ]' \
+  "$started" env -i PATH="$tmp/bin:$PATH" ENTRY_LOG="$started/entry.log" MONGODB_KEY_FILE="$started/keyfile" \
+  MONGO_INITDB_ROOT_PASSWORD=another CAMPAIGNS_DB_PASSWORD=y sh "$entry"
 
 ok "the chart creates the databases with the same script" \
   cmp -s "$init" deploy/helm/yawar/files/postgres/01-create-databases.sh
