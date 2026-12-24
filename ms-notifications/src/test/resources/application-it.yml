@@ -21,7 +21,9 @@ yawar:
       bot-name: yawar_test_bot
       poll-timeout: 0s
       retry-delay: 50ms
-    # The tests of the sender run it themselves; the rate has its own test.
+    # The tests run the jobs themselves; the rate has its own test.
+    reminders:
+      interval: 1h
     sending:
       interval: 1h
       telegram-per-second: 1000

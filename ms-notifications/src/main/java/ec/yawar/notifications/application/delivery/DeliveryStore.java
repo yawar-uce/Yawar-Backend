@@ -14,7 +14,8 @@ import java.util.UUID;
 public interface DeliveryStore extends DonorData {
 
     /** Nothing happens when that source already goes to the donor by that channel. */
-    void add(String source, UUID notificationId, UUID donorId, Kind kind, Channel channel, Instant now);
+    void add(String source, UUID notificationId, UUID donorId, Kind kind, Channel channel, Instant expiresAt,
+            Instant now);
 
     /** Takes the oldest one whose time has come, that no other replica has, until {@code until}. */
     Optional<Delivery> take(Channel channel, Instant now, Instant until);
@@ -26,4 +27,7 @@ public interface DeliveryStore extends DonorData {
     void tryAgain(UUID id, int attempts, String error, Instant at);
 
     void cancel(UUID id);
+
+    /** The pending ones of the donor that come from that source. */
+    void cancelBySource(UUID donorId, String source);
 }

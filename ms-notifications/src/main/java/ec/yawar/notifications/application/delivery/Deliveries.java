@@ -24,6 +24,7 @@ public class Deliveries {
     private static final Map<Channel, Integer> TRIES = Map.of(Channel.TELEGRAM, 3, Channel.EMAIL, 5);
     private static final Duration FIRST_WAIT = Duration.ofSeconds(30);
     private static final int WAIT_FACTOR = 4;
+    private static final String EXPIRED = "EXPIRED";
     private static final double JITTER = 0.2;
     /** Longer than any call: after it another replica takes the message of one that died. */
     private static final Duration HELD = Duration.ofMinutes(1);
@@ -49,11 +50,16 @@ public class Deliveries {
 
     /** In the transaction of the message. Without an address the message is only in the inbox. */
     @Transactional
-    public void add(String source, UUID notificationId, UUID donorId, Kind kind) {
+    public void add(String source, UUID notificationId, UUID donorId, Kind kind, Instant expiresAt) {
         Channel channel = contacts.find(donorId).effectiveChannel();
         if (channel != null) {
-            store.add(source, notificationId, donorId, kind, channel, clock.instant());
+            store.add(source, notificationId, donorId, kind, channel, expiresAt, clock.instant());
         }
+    }
+
+    @Transactional
+    public void cancelBySource(UUID donorId, String source) {
+        store.cancelBySource(donorId, source);
     }
 
     /** The next one to send. The consent and the account are looked at again now, not when the message was written. */
@@ -66,6 +72,12 @@ public class Deliveries {
                 return Optional.empty();
             }
             Delivery delivery = taken.get();
+            if (delivery.expiresAt() != null && !delivery.expiresAt().isAfter(now)) {
+                if (store.failed(delivery.id(), delivery.attempts(), EXPIRED)) {
+                    events.failed(delivery, EXPIRED);
+                }
+                continue;
+            }
             if (allowed(recipients.find(delivery.donorId()), delivery.message().kind())) {
                 return Optional.of(new Ready(delivery, address(contacts.find(delivery.donorId()), channel)));
             }
@@ -127,7 +139,7 @@ public class Deliveries {
         }
         if (contact.email() != null) {
             store.add(delivery.source(), delivery.notificationId(), delivery.donorId(), delivery.message().kind(),
-                    Channel.EMAIL, now);
+                    Channel.EMAIL, delivery.expiresAt(), now);
         }
     }
 

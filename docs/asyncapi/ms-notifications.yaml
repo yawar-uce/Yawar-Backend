@@ -377,4 +377,5 @@ components:
         errorCode:
           type: string
           description: >-
-            TIMEOUT, UNAVAILABLE, BLOCKED (the donor blocked the bot), REJECTED or NO_ADDRESS. New values may be added.
+            TIMEOUT, UNAVAILABLE, BLOCKED (the donor blocked the bot), REJECTED, NO_ADDRESS or EXPIRED (the appointment
+            began first). New values may be added.

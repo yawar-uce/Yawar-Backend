@@ -150,6 +150,9 @@ yawar:
   notifications:
     # The links of the messages.
     web-url: ${NOTIFICATIONS_WEB_URL:http://localhost:5173}
+    reminders:
+      interval: 1m
+      lead: ${NOTIFICATIONS_REMINDER_LEAD:24h}    # before the appointment
     sending:
       interval: 2s
       telegram-per-second: 25    # Telegram allows about 30 for all the chats of a bot

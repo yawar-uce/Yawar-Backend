@@ -7,6 +7,7 @@ import ec.yawar.notifications.domain.message.Kind;
 import ec.yawar.notifications.domain.message.Message;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -28,13 +29,16 @@ class JdbcDeliveryStore implements DeliveryStore {
     }
 
     @Override
-    public void add(String source, UUID notificationId, UUID donorId, Kind kind, Channel channel, Instant now) {
+    public void add(String source, UUID notificationId, UUID donorId, Kind kind, Channel channel,
+            Instant expiresAt, Instant now) {
         jdbc.sql("""
-                INSERT INTO delivery (id, source, notification_id, donor_id, kind, channel, next_attempt_at, created_at)
-                VALUES (:id, :source, :notification, :donor, :kind, :channel, :now, :now)
+                INSERT INTO delivery (id, source, notification_id, donor_id, kind, channel, expires_at,
+                                      next_attempt_at, created_at)
+                VALUES (:id, :source, :notification, :donor, :kind, :channel, :expires, :now, :now)
                 ON CONFLICT ON CONSTRAINT uq_delivery DO NOTHING""")
                 .param("id", UUID.randomUUID()).param("source", source).param("notification", notificationId)
                 .param("donor", donorId).param("kind", kind.name()).param("channel", channel.name())
+                .param("expires", expiresAt == null ? null : utc(expiresAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("now", utc(now)).update();
     }
 
@@ -81,6 +85,13 @@ class JdbcDeliveryStore implements DeliveryStore {
     }
 
     @Override
+    public void cancelBySource(UUID donorId, String source) {
+        jdbc.sql("UPDATE delivery SET status = 'CANCELLED', next_attempt_at = NULL "
+                        + "WHERE donor_id = :donor AND source = :source AND status = 'PENDING'")
+                .param("donor", donorId).param("source", source).update();
+    }
+
+    @Override
     public void erase(UUID donorId) {
         jdbc.sql("UPDATE delivery SET status = CASE status WHEN 'PENDING' THEN 'CANCELLED' ELSE status END, "
                         + "next_attempt_at = NULL, donor_id = NULL WHERE donor_id = :donor")
@@ -88,9 +99,11 @@ class JdbcDeliveryStore implements DeliveryStore {
     }
 
     private static Delivery delivery(ResultSet rs, int row) throws SQLException {
+        OffsetDateTime expiresAt = rs.getObject("expires_at", OffsetDateTime.class);
         return new Delivery(rs.getObject("id", UUID.class), rs.getString("source"),
                 rs.getObject("notification_id", UUID.class), rs.getObject("donor_id", UUID.class),
                 Channel.valueOf(rs.getString("channel")), rs.getInt("attempts"),
+                expiresAt == null ? null : expiresAt.toInstant(),
                 new Message(Kind.valueOf(rs.getString("kind")), rs.getString("title"), rs.getString("body"),
                         rs.getString("link")));
     }

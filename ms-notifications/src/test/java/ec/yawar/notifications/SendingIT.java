@@ -309,6 +309,7 @@ class SendingIT extends ApiIT {
     @Test
     void anEventOfAnAppointmentReachesTheMailbox() throws Exception {
         Donor donor = withEmail();
+        CLOCK.stopAt(Instant.parse("2027-01-01T12:00:00Z"));   // a message about a visit expires when it begins
         waitForTheInbox(publish("appointments.appointment.booked", UUID.randomUUID().toString(), 0, """
                 {"appointmentId":"%s","donorId":"%s","slotId":"%s","pointId":"%s","date":"2027-01-08",
                  "startsAt":"2027-01-08T14:30:00Z","pointName":"Centro Norte","pointAddress":"Av. Prensa 1"}"""

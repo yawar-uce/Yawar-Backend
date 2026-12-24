@@ -1,7 +1,6 @@
 package ec.yawar.notifications.infrastructure.messaging;
 
-import ec.yawar.notifications.application.message.Messages;
-import ec.yawar.notifications.domain.message.Texts;
+import ec.yawar.notifications.application.appointment.Appointments;
 import ec.yawar.notifications.domain.message.Visit;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
@@ -19,12 +18,13 @@ class AppointmentEventsConsumer extends BaseConsumer {
     static final String DONATION = "appointments.donation.recorded";
 
     private static final String POINT_CLOSED = "POINT_CLOSED";
+    private static final String RESCHEDULED = "RESCHEDULED";
 
-    private final Messages messages;
+    private final Appointments appointments;
 
-    AppointmentEventsConsumer(ConsumerSupport support, Messages messages) {
+    AppointmentEventsConsumer(ConsumerSupport support, Appointments appointments) {
         super(support);
-        this.messages = messages;
+        this.appointments = appointments;
     }
 
     @Override
@@ -36,22 +36,27 @@ class AppointmentEventsConsumer extends BaseConsumer {
     protected void handle(Envelope envelope) {
         Payload payload = Payload.of(envelope);
         UUID donor = payload.id("donorId");
+        UUID id = payload.id("appointmentId");
+        long version = envelope.aggregateVersion();
         String source = envelope.eventId().toString();
         switch (envelope.eventType()) {
-            case BOOKED -> {
-                Visit visit = new Visit(payload.date("date"), payload.optionalInstant("startsAt"),
-                        payload.optionalText("pointName"), payload.optionalText("pointAddress"));
-                messages.toDonor(source, donor,
-                        envelope.aggregateVersion() > 0 ? Texts.rescheduled(visit) : Texts.booked(visit));
-            }
-            case CANCELLED -> {
-                // The donor knows what they cancelled, and a change of slot has its own booking.
-                if (POINT_CLOSED.equals(payload.optionalText("reason"))) {
-                    messages.toDonor(source, donor, Texts.pointClosed(payload.date("date")));
-                }
-            }
-            case DONATION -> messages.toDonor(source, donor, Texts.donationThanks(payload.date("date")));
+            case BOOKED -> appointments.booked(source, id, donor, version, envelope.occurredAt(),
+                    new Visit(payload.date("date"), payload.optionalInstant("startsAt"),
+                            payload.optionalText("pointName"), payload.optionalText("pointAddress")));
+            case CANCELLED -> cancelled(payload, source, id, donor, version);
+            case DONATION -> appointments.donated(source, id, donor, payload.date("date"));
             default -> throw payload.invalid("eventType");
         }
+    }
+
+    private void cancelled(Payload payload, String source, UUID id, UUID donor, long version) {
+        String reason = payload.optionalText("reason");
+        if (POINT_CLOSED.equals(reason)) {
+            appointments.pointClosed(source, id, donor, version, payload.date("date"));
+        } else if (!RESCHEDULED.equals(reason)) {
+            // The donor knows what they cancelled: there is only nothing to remind any more.
+            appointments.cancelledByDonor(id, donor, version);
+        }
+        // RESCHEDULED only frees the old place: the booking of the new one, with the same version, says the rest.
     }
 }
