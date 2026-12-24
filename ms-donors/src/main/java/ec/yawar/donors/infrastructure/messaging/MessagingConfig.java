@@ -17,4 +17,10 @@ class MessagingConfig {
     Declarables donorsEventsQueues() {
         return ConsumerTopology.events(DonationRecordedConsumer.QUEUE_NAME, DonationRecordedMessage.EVENT_TYPE);
     }
+
+    /** The commands other services send to this one, on {@code yawar.commands}: the same three queues. */
+    @Bean
+    Declarables donorsCommandsQueues() {
+        return ConsumerTopology.commands(ResolveAudienceConsumer.QUEUE_NAME, ResolveAudienceMessage.EVENT_TYPE);
+    }
 }
