@@ -130,7 +130,7 @@ components:
               kind: REQUEST_RESERVED
               title: Tu solicitud tiene unidades reservadas
               body: Reservamos 2 unidades para tu solicitud. Saldrán en cuanto logística las despache.
-              link: null
+              link: /staff/requests/7f0f6f5e-2c1b-4e0a-8d3b-5a4c3b2a1908
               createdAt: '2026-12-23T15:00:00Z'
               readAt: null
     UnreadCount:

@@ -385,6 +385,20 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: from
+          in: query
+          required: false
+          description: First local date (America/Guayaquil) of `createdAt`, included
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: Last local date (America/Guayaquil) of `createdAt`, included; not before `from`
+          schema:
+            type: string
+            format: date
         - $ref: "#/components/parameters/page"
         - $ref: "#/components/parameters/size"
       responses:
