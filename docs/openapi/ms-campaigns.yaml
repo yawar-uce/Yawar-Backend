@@ -28,7 +28,8 @@ info:
     - The number arrives seconds later and the campaign becomes READY: `audience.status` goes from PENDING to COUNTED.
       Read the campaign again to see it; `POST /{id}/audience` asks for the number once more.
     - `launch` makes it ACTIVE. The invitations go out in the background; the answer is 202.
-    - It becomes CLOSED by hand (`close`), when `closesAt` passes, or by itself when nobody could be invited;
+    - It becomes CLOSED by hand (`close`), when `closesAt` passes (`durationDays` days after the launch, 14 by
+      default), or by itself when nobody could be invited;
       `closeReason` says which.
     - A transition that the status does not allow answers 409 `invalid-campaign-transition` (with `from` and `to`).
 
@@ -138,6 +139,8 @@ paths:
                     pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
                     templateId: URGENT_NEED
                     templateVersion: 1
+                    durationDays: 14
+                    forecastWeek: null
                     audience:
                       status: COUNTED
                       total: 42
@@ -180,6 +183,7 @@ paths:
               bloodType: O_NEG
               pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
               templateId: URGENT_NEED
+              durationDays: 14
       responses:
         "201":
           description: The campaign, DRAFT
@@ -203,6 +207,8 @@ paths:
                 pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
                 templateId: URGENT_NEED
                 templateVersion: 1
+                durationDays: 14
+                forecastWeek: null
                 audience:
                   status: PENDING
                   total: null
@@ -299,6 +305,8 @@ paths:
                 pointId: null
                 templateId: URGENT_NEED
                 templateVersion: 1
+                durationDays: 14
+                forecastWeek: "2027-01-18"
                 audience:
                   status: COUNTED
                   total: 120
@@ -325,8 +333,8 @@ paths:
       operationId: updateCampaign
       summary: Change a campaign that was not launched
       description: >-
-        Roles: recruitment, administrator. Only while DRAFT or READY; later 409 `invalid-campaign-transition`. The three
-        members are sent always. When `bloodType` or `pointId` change, the number of donors is asked again and the
+        Roles: recruitment, administrator. Only while DRAFT or READY; later 409 `invalid-campaign-transition`. `bloodType`,
+        `pointId` and `templateId` are sent always. When `bloodType` or `pointId` change, the number of donors is asked again and the
         campaign is DRAFT until it arrives.
       parameters:
         - $ref: "#/components/parameters/id"
@@ -420,7 +428,7 @@ paths:
       summary: Launch a campaign
       description: >-
         Roles: recruitment, administrator. READY → ACTIVE. The invitations go out in the background, so the answer is 202;
-        `closesAt` says when the campaign closes by itself (14 days later by default). Follow the progress in the
+        `closesAt` says when the campaign closes by itself (`durationDays` days later, 14 by default). Follow the progress in the
         results. No body.
       parameters:
         - $ref: "#/components/parameters/id"
@@ -791,7 +799,8 @@ components:
     Campaign:
       type: object
       description: One campaign
-      required: [id, status, origin, demo, bloodType, templateId, templateVersion, audience, createdAt, version]
+      required: [id, status, origin, demo, bloodType, templateId, templateVersion, durationDays, audience, createdAt,
+        version]
       properties:
         id:
           type: string
@@ -816,6 +825,18 @@ components:
           type: integer
           format: int32
           description: Version of the template; fixed at the launch
+        durationDays:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 60
+          description: Days the campaign stays open after its launch; then it closes by itself
+        forecastWeek:
+          type: [string, "null"]
+          format: date
+          description: >-
+            Only with `origin` SHORTAGE_FORECAST: Monday (America/Guayaquil) of the week the shortage is expected in.
+            Null for the other origins
         audience:
           $ref: "#/components/schemas/Audience"
         createdAt:
@@ -883,6 +904,13 @@ components:
           minLength: 1
           maxLength: 40
           description: One of `GET /templates`
+        durationDays:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 60
+          default: 14
+          description: Days the campaign stays open after its launch. Absent, 14
     UpdateCampaign:
       type: object
       required: [bloodType, templateId]
@@ -898,6 +926,12 @@ components:
           minLength: 1
           maxLength: 40
           description: One of `GET /templates`
+        durationDays:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 60
+          description: Days the campaign stays open after its launch. Absent, it does not change
     Template:
       type: object
       description: A fixed text. `subject` and `body` are exactly what the donor receives
