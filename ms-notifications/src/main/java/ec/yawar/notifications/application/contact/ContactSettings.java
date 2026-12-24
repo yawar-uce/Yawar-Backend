@@ -3,6 +3,7 @@ package ec.yawar.notifications.application.contact;
 import ec.yawar.notifications.application.RefusedException;
 import ec.yawar.notifications.application.RefusedException.Refusal;
 import ec.yawar.notifications.application.recipient.RecipientStore;
+import ec.yawar.notifications.application.telegram.TelegramBot;
 import ec.yawar.notifications.domain.contact.Channel;
 import ec.yawar.notifications.domain.contact.Contact;
 import ec.yawar.notifications.domain.recipient.Recipient;
@@ -19,16 +20,18 @@ public class ContactSettings {
 
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final TelegramBot bot;
 
-    ContactSettings(RecipientStore recipients, ContactStore contacts) {
+    ContactSettings(RecipientStore recipients, ContactStore contacts, TelegramBot bot) {
         this.recipients = recipients;
         this.contacts = contacts;
+        this.bot = bot;
     }
 
     @Transactional(readOnly = true)
     public Settings of(String userId) {
         Recipient recipient = recipients.findByUser(userId).orElseThrow(ContactSettings::notReady);
-        return new Settings(recipient, contacts.find(recipient.donorId()));
+        return new Settings(recipient, contacts.find(recipient.donorId()), bot.available());
     }
 
     /** @param version the one the donor read; empty when what was sent is not a version */
@@ -42,7 +45,8 @@ public class ContactSettings {
         if (channel == Channel.TELEGRAM && contact.chatId() == null) {
             throw new RefusedException(Refusal.TELEGRAM_NOT_LINKED);
         }
-        return new Settings(recipient, contact.channel() == channel ? contact : contacts.save(contact.choose(channel)));
+        return new Settings(recipient,
+                contact.channel() == channel ? contact : contacts.save(contact.choose(channel)), bot.available());
     }
 
     /**
@@ -58,7 +62,7 @@ public class ContactSettings {
         }
     }
 
-    static RefusedException notReady() {
+    public static RefusedException notReady() {
         return new RefusedException(Refusal.DONOR_NOT_READY, SOON);
     }
 }

@@ -49,6 +49,11 @@ class ProblemExceptionHandler {
                     "Tus preferencias cambiaron desde que las leíste. Vuelve a cargarlas y repite el cambio.");
             case TELEGRAM_NOT_LINKED -> problem(HttpStatus.CONFLICT, "telegram-not-linked", "Telegram sin vincular",
                     "Vincula primero tu cuenta de Telegram.");
+            case TELEGRAM_NOT_AVAILABLE -> problem(HttpStatus.CONFLICT, "telegram-not-available",
+                    "Telegram no disponible", "Por ahora solo podemos escribirte por correo.");
+            case TELEGRAM_LINK_LIMIT -> problem(HttpStatus.TOO_MANY_REQUESTS, "telegram-link-limit",
+                    "Demasiados enlaces",
+                    "Pediste demasiados enlaces en la última hora. Espera un momento e inténtalo de nuevo.");
         };
         ResponseEntity.BodyBuilder response = ResponseEntity.status(problem.getStatus())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);

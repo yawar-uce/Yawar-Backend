@@ -29,6 +29,8 @@ class SecurityConfig {
                         // Whose data it is comes from the token, never from the request.
                         .requestMatchers(HttpMethod.GET, "/api/v1/notifications/settings").hasRole("donor")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/notifications/settings").hasRole("donor")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/notifications/telegram-links").hasRole("donor")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/notifications/telegram-link").hasRole("donor")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.
