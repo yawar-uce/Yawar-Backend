@@ -23,6 +23,10 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 @EnableWebFluxSecurity
 class SecurityConfig {
 
+    /** Every role of a person: all but the service account of the agent. */
+    private static final String[] PEOPLE = {"donor", "recruitment", "logistics", "hospital", "administrator",
+        "auditor"};
+
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
@@ -85,6 +89,18 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/api/v1/traceability/events",
                                 "/api/v1/traceability/events/export", "/api/v1/traceability/integrity")
                         .hasAnyRole("auditor", "administrator")
+                        // ms-notifications: the same rules as its own SecurityConfig and docs/openapi/ms-notifications.yaml.
+                        // Every person has an inbox; the service decides which messages are theirs.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/notifications/settings").hasRole("donor")
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/notifications/settings").hasRole("donor")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/notifications/telegram-links").hasRole("donor")
+                        .pathMatchers(HttpMethod.DELETE, "/api/v1/notifications/telegram-link").hasRole("donor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/notifications/deliveries")
+                        .hasAnyRole("administrator", "auditor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/notifications", "/api/v1/notifications/unread-count")
+                        .hasAnyRole(PEOPLE)
+                        .pathMatchers(HttpMethod.POST, "/api/v1/notifications/*/read", "/api/v1/notifications/read-all")
+                        .hasAnyRole(PEOPLE)
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()

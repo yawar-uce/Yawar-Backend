@@ -58,6 +58,11 @@ class FallbackController {
         return unavailable(exchange, "The traceability service is temporarily unavailable. Try again shortly.");
     }
 
+    @RequestMapping("/fallback/ms-notifications")
+    Mono<Void> msNotifications(ServerWebExchange exchange) {
+        return unavailable(exchange, "The notifications service is temporarily unavailable. Try again shortly.");
+    }
+
     /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
     @RequestMapping("/fallback/ms-cold-chain")
     Mono<Void> msColdChain(ServerWebExchange exchange) {
