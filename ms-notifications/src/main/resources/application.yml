@@ -152,6 +152,13 @@ yawar:
     web-url: ${NOTIFICATIONS_WEB_URL:http://localhost:5173}
     # Name, phone and email of the blood bank: the end of the text that asks a donor to contact it (YAW-397).
     blood-bank-contact: ${NOTIFICATIONS_BLOOD_BANK_CONTACT:}
+    # Restricted retention of the contact of a deleted account who had donated (ADR-056). OFF: the deletion is total
+    # (ADR-047). Not to be switched on before its legal basis, its period and the texts of the deletion are approved.
+    lookback:
+      retention-enabled: ${NOTIFICATIONS_LOOKBACK_RETENTION_ENABLED:false}
+      retention-period: ${NOTIFICATIONS_LOOKBACK_RETENTION_PERIOD:}    # e.g. P30D; no default on purpose
+      key: ${NOTIFICATIONS_LOOKBACK_KEY:}                              # never the one of contact.key
+      purge-interval: 1h
     real-time:
       sweep-interval: 1s                      # looks for expired tokens, silent clients and pings that are due
     reminders:

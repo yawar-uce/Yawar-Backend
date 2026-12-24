@@ -21,6 +21,9 @@ public interface MessageStore extends DonorData {
     /** Adds the stock to the message, or replaces what it said about it. @return everything it speaks of now */
     List<StockAlert> addStock(UUID message, StockAlert alert);
 
+    /** Whether we told that donor of a donation of theirs. */
+    boolean hasDonated(UUID donorId);
+
     /** Changes the text, and nobody has read it any more. */
     void rewrite(UUID message, Message text);
 }

@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import ec.yawar.notifications.application.delivery.Sender;
+import ec.yawar.notifications.application.request.RetainedContacts;
 import ec.yawar.notifications.domain.recipient.Recipient;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,7 @@ class ContactRequestsIT extends ApiIT {
     static final String REQUESTS = BASE + "/contact-requests";
 
     @Autowired Sender sender;
+    @Autowired RetainedContacts retained;
 
     private final JwtRequestPostProcessor admin = administrator("admin-" + UUID.randomUUID());
 
@@ -127,6 +129,33 @@ class ContactRequestsIT extends ApiIT {
         JsonNode page = json(200, list(gone.id()), admin);
         assertThat(page.path("reachability").asString()).isEqualTo("UNREACHABLE");
         assertThat(page.at("/items/0/status").asString()).as("it was never sent").isEqualTo("FAILED");
+    }
+
+    /** As it is delivered: the retention is off and the deletion is total (ADR-047). */
+    @Test
+    void whoDonatedAndLeftIsNotKeptEither() throws Exception {
+        Donor donor = withEmail();
+        waitForTheInbox(publish("appointments.donation.recorded", UUID.randomUUID().toString(), 0, """
+                {"donationId":"%s","appointmentId":"%s","donorId":"%s","date":"2027-01-01"}"""
+                .formatted(UUID.randomUUID(), UUID.randomUUID(), donor.id())).eventId());
+        donors.change(donor.id(), Recipient::erase);
+
+        problem(409, "donor-not-reachable", ask(donor.id(), key()), admin);
+        assertThat(jdbc.sql("SELECT (SELECT count(*) FROM contact WHERE donor_id = :d) "
+                + "+ (SELECT count(*) FROM retained_contact WHERE donor_id = :d)").param("d", donor.id())
+                .query(Long.class).single()).isZero();
+    }
+
+    /** One that was kept while it was on goes away when it is switched off. */
+    @Test
+    void switchedOffItDeletesWhatItHadKept() {
+        UUID donor = UUID.randomUUID();
+        jdbc.sql("INSERT INTO retained_contact (donor_id, email, expires_at) VALUES (?, ?, now() + interval '1 day')")
+                .params(donor, new byte[] {1}).update();
+
+        retained.purge();
+
+        assertThat(jdbc.sql("SELECT count(*) FROM retained_contact").query(Long.class).single()).isZero();
     }
 
     @Test
