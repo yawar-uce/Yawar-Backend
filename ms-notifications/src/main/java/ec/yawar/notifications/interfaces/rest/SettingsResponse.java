@@ -50,7 +50,7 @@ record SettingsResponse(
     static SettingsResponse from(Settings settings) {
         Contact c = settings.contact();
         return new SettingsResponse(c.donorId(), c.channel(), c.effectiveChannel(), c.email(),
-                new Telegram(false, c.chatId() != null, c.chatId(), c.linkedAt()),
+                new Telegram(settings.telegramAvailable(), c.chatId() != null, c.chatId(), c.linkedAt()),
                 new Consents(!settings.recipient().erased(), settings.recipient().communications()),
                 settings.recipient().eligible(), List.of(), c.version());
     }

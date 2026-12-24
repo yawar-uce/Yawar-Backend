@@ -148,3 +148,7 @@ yawar:
     contact:
       # Key of the addresses and chats at rest, 32 characters or more. Without it the service does not start.
       key: ${NOTIFICATIONS_CONTACT_KEY:}
+    telegram:
+      # The bot of this environment, not the one of n8n. Without a token the service starts and only offers email.
+      bot-token: ${NOTIFICATIONS_TELEGRAM_BOT_TOKEN:}
+      bot-name: ${NOTIFICATIONS_TELEGRAM_BOT_NAME:}
