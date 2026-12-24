@@ -151,6 +151,53 @@ class CampaignTest {
     }
 
     @Test
+    void anEditThatKeepsTheTypeAndThePointKeepsTheNumber() {
+        CampaignTemplate other = new CampaignTemplate("COMMUNITY_INVITATION", 2, "Invitación", "Asunto", "Cuerpo");
+        Campaign ready = ready(42);
+
+        Campaign edited = ready.edit(new Definition(BloodType.O_NEG, POINT, other, 30), UUID.randomUUID());
+
+        // The same donors would be found: nothing is asked again.
+        assertThat(edited.status()).isEqualTo(CampaignStatus.READY);
+        assertThat(edited.audience()).isEqualTo(ready.audience());
+        assertThat(edited.templateId()).isEqualTo("COMMUNITY_INVITATION");
+        assertThat(edited.templateVersion()).isEqualTo(2);
+        assertThat(edited.durationDays()).isEqualTo(30);
+        assertThat(edited.version()).isEqualTo(3);
+    }
+
+    @Test
+    void anEditedDraftKeepsWaitingForTheSameQuestion() {
+        CampaignTemplate other = new CampaignTemplate("COMMUNITY_INVITATION", 2, "Invitación", "Asunto", "Cuerpo");
+
+        Campaign edited = draft().edit(new Definition(BloodType.O_NEG, POINT, other, 30), UUID.randomUUID());
+
+        assertThat(edited.status()).isEqualTo(CampaignStatus.DRAFT);
+        assertThat(edited.audience()).isEqualTo(Audience.pending(QUESTION));
+        assertThat(edited.durationDays()).isEqualTo(30);
+        assertThat(edited.version()).isEqualTo(2);
+    }
+
+    @Test
+    void fromOnePointToEveryPointIsAnotherAudience() {
+        UUID again = UUID.randomUUID();
+
+        Campaign edited = ready(42).edit(new Definition(BloodType.O_NEG, null, TEMPLATE, 14), again);
+
+        assertThat(edited.status()).isEqualTo(CampaignStatus.DRAFT);
+        assertThat(edited.pointId()).isNull();
+        assertThat(edited.audience()).isEqualTo(Audience.pending(again));
+    }
+
+    @Test
+    void askingForTheNumberWhileItIsPendingChangesNothing() {
+        Campaign draft = draft();
+
+        assertThat(draft.status()).isEqualTo(CampaignStatus.DRAFT);
+        assertThat(draft.recount(UUID.randomUUID())).isSameAs(draft);
+    }
+
+    @Test
     void anEditKeepsTheRuleOfTheDuration() {
         assertThatThrownBy(() -> draft().edit(new Definition(BloodType.O_NEG, POINT, TEMPLATE, 61), QUESTION))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("durationDays");
