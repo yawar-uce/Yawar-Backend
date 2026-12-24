@@ -78,6 +78,13 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.POST, "/api/v1/requests/*/cancel").hasRole("hospital")
                         .pathMatchers(HttpMethod.POST, "/api/v1/requests/*/dispatch", "/api/v1/requests/*/deliver")
                         .hasRole("logistics")
+                        // ms-traceability: the same rules as its own SecurityConfig and docs/openapi/ms-traceability.yaml.
+                        // Read only. Logistics sees the units (the service leaves the donor out), not the ledger.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/traceability/units", "/api/v1/traceability/units/*")
+                        .hasAnyRole("logistics", "auditor", "administrator")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/traceability/events",
+                                "/api/v1/traceability/events/export", "/api/v1/traceability/integrity")
+                        .hasAnyRole("auditor", "administrator")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()
