@@ -54,6 +54,13 @@ class ProblemExceptionHandler {
             case TELEGRAM_LINK_LIMIT -> problem(HttpStatus.TOO_MANY_REQUESTS, "telegram-link-limit",
                     "Demasiados enlaces",
                     "Pediste demasiados enlaces en la última hora. Espera un momento e inténtalo de nuevo.");
+            case NOTIFICATION_NOT_FOUND -> problem(HttpStatus.NOT_FOUND, "notification-not-found",
+                    "Mensaje no encontrado", "No encontramos ese mensaje en tu bandeja.");
+            case HOSPITAL_SITE_MISSING -> problem(HttpStatus.FORBIDDEN, "hospital-site-missing",
+                    "Cuenta sin hospital asignado",
+                    "Tu cuenta no tiene un hospital asignado. Pide al administrador que registre tu sede.");
+            case HOSPITAL_SITE_INVALID -> problem(HttpStatus.FORBIDDEN, "hospital-site-invalid", "Hospital no válido",
+                    "La sede de tu cuenta no tiene un formato válido. Pide al administrador que la corrija.");
         };
         ResponseEntity.BodyBuilder response = ResponseEntity.status(problem.getStatus())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);
