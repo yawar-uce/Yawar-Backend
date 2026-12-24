@@ -89,6 +89,9 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/api/v1/traceability/events",
                                 "/api/v1/traceability/events/export", "/api/v1/traceability/integrity")
                         .hasAnyRole("auditor", "administrator")
+                        // The WebSocket brings its token in the first frame, which only ms-notifications reads: a browser
+                        // cannot send the header, and a token in the URL would be logged (YAW-378).
+                        .pathMatchers(HttpMethod.GET, "/ws").permitAll()
                         // ms-notifications: the same rules as its own SecurityConfig and docs/openapi/ms-notifications.yaml.
                         // Every person has an inbox; the service decides which messages are theirs.
                         .pathMatchers(HttpMethod.GET, "/api/v1/notifications/settings").hasRole("donor")
