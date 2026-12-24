@@ -245,6 +245,13 @@ it, which was not tried). Nothing here was run against qa.
 - `make load-coldchain-clean` after a run whose k6 container was killed during setup removed 1 client and 10 users, and
   removed nothing on the second call.
 
+## ms-traceability (YAW-383)
+`make load-traceability` (compose profile `traceability`): 50 auditors read pages of events (45 %), pages of units (35 %),
+the chain of a unit (15 %) and check the hash chain (5 %); it writes nothing. It passes when p95 < 1.5 s, errors < 1 %, shed
+by the bulkhead < 5 % and no check finds the chain broken. `SHORT=true`: 10 auditors, 30 s, the same limits. It uses the
+temporary client and users of the cold-chain scripts: one at a time per realm, and `make load-coldchain-clean` after a killed
+run. Report: `load-tests/results/traceability-load.md` and `.json`.
+
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
 the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
@@ -256,3 +263,6 @@ the platform without ms-appointments, the profile `coldchain`, Mailpit and n8n, 
 `load-coldchain`, `load-coldchain-spike` and `load-coldchain-stress` with `SHORT=true` (all four run even if one fails), and
 their reports go to the job summary and the artifact `coldchain-load-test-reports`. Estimate, not measured on a runner: 20 to
 30 minutes (image builds 5 to 8 with a cold cache, e2e 3, k6 about 8). The 14 containers used about 4 GB when measured locally.
+
+`make load-traceability SHORT=true` runs in the job `records`, after the end-to-end tests of ms-traceability and on the same
+stack; its reports are in the summary of the job and in the artifact `records-load-test-reports`.
