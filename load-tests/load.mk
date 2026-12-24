@@ -89,6 +89,14 @@ load-distribution: $(ENV_FILE) ## k6 load test of the ms-distribution API: 50 ho
 load-traceability: $(ENV_FILE) ## k6 load test of the ms-traceability read API: 50 auditors read events, units and the hash chain (SHORT=true, VUS, DURATION)
 	$(call k6_appointments,traceability-load.js)
 
+##@ Load tests of ms-notifications (need the stack with the compose profile notifications and the realm)
+
+# Reads the inbox and marks it as read, as logistics users; no message goes out. It shares the temporary client and users
+# of the cold-chain scripts, like load-inventory. Report: load-tests/results/notifications-load.md and .json.
+.PHONY: load-notifications
+load-notifications: $(ENV_FILE) ## k6 load test of the ms-notifications API: 50 people read the bell and the inbox (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,notifications-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go

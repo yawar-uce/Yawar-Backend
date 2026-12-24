@@ -49,6 +49,8 @@ service() { # <module> <profile> <prefix of its E2E classes>
 }
 
 service ms-traceability traceability Traceability
+service ms-notifications notifications Notifications
+ok "ms-notifications: the job starts Mailpit, where its mails end" has mailpit "$tmp/job"
 
 if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
 echo "all passed"

@@ -872,12 +872,13 @@ jobs:
             docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile '*' down --volumes --remove-orphans
           fi
 
-  # ms-traceability (YAW-383): its e2e classes and its k6 script in SHORT size, on a stack of its own: the platform, which
-  # publishes the events it records, and its compose profile. A separate job, as the cold chain: the e2e and load jobs
+  # ms-traceability and ms-notifications (YAW-383, YAW-392): their e2e classes and k6 scripts in SHORT size, on a stack of
+  # their own: the platform, which publishes the events they consume, and their compose profiles. The mails end in Mailpit
+  # and there is no Telegram bot: nobody is written to. A separate job, as the cold chain: the e2e and load jobs
   # keep their time and memory, and a failure here does not hide their result. Like them it is reported on its own and is
   # not part of the `ci` gate. E2E_REQUIRE_* makes a service that is not there a failure instead of a skipped class.
   records:
-    name: traceability
+    name: traceability and notifications
     needs: [scope, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -887,7 +888,7 @@ jobs:
       - name: Nothing to run
         if: ${{ env.RUN != 'true' }}
         run: |
-          echo '### traceability: nothing to run in this change (the stack is not touched); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
+          echo '### traceability and notifications: nothing to run in this change (the stack is not touched); the job is not skipped.' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         if: ${{ env.RUN == 'true' }}
@@ -924,37 +925,38 @@ jobs:
 
       - name: Build the service images
         if: ${{ env.RUN == 'true' }}
-        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh config-server discovery-service ms-donors ms-appointments api-gateway ms-traceability
+        run: .github/scripts/retry.sh 3 30 .github/scripts/build-stack-images.sh config-server discovery-service ms-donors ms-appointments api-gateway ms-traceability ms-notifications
 
       # Pulled with retries: Docker Hub answers 504 or 429 to a runner now and then.
       - name: Pull the images of the stack
         if: ${{ env.RUN == 'true' }}
         run: |
           .github/scripts/retry.sh 5 15 docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml \
-            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config
+            --profile platform pull --quiet postgres rabbitmq redis keycloak keycloak-config mailpit
 
       - name: Start the stack
         if: ${{ env.RUN == 'true' }}
         run: |
-          docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile platform --profile traceability \
+          docker compose --env-file deploy/local/.env -f deploy/local/compose.yaml --profile platform --profile traceability --profile notifications \
             up -d --no-build --wait --wait-timeout 600 \
-            postgres rabbitmq redis keycloak config-server discovery-service ms-donors ms-appointments api-gateway \
-            ms-traceability
+            postgres rabbitmq redis keycloak mailpit config-server discovery-service ms-donors ms-appointments api-gateway \
+            ms-traceability ms-notifications
 
       - name: Import the Keycloak realm
         if: ${{ env.RUN == 'true' }}
         run: make keycloak-import
 
-      # Only the classes of this service: the others run in the e2e job.
+      # Only the classes of these services: the others run in the e2e job.
       - name: End-to-end tests
         if: ${{ env.RUN == 'true' }}
         env:
           E2E_REQUIRE_TRACEABILITY: 'true'
-        run: make e2e E2E_TESTS='Traceability*E2E'
+          E2E_REQUIRE_NOTIFICATIONS: 'true'
+        run: make e2e E2E_TESTS='Traceability*E2E,Notifications*E2E'
 
       - name: Test summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
-        run: .github/scripts/test-summary.sh failsafe "End-to-end tests of ms-traceability (REST Assured through the API Gateway)" >> "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/test-summary.sh failsafe "End-to-end tests of ms-traceability and ms-notifications (REST Assured through the API Gateway)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload JUnit reports
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
@@ -974,7 +976,7 @@ jobs:
         timeout-minutes: 10
         run: |
           failed=0
-          for target in load-traceability; do
+          for target in load-traceability load-notifications; do
             echo "::group::make $target SHORT=true"
             make "$target" SHORT=true || { echo "::error::$target failed"; failed=1; }
             echo "::endgroup::"
@@ -984,7 +986,7 @@ jobs:
       - name: Load summary
         if: ${{ env.RUN == 'true' && (!cancelled()) }}
         run: |
-          for report in traceability-load; do
+          for report in traceability-load notifications-load; do
             if [ -f "load-tests/results/$report.md" ]; then
               cat "load-tests/results/$report.md" >> "$GITHUB_STEP_SUMMARY"
             fi

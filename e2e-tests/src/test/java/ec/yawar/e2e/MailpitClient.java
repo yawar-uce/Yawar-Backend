@@ -5,8 +5,9 @@ import static io.restassured.RestAssured.given;
 import io.restassured.response.Response;
 
 /**
- * The Mailpit HTTP API, to see the alert mails of n8n. Searches by subject only (the subject carries the label of the
- * fridge, which the test makes unique), so mails of other runs or of the donor workflow never match.
+ * The Mailpit HTTP API, to see the alert mails of n8n and those of ms-notifications. Searches by the subject (it carries
+ * the label of the fridge, which the test makes unique) or by the address of a donor of the test, so mails of other runs
+ * never match.
  */
 final class MailpitClient {
 
@@ -22,7 +23,16 @@ final class MailpitClient {
 
     /** How many mails have a subject containing {@code subject}. */
     int count(String subject) {
-        Response res = given().baseUri(baseUrl).queryParam("query", query(subject)).queryParam("limit", 50)
+        return found(query(subject));
+    }
+
+    /** How many mails were sent to that address. */
+    int countTo(String address) {
+        return found("to:\"" + address + "\"");
+    }
+
+    private int found(String query) {
+        Response res = given().baseUri(baseUrl).queryParam("query", query).queryParam("limit", 50)
                 .get("/api/v1/search");
         if (res.statusCode() != 200) {
             throw new IllegalStateException("Mailpit search answered " + res.statusCode() + " at " + baseUrl);

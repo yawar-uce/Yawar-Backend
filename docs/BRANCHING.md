@@ -84,7 +84,7 @@ applies Terraform as part of the platform deployment.
   | Files of the part | Jobs it gets |
   |---|---|
   | `.github/` | `unit` (`check-executable-scripts`, `test-blood-key`, `test-image-tags`, `test-platform-release`, `test-require-tests`) and `functional` (`test-db-backup` with a real PostgreSQL, `test-build-cache`, `test-release-parts`) |
-  | a Java module (`yawar-platform`, `config-server`, `discovery-service`, `api-gateway`, `ms-donors`, `ms-appointments`, `ms-cold-chain`, `coldchain-simulator`, `ms-traceability`) | `unit` and `functional` of **that module** (`-pl`; what it depends on is built without running its tests) |
+  | a Java module (`yawar-platform`, `config-server`, `discovery-service`, `api-gateway`, `ms-donors`, `ms-appointments`, `ms-cold-chain`, `coldchain-simulator`, `ms-traceability`, `ms-notifications`) | `unit` and `functional` of **that module** (`-pl`; what it depends on is built without running its tests) |
   | `docs/openapi`, `docs/asyncapi` | `contracts` (lint of every file) |
   | `infra/terraform` | `terraform` (fmt, validate and `terraform test` of every folder, the Lambda test); no e2e, no load |
   | `deploy/local`, `deploy/kind` | `local stack` (compose file, PostgreSQL, RabbitMQ and Redis healthy), `kind` (cluster, namespaces, registry) |
