@@ -1,6 +1,6 @@
 asyncapi: 3.1.0
 info:
-  title: ms-donors events
+  title: ms-donors events and commands
   version: 0.1.0
   description: |
     Domain events published by ms-donors through the transactional outbox (yawar-platform) to the RabbitMQ topic
@@ -27,6 +27,17 @@ info:
     changed, increments the donor version and publishes `donors.eligibility.changed`; a donation that changes nothing,
     and the donation of an anonymized donor, publish nothing. A message that does not fit the contract, names an
     unknown donor or is dated after tomorrow is moved to the dead-letter queue at once, without retries.
+
+    `ms-donors` also answers one command of ms-campaigns (YAW-407), `donors.resolve-audience`, on the quorum queue
+    `donors.commands` bound to `yawar.commands` (retry queue `donors.commands.retry`, dead-letter queue
+    `donors.commands.dlq`). It selects the donors of the requested blood type who can donate now, have the consent
+    COMMUNICATIONS in force, are not anonymized and have the preferred point of the command (any when it is null), and
+    answers with the command `campaigns.audience-resolved` through the outbox: the number alone for COUNT; for LAUNCH
+    the ids in pages of 200, each donor in one page, and one page without ids when there is nobody. Both messages are
+    defined once, in docs/asyncapi/ms-campaigns.yaml. The answer never repeats the blood type, and the type is in no
+    log. A command delivered again is answered once (inbox). A command that does not fit the contract, also one with a
+    member this service does not know, is dead-lettered at once. This is the only message of ms-donors that carries
+    donor ids in bulk: its outbox rows are deleted at most one hour after they were published.
   x-implemented-by: yawar-platform outbox relay (publisher confirms, FOR UPDATE SKIP LOCKED)
 servers:
   rabbitmq:
@@ -146,7 +157,56 @@ channels:
     messages:
       DonationRecorded:
         $ref: './ms-appointments.yaml#/components/messages/DonationRecorded'
+  resolveAudience:
+    address: donors.resolve-audience
+    description: >-
+      Command of ms-campaigns, consumed here from the quorum queue `donors.commands` bound to this routing key (retry
+      queue `donors.commands.retry`, dead-letter queue `donors.commands.dlq`). The message is defined once, in the
+      contract of ms-campaigns.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ResolveAudience:
+        $ref: './ms-campaigns.yaml#/components/messages/ResolveAudience'
+  audienceResolved:
+    address: campaigns.audience-resolved
+    description: >-
+      Answer to `donors.resolve-audience`, sent to ms-campaigns (queue `campaigns.commands`). The message is defined
+      once, in the contract of ms-campaigns. Its outbox rows are deleted at most one hour after they were published.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      AudienceResolved:
+        $ref: './ms-campaigns.yaml#/components/messages/AudienceResolved'
 operations:
+  receiveResolveAudience:
+    action: receive
+    summary: Consume the command donors.resolve-audience of ms-campaigns (queue donors.commands)
+    channel:
+      $ref: '#/channels/resolveAudience'
+    messages:
+      - $ref: '#/channels/resolveAudience/messages/ResolveAudience'
+  sendAudienceResolved:
+    action: send
+    summary: Answer with the command campaigns.audience-resolved (consumer ms-campaigns)
+    channel:
+      $ref: '#/channels/audienceResolved'
+    messages:
+      - $ref: '#/channels/audienceResolved/messages/AudienceResolved'
   receiveDonationRecorded:
     action: receive
     summary: >-
