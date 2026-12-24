@@ -1,0 +1,206 @@
+asyncapi: 3.1.0
+info:
+  title: ms-notifications real time
+  version: 0.1.0
+  description: |
+    The WebSocket `/ws`, by which ms-notifications pushes to a signed-in user each new message of the inbox and the
+    number of unread ones. It only saves a reload: the inbox (`docs/openapi/ms-notifications.yaml`) is the source, and the
+    client works without this connection.
+
+    **Frames.** Text frames with one JSON object each; `type` says which one. Ignore an unknown `type` and unknown members:
+    changes are additive only.
+
+    **Protocol**
+
+    1. The client opens `/ws` through the API Gateway. **The token never goes in the URL** (URLs are logged) nor in a
+       subprotocol.
+    2. The first frame of the client is `{"type":"auth","token":"<access token>"}`, within 5 seconds.
+    3. The server checks the token and its roles and answers `{"type":"ready","expiresAt":"..."}`, followed by one
+       `unread-count` with the current number.
+    4. From then on the server sends `notification` for each new message of the caller and `unread-count` whenever the
+       number changes, also when it changed in another tab. The client sends nothing else.
+    5. The server sends WebSocket pings (every 30 seconds by default, always under the 350 seconds after which the load
+       balancer cuts an idle connection); browsers answer them by themselves.
+    6. When the token expires the server closes with 4401. Connect again with a new token.
+
+    **Close codes**
+
+    | Code | Reason | What to do |
+    |---|---|---|
+    | 4400 | `invalid-message`: the first frame is not a valid `auth`, a later frame is not expected, or it is too large | Do not repeat: it is a defect of the client |
+    | 4401 | `unauthorized`: invalid or expired token | Refresh the token and connect again; without a session, stop |
+    | 4403 | `forbidden`: no role with an inbox, or a hospital account without a valid `site` | Stop |
+    | 4408 | `auth-timeout`: no `auth` in 5 seconds | Connect again |
+    | 1001, 1006, 1012 | restart or network | Connect again with a growing wait (1 s to 30 s, with jitter) |
+
+    **Nothing is replayed.** What arrived while the client was disconnected is in the inbox: after each `ready`, read it
+    again. A message can arrive twice (by `id` it is the same one). Who receives what is decided as in the inbox: a donor
+    their own messages, staff those of their roles, a hospital those of its `site`.
+servers:
+  gateway:
+    host: localhost:8000
+    pathname: /ws
+    protocol: ws
+    description: API Gateway (local; `wss` and its own host in every other environment).
+defaultContentType: application/json
+channels:
+  realTime:
+    address: null
+    title: Real-time notifications
+    description: One connection per open tab.
+    servers:
+      - $ref: '#/servers/gateway'
+    messages:
+      Auth:
+        $ref: '#/components/messages/Auth'
+      Ready:
+        $ref: '#/components/messages/Ready'
+      Notification:
+        $ref: '#/components/messages/Notification'
+      UnreadCount:
+        $ref: '#/components/messages/UnreadCount'
+operations:
+  receiveAuth:
+    action: receive
+    summary: The first and only frame of the client, within 5 seconds
+    channel:
+      $ref: '#/channels/realTime'
+    messages:
+      - $ref: '#/channels/realTime/messages/Auth'
+  sendReady:
+    action: send
+    summary: The token was accepted
+    channel:
+      $ref: '#/channels/realTime'
+    messages:
+      - $ref: '#/channels/realTime/messages/Ready'
+  sendNotification:
+    action: send
+    summary: A new message of the inbox
+    channel:
+      $ref: '#/channels/realTime'
+    messages:
+      - $ref: '#/channels/realTime/messages/Notification'
+  sendUnreadCount:
+    action: send
+    summary: The number of unread messages, after `ready` and whenever it changes
+    channel:
+      $ref: '#/channels/realTime'
+    messages:
+      - $ref: '#/channels/realTime/messages/UnreadCount'
+components:
+  messages:
+    Auth:
+      name: auth
+      title: Authentication
+      summary: Access token of the user.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Auth'
+      examples:
+        - name: auth
+          payload:
+            type: auth
+            token: ACCESS-TOKEN
+    Ready:
+      name: ready
+      title: Ready
+      summary: The connection is authenticated.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Ready'
+      examples:
+        - name: ready
+          payload:
+            type: ready
+            expiresAt: '2026-12-23T15:05:00Z'
+    Notification:
+      name: notification
+      title: New message
+      summary: A message that has just entered the inbox of the caller.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NotificationFrame'
+      examples:
+        - name: requestReserved
+          payload:
+            type: notification
+            notification:
+              id: 2b1c7f0e-6c55-4c39-8d2b-1b0a9f8e7d60
+              kind: REQUEST_RESERVED
+              title: Tu solicitud tiene unidades reservadas
+              body: Reservamos 2 unidades para tu solicitud. Saldrán en cuanto logística las despache.
+              link: null
+              createdAt: '2026-12-23T15:00:00Z'
+              readAt: null
+    UnreadCount:
+      name: unread-count
+      title: Unread messages
+      summary: The number for the bell.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/UnreadCountFrame'
+      examples:
+        - name: unreadCount
+          payload:
+            type: unread-count
+            unread: 3
+  schemas:
+    Auth:
+      type: object
+      required: [type, token]
+      properties:
+        type:
+          const: auth
+        token:
+          type: string
+          description: Keycloak access token, audience yawar-api, as in the header `Authorization` but without `Bearer`.
+    Ready:
+      type: object
+      required: [type, expiresAt]
+      properties:
+        type:
+          const: ready
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the token expires and the server closes the connection.
+    NotificationFrame:
+      type: object
+      required: [type, notification]
+      properties:
+        type:
+          const: notification
+        notification:
+          type: object
+          description: The same members as `Notification` in docs/openapi/ms-notifications.yaml; `readAt` is always null.
+          required: [id, kind, title, body, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            kind:
+              type: string
+              description: As `NotificationKind` in the OpenAPI file; new values may be added.
+            title:
+              type: string
+            body:
+              type: string
+            link:
+              type: [string, 'null']
+              description: Path of the web app, e.g. `/donor/appointments`.
+            createdAt:
+              type: string
+              format: date-time
+            readAt:
+              type: [string, 'null']
+              format: date-time
+    UnreadCountFrame:
+      type: object
+      required: [type, unread]
+      properties:
+        type:
+          const: unread-count
+        unread:
+          type: integer
+          minimum: 0
