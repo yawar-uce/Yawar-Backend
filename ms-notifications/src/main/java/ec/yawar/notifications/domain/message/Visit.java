@@ -10,4 +10,9 @@ import java.time.LocalDate;
  * @param startsAt     null, like the two of the point, in the events from before YAW-396
  */
 public record Visit(LocalDate date, Instant startsAt, String pointName, String pointAddress) {
+
+    /** Red: not known yet. */
+    public Instant begins() {
+        return null;
+    }
 }
