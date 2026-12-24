@@ -26,7 +26,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * V-02: the messages the outbox relay really publishes to RabbitMQ (full Yawar envelope, as consumers receive them)
- * validate against the messages of docs/asyncapi/ms-appointments.yaml, and carry identifiers only.
+ * validate against the messages of docs/asyncapi/ms-appointments.yaml, and carry no personal data.
  */
 class AppointmentEventsContractIT extends AbstractBookingAcceptanceIT {
 
@@ -81,8 +81,15 @@ class AppointmentEventsContractIT extends AbstractBookingAcceptanceIT {
             assertThat(errors).as("message %s", message).isEmpty();
             assertThat(message.get("producer").asString()).isEqualTo("ms-appointments");
             assertThat(message.get("aggregateId").asString()).isEqualTo(appointment.toString());
-            // Identifiers only: the Keycloak subject of the caller and any name or contact datum stay out.
-            assertThat(message.toString()).doesNotContain(user).doesNotContain("@").doesNotContain("Cruz Roja");
+            // No personal data: the Keycloak subject of the caller and any contact datum stay out.
+            assertThat(message.toString()).doesNotContain(user).doesNotContain("@");
+            // The time and the public place travel in the booking (YAW-396) and in no other event.
+            boolean booking = name.equals("AppointmentBooked");
+            assertThat(message.at("/payload/pointName").asString()).isEqualTo(booking ? "Cruz Roja Quito" : "");
+            assertThat(message.get("payload").has("startsAt")).isEqualTo(booking);
+            assertThat(message.get("payload").has("pointAddress")).isEqualTo(booking);
+            assertThat(message.toString().contains("Cruz Roja")).isEqualTo(booking);
+            assertThat(message.get("schemaVersion").asInt()).isEqualTo(1);
         }
 
         // Every message is identified by type + reason + slot, never by its position.

@@ -294,7 +294,11 @@ components:
           description: Enforced at intake (YAW-240), not when booking.
     AppointmentBooked:
       type: object
-      description: Payload of appointments.appointment.booked. Identifiers and the local date only.
+      description: >-
+        Payload of appointments.appointment.booked. Identifiers, the local date and the time and place of the
+        appointment as they were when it was booked; nothing about the donor except the pseudonymous id. `startsAt`,
+        `pointName` and `pointAddress` were added later (YAW-396, additive): a message published before does not carry
+        them, so consumers must not require them.
       additionalProperties: false
       required: [appointmentId, donorId, slotId, pointId, date]
       properties:
@@ -314,6 +318,16 @@ components:
           type: string
           format: date
           description: Local date (America/Guayaquil) of the slot, the day RN-02 counts.
+        startsAt:
+          type: string
+          format: date-time
+          description: Instant (UTC) at which the slot starts.
+        pointName:
+          type: string
+          description: Public name of the donation point.
+        pointAddress:
+          type: string
+          description: Public address of the donation point.
     AppointmentCancelled:
       type: object
       description: >-
