@@ -18,24 +18,27 @@ public record Contact(UUID donorId, Channel channel, String email, String chatId
 
     /** The channel a message really goes out by; null when there is only the inbox. */
     public Channel effectiveChannel() {
-        return channel;   // red: not implemented yet
+        if (chatId != null && (channel == Channel.TELEGRAM || email == null)) {
+            return Channel.TELEGRAM;
+        }
+        return email == null ? null : Channel.EMAIL;
     }
 
     public Contact choose(Channel chosen) {
-        return this;   // red: not implemented yet
+        return new Contact(donorId, chosen, email, chatId, linkedAt, version);
     }
 
     public Contact withEmail(String address) {
-        return this;   // red: not implemented yet
+        return new Contact(donorId, channel, address, chatId, linkedAt, version);
     }
 
     public Contact link(String chat, Instant now) {
-        return this;   // red: not implemented yet
+        return new Contact(donorId, Channel.TELEGRAM, email, chat, now, version);
     }
 
     /** The chat is forgotten; who had chosen Telegram goes back to email. */
     public Contact unlink() {
-        return this;   // red: not implemented yet
+        return new Contact(donorId, channel == Channel.TELEGRAM ? Channel.EMAIL : channel, email, null, null, version);
     }
 
     /** Without the address and the chat: a record would write them in a log. */

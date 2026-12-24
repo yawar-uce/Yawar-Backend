@@ -12,3 +12,7 @@ spring:
 eureka:
   client:
     enabled: false
+yawar:
+  notifications:
+    contact:
+      key: only-for-the-integration-tests-0123456789
