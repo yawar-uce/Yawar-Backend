@@ -10,3 +10,4 @@ Architecture Decision Records (Nygard format).
 | [ADR-051](ADR-051-edge-api-amazon-http-api.md) | Edge API (Amazon API Gateway HTTP API + VPC Link) in front of the API Gateway | Proposed |
 | [ADR-052](ADR-052-ms-donors-eligibility.md) | ms-donors eligibility by time (RN-01), published as versioned snapshots; the donation consumer; consent granted | Proposed |
 | [ADR-053](ADR-053-ms-distribution-saga.md) | ms-distribution: dispatch saga, priority before the outbox, hospital from the claim `site` | Proposed |
+| [ADR-054](ADR-054-ms-traceability-ledger.md) | ms-traceability: append-only ledger with a hash chain, the chains of the units, who sees the donor | Proposed |
