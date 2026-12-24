@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-08
+- Amended by: ADR-056 (proposed, off): the contact of a donor in ms-notifications after the deletion
 - Related: YAW-41; HU-05, RF-17, RF-51, RNF-02, RNF-03; C-02; ADR-046; LOPDP art. 10 e), 13, 15, 17, 18
 
 ## Context

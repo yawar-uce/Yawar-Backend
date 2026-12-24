@@ -14,6 +14,7 @@ outbox of `yawar-platform`. Decisions: [ADR-055](../docs/adr/ADR-055-ms-notifica
 | 24 hours before an appointment | the donor | yes |
 | can donate again (only from not eligible to eligible, and with `COMMUNICATIONS`) | the donor | yes |
 | request reserved, dispatched, delivered, rejected, cancelled, failed | the hospital of the request; `failed` also logistics | no |
+| an administrator asks them to contact the blood bank: a fixed text, never why | the donor | yes |
 | critical stock (grouped for 15 minutes) | logistics, administrators | no |
 
 ## How it works
@@ -50,6 +51,7 @@ seconds) and keep it on the host of the load balancer, because an HTTP API does 
 | `NOTIFICATIONS_WEB_URL` | `http://localhost:5173` | the web app, for the links |
 | `NOTIFICATIONS_REMINDER_LEAD` | `24h` | how long before the appointment |
 | `NOTIFICATIONS_BLOOD_BANK_CONTACT` | empty | name, phone and email of the blood bank, the end of the text that asks a donor to contact it: set it in every real environment |
+| `NOTIFICATIONS_LOOKBACK_RETENTION_ENABLED`, `NOTIFICATIONS_LOOKBACK_RETENTION_PERIOD`, `NOTIFICATIONS_LOOKBACK_KEY` | `false`, none, none | restricted retention. **Leave it off**: [ADR-056](../docs/adr/ADR-056-contact-after-deletion.md) lists what is pending |
 | `REDIS_*`, `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*` | as every service | platform |
 
 ## Run and test
