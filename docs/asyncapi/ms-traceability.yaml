@@ -1,0 +1,222 @@
+asyncapi: 3.1.0
+info:
+  title: ms-traceability events
+  version: 0.1.0
+  description: |-
+    What ms-traceability consumes on RabbitMQ (YAW-DOC-07 §7.3.9). It listens to every domain event of the topic exchange `yawar.events` and writes each one, once, in an append-only ledger. **It publishes nothing** and sends no command.
+
+    **Any type is kept.** The payloads belong to the services that publish them (`docs/asyncapi/<service>.yaml`). A type this service does not know is stored like the others: only the chain of a unit ignores it. A new event under one of these prefixes needs no change here; a new prefix needs a binding.
+
+    **No personal data.** An event carries identifiers only. `userId` (the Keycloak account, in `donors.eligibility.changed`) is removed at any depth of the payload before the row is hashed and stored. `donorId`, a pseudonymous id, is kept.
+
+    **Hash chain.** The rows are numbered from 1 without gaps, and each one keeps the SHA-256 of the row before (64 zeros for the first) and its own, in lower-case hexadecimal, over the UTF-8 bytes of this JSON object, without spaces and with its members in this order: `aggregateId`, `aggregateVersion`, `correlationId`, `eventId`, `eventType`, `occurredAt`, `payload`, `position`, `previousHash`, `producer`, `recordedAt`. `payload` is in its canonical form: members sorted by name (UTF-16 code units), no spaces, whole numbers in plain digits, other numbers without trailing zeros, strings with only `"`, `\`, control characters and lone surrogates escaped. The instants are ISO-8601 in UTC, cut to microseconds.
+
+    **Idempotency.** Delivery is at least once and unordered. The inbox drops a redelivered `eventId` for 30 days, and the ledger itself never holds an `eventId` twice.
+
+    **Failures.** Queue `traceability.events` (quorum), with `.retry` (30 s) and `.dlq` after 5 attempts, or at once for a message that is not a Yawar envelope. While the service is down the messages wait in the queue.
+  x-implemented-by: yawar-platform BaseConsumer (idempotent inbox)
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  donors:
+    address: 'donors.#'
+    description: Every event of ms-donors (`donors.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  appointments:
+    address: 'appointments.#'
+    description: Every event of ms-appointments (`appointments.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  inventory:
+    address: 'inventory.#'
+    description: Every event of ms-inventory (`inventory.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  coldchain:
+    address: 'coldchain.#'
+    description: Every event of ms-cold-chain (`coldchain.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  distribution:
+    address: 'distribution.#'
+    description: Every event of ms-distribution (`distribution.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  notifications:
+    address: 'notifications.#'
+    description: Every event of ms-notifications (`notifications.<entity>.<fact>`).
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+operations:
+  recordDonors:
+    action: receive
+    summary: Record the events of ms-donors (queue traceability.events)
+    channel:
+      $ref: '#/channels/donors'
+    messages:
+    - $ref: '#/channels/donors/messages/DomainEvent'
+  recordAppointments:
+    action: receive
+    summary: Record the events of ms-appointments (queue traceability.events)
+    channel:
+      $ref: '#/channels/appointments'
+    messages:
+    - $ref: '#/channels/appointments/messages/DomainEvent'
+  recordInventory:
+    action: receive
+    summary: Record the events of ms-inventory (queue traceability.events)
+    channel:
+      $ref: '#/channels/inventory'
+    messages:
+    - $ref: '#/channels/inventory/messages/DomainEvent'
+  recordColdchain:
+    action: receive
+    summary: Record the events of ms-cold-chain (queue traceability.events)
+    channel:
+      $ref: '#/channels/coldchain'
+    messages:
+    - $ref: '#/channels/coldchain/messages/DomainEvent'
+  recordDistribution:
+    action: receive
+    summary: Record the events of ms-distribution (queue traceability.events)
+    channel:
+      $ref: '#/channels/distribution'
+    messages:
+    - $ref: '#/channels/distribution/messages/DomainEvent'
+  recordNotifications:
+    action: receive
+    summary: Record the events of ms-notifications (queue traceability.events)
+    channel:
+      $ref: '#/channels/notifications'
+    messages:
+    - $ref: '#/channels/notifications/messages/DomainEvent'
+components:
+  messages:
+    DomainEvent:
+      name: DomainEvent
+      title: Any domain event
+      summary: Any event of a Yawar service, in the standard envelope.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/Envelope'
+      examples:
+      - name: unitRegistered
+        payload:
+          eventId: 0b8f5c1e-3f0a-4d57-9b57-0a3f6c2d1e01
+          eventType: inventory.unit.registered
+          aggregateId: 6c1f4a7e-52d1-4a86-8f0e-3d2b1a0c9f11
+          aggregateVersion: 1
+          occurredAt: '2026-12-23T15:00:00Z'
+          schemaVersion: 1
+          correlationId: 3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b
+          causationId: null
+          traceparent: null
+          producer: ms-inventory
+          payload:
+            unitId: 6c1f4a7e-52d1-4a86-8f0e-3d2b1a0c9f11
+            donationId: 9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a
+            component: RBC
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId, producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id of the event; the ledger holds it once.
+        eventType:
+          type: string
+          description: Routing key of the event.
+        aggregateId:
+          type: string
+          description: Id of what the event is about.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: Version of the aggregate after the change; it orders the events of one aggregate.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+        correlationId:
+          type: string
+          description: Id of the originating request, kept across services.
+        causationId:
+          type: [string, 'null']
+        traceparent:
+          type: [string, 'null']
+        producer:
+          type: string
+          description: Name of the producing service.
+        payload:
+          description: Body of the event, as its producer documents it.
