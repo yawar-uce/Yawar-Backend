@@ -48,7 +48,10 @@ class TelegramPoller implements SmartLifecycle {
             log.info("No Telegram bot is configured: only email is offered");
             return;
         }
-        reader = Thread.ofVirtual().name("telegram-poller").start(this::run);
+        // Known before it runs: the thread stops when it is not the reader.
+        Thread next = Thread.ofVirtual().name("telegram-poller").unstarted(this::run);
+        reader = next;
+        next.start();
     }
 
     @Override
