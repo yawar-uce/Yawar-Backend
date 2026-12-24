@@ -252,6 +252,11 @@ by the bulkhead < 5 % and no check finds the chain broken. `SHORT=true`: 10 audi
 temporary client and users of the cold-chain scripts: one at a time per realm, and `make load-coldchain-clean` after a killed
 run. Report: `load-tests/results/traceability-load.md` and `.json`.
 
+## ms-notifications (YAW-392)
+`make load-notifications` (compose profile `notifications`): 50 logistics users read the number of the bell (50 %), the inbox
+(35 %) and the unread messages (10 %) and mark all as read (5 %). It creates no event, so nobody is written to. Limits,
+`SHORT=true`, users and clean-up as `load-traceability`. Report: `load-tests/results/notifications-load.md` and `.json`.
+
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
 the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
@@ -264,5 +269,5 @@ the platform without ms-appointments, the profile `coldchain`, Mailpit and n8n, 
 their reports go to the job summary and the artifact `coldchain-load-test-reports`. Estimate, not measured on a runner: 20 to
 30 minutes (image builds 5 to 8 with a cold cache, e2e 3, k6 about 8). The 14 containers used about 4 GB when measured locally.
 
-`make load-traceability SHORT=true` runs in the job `records`, after the end-to-end tests of ms-traceability and on the same
-stack; its reports are in the summary of the job and in the artifact `records-load-test-reports`.
+`make load-traceability SHORT=true` and `make load-notifications SHORT=true` run in the job `records`, after the end-to-end
+tests of the two services and on the same stack; their reports are in the summary of the job and in the artifact `records-load-test-reports`.

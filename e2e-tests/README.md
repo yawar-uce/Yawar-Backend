@@ -163,9 +163,22 @@ ms-traceability is an optional compose profile (`make up PROFILE="platform trace
 
 Leftovers: the ledger only grows, by design: the events of each run stay in `traceability_db`.
 
+## Notifications (YAW-392)
+ms-notifications is an optional compose profile (`make up PROFILE="platform notifications"`). `NotificationsInboxE2E` is
+skipped or fails like the one above, with `E2E_REQUIRE_NOTIFICATIONS=true`. The mails end in Mailpit (`MAILPIT_URL=none`
+leaves that check out) and there is no Telegram bot, so nobody is written to.
+
+| Test | Flow |
+|---|---|
+| `..._withoutTokenIs401_andWithoutRoleIs403`, `..._eachRoleHasItsOwn` | the routes of the inbox, the settings, the deliveries and the contact requests |
+| `..._aBooking_reachesTheOpenPageTheInboxAndTheMail` | a donor with the WebSocket open books a place -> the message and the new number arrive at the page, the inbox has it, one mail is sent and the log of deliveries has no address; reading it leaves the number at 0 |
+| `..._anAdministratorAsksADonorToContactTheBloodBank_once` | the same `Idempotency-Key` twice -> one request and one message |
+
+Leftovers: the messages and deliveries of the donors of the run stay in `notifications_db`, and their mails in Mailpit.
+
 ## CI
-Job `records` of `.github/workflows/ci.yml` tests ms-traceability on a stack of its own: the platform and its compose
-profile, `make e2e E2E_TESTS='Traceability*E2E'` and its k6 script in SHORT size. Like `e2e`, it is not part of the `ci` gate.
+Job `records` of `.github/workflows/ci.yml` tests ms-traceability and ms-notifications on a stack of its own: the platform
+and their compose profiles, `make e2e E2E_TESTS='Traceability*E2E,Notifications*E2E'` and their k6 scripts in SHORT size. Like `e2e`, it is not part of the `ci` gate.
 
 Job `e2e` of `.github/workflows/ci.yml` starts the compose profile `platform` (without Mailpit and Grafana) with a
 `deploy/local/.env` of random secrets (`.github/scripts/e2e-env.sh`), imports the realm and runs `make e2e`.
