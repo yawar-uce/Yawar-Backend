@@ -11,8 +11,8 @@ import java.time.LocalDate;
  */
 public record Visit(LocalDate date, Instant startsAt, String pointName, String pointAddress) {
 
-    /** Red: not known yet. */
+    /** When it is too late to speak of it. Without the hour, when that day begins in Ecuador. */
     public Instant begins() {
-        return null;
+        return startsAt != null ? startsAt : date.atStartOfDay(Texts.ECUADOR).toInstant();
     }
 }
