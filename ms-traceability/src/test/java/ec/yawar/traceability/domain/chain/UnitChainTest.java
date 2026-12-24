@@ -248,6 +248,15 @@ class UnitChainTest {
         assertThat(chain().missingLinks()).containsExactly(RESERVATION);
     }
 
+    @Test
+    void anEventThatOnlyNamesTheUnitIsInItsTimeline() {
+        story.add("distribution.request.dispatched", request, 2, "requestId", request, "hospitalCode", "quito-hcam",
+                "unitIds", List.of(story.unit.toString()));
+
+        assertThat(chain().timeline()).isEqualTo(story.events);
+        assertThat(chain().lastEventAt()).isEqualTo(Story.START);
+    }
+
     // --- excursions of the fridge ---------------------------------------------------------------------------------
 
     @Test
