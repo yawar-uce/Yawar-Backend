@@ -1,9 +1,11 @@
 package ec.yawar.appointments.infrastructure.messaging;
 
 import ec.yawar.appointments.application.port.out.AppointmentEvents;
+import ec.yawar.appointments.application.port.out.DonationPointRepository;
 import ec.yawar.appointments.domain.Appointment;
 import ec.yawar.appointments.domain.CancelReason;
 import ec.yawar.appointments.domain.Donation;
+import ec.yawar.appointments.domain.DonationPoint;
 import ec.yawar.platform.outbox.Outbox;
 import ec.yawar.platform.outbox.OutboxMessage;
 import java.time.Instant;
@@ -14,7 +16,8 @@ import org.springframework.stereotype.Component;
 /**
  * {@link AppointmentEvents} on the transactional outbox of yawar-platform: the rows are written in the caller's
  * transaction and the relay publishes them to {@code yawar.events} after commit. Nothing is ever sent to RabbitMQ
- * from here. The payloads hold identifiers and the local date only (LOPDP): no name, no blood type, no contact data.
+ * from here. No payload holds personal data (LOPDP): identifiers,
+ * dates and, in a booking, the public name and address of the donation point.
  *
  * <p><b>No ordering guarantee.</b> Delivery is at-least-once and the events of one transaction, or of one
  * appointment, may reach a consumer in any order: the relay sends a whole batch before it awaits the confirms, rows
@@ -36,13 +39,19 @@ class OutboxAppointmentEvents implements AppointmentEvents {
     private static final String AGGREGATE = "appointment";
 
     private final Outbox outbox;
+    private final DonationPointRepository points;
 
-    OutboxAppointmentEvents(Outbox outbox) {
+    OutboxAppointmentEvents(Outbox outbox, DonationPointRepository points) {
         this.outbox = outbox;
+        this.points = points;
     }
 
-    /** Payload of {@value #BOOKED}. */
-    public record Booked(UUID appointmentId, UUID donorId, UUID slotId, UUID pointId, LocalDate date) {
+    /**
+     * Payload of {@value #BOOKED}. The time and the public place are those of the moment of the booking (YAW-396), so a
+     * consumer can tell the donor where to go without asking this service (C-02).
+     */
+    public record Booked(UUID appointmentId, UUID donorId, UUID slotId, UUID pointId, LocalDate date,
+            Instant startsAt, String pointName, String pointAddress) {
     }
 
     /** Payload of {@value #CANCELLED}. */
@@ -85,9 +94,12 @@ class OutboxAppointmentEvents implements AppointmentEvents {
     }
 
     private void appendBooked(Appointment a) {
+        DonationPoint point = points.findById(a.getPointId()).orElseThrow(() ->
+                new IllegalStateException("appointment " + a.getId() + " names a point that does not exist"));
         outbox.append(OutboxMessage.event(BOOKED, AGGREGATE, a.getId().toString(), a.getVersion(),
                 new Booked(a.getId().value(), a.getDonorId().value(), a.getSlotId().value(),
-                        a.getPointId().value(), a.getDate())));
+                        a.getPointId().value(), a.getDate(), a.getStartsAt(), point.getName(),
+                        point.getAddress())));
     }
 
     private void appendCancelled(Appointment a, Placement place, CancelReason reason) {
