@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -37,6 +38,7 @@ public final class FakeTelegram {
     private final AtomicLong ids = new AtomicLong(1000);
     private int polls;
     private int failingPolls;
+    private volatile Duration slowness = Duration.ZERO;
 
     public FakeTelegram() {
         try {
@@ -125,7 +127,21 @@ public final class FakeTelegram {
         return new Answer(200, "{\"ok\":true,\"result\":[]}");
     }
 
-    private synchronized Answer send(JsonNode body) {
+    /** From now on every message takes that long. */
+    public void beSlow(Duration delay) {
+        slowness = delay;
+    }
+
+    private Answer send(JsonNode body) {
+        try {
+            Thread.sleep(slowness);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return record(body);
+    }
+
+    private synchronized Answer record(JsonNode body) {
         if (!nextSends.isEmpty()) {
             return nextSends.poll();
         }
