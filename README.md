@@ -30,6 +30,7 @@ Makefile                     single entry point (`make help`)
 | `ms-cold-chain` and [`coldchain-simulator`](coldchain-simulator/README.md) | Sensor readings, temperature excursions and the cold-chain dashboard | EP-03 | qa and production (the simulator only in qa) |
 | [`ms-distribution`](ms-distribution/README.md) | Blood requests of the hospitals and the dispatch saga with [`ms-inventory`](ms-inventory/README.md) | YAW-297 | not deployed yet |
 | [`ms-traceability`](ms-traceability/README.md) | Append-only ledger of the domain events with a hash chain, and the chain of each blood unit | YAW-379 | not deployed yet |
+| [`ms-notifications`](ms-notifications/README.md) | Messages to the donors by Telegram or email, and the inbox of donors and staff | YAW-386 | not deployed yet |
 
 `config-server` and `discovery-service` are platform services and are deployed with the gateway. In both environments ms-donors,
 ms-appointments and ms-cold-chain run each on its own node ([deploy/helm/yawar](deploy/helm/yawar/README.md)).

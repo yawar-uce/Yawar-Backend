@@ -7,8 +7,8 @@
 # Also what only qa runs (YAW-370): ms-inventory and ms-distribution are deployed together with the qa values, on the node
 # they share, with their database Jobs and their images; production does not render them.
 #
-# And what no environment runs yet (YAW-383): ms-traceability is not rendered with the qa nor the production values, and
-# enabling it renders the service with its database Job.
+# And what no environment runs yet (YAW-383, YAW-392): ms-traceability and ms-notifications are not rendered with the qa nor the production values, and
+# enabling one renders the service with its database Job.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -100,7 +100,7 @@ render_with() { # <file> <values file> <extra arguments...>
     { echo "FAIL the chart does not render with $values $*"; grep -v 'walk.go' "$out.err"; exit 1; }
 }
 render_with "$prod" values-prod.yaml
-for name in traceability; do
+for name in traceability notifications; do
   s="ms-$name"
   for file in "$qa" "$prod"; do
     if grep -Eq -- "name: \"?(ms-)?$name(-|\"|$)" "$file"; then
@@ -122,6 +122,14 @@ for name in traceability; do
   expect "enabled: the Job of ${name}_db" "$(manifest Job "$name-db-1")" "kind: Job"
   expect "enabled: the Job creates ${name}_db" "$(manifest Job "$name-db-1")" \
     "{ name: ${name^^}_DB_NAME, value: \"${name}_db\" }"
+  if [ "$name" = notifications ]; then
+    expect "enabled: the links of $s are of the environment" "$(manifest Deployment "$s")" 'value: "https://yawar.example"'
+    if manifest Deployment "$s" | grep -qE "BOT_TOKEN|CONTACT_KEY|SMTP_PASSWORD"; then
+      echo "FAIL the secrets of $s are in its Deployment"; failures=$((failures + 1))
+    else
+      echo "PASS the secrets of $s are only in its Secret"
+    fi
+  fi
   cp "$qa.off" "$qa"
 done
 rm -f "$prod" "$prod.err" "$qa.on" "$qa.on.err" "$qa.off"

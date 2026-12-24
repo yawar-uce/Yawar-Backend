@@ -53,5 +53,6 @@ create_db APPOINTMENTS appointments_db appointments_app
 create_db INVENTORY inventory_db inventory_app
 create_db DISTRIBUTION distribution_db distribution_app
 create_db TRACEABILITY traceability_db traceability_app
+create_db NOTIFICATIONS notifications_db notifications_app
 create_db KEYCLOAK keycloak keycloak
 create_db N8N n8n n8n_app

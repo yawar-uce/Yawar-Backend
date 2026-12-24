@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of the blood type key handling (YAW-245) with fake gh, aws and kubectl: no cluster, account or network.
+# Tests of the blood type key (YAW-245) and of the Secret of ms-notifications (YAW-392) with fake gh, aws and kubectl: no cluster, account or network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -71,6 +71,32 @@ generated=$(stored local)
 check "... of 32 characters or more" test "${#generated}" -ge 32
 create_secrets local
 check "... and keeps it" test "$(stored local)" = "$generated"
+
+# --- the Secret of ms-notifications: its key never changes, the bot can, and only production sends real mail.
+notifications() { cat "$work/$1/ms-notifications-secrets.$2" 2>/dev/null || true; }
+create_secrets chat
+contact_key=$(notifications chat NOTIFICATIONS_CONTACT_KEY)
+check "ms-notifications gets a contact key of 32 characters or more" test "${#contact_key}" -ge 32
+check "... and starts without a bot" test -z "$(notifications chat NOTIFICATIONS_TELEGRAM_BOT_TOKEN)"
+create_secrets chat NOTIFICATIONS_TELEGRAM_BOT_TOKEN=change-me-token NOTIFICATIONS_TELEGRAM_BOT_NAME=yawar_bot \
+  SMTP_USER=mail@yawar.example SMTP_PASSWORD=change-me-smtp
+check "a bot can be added later" test "$(notifications chat NOTIFICATIONS_TELEGRAM_BOT_TOKEN)" = change-me-token
+check "... with its name" test "$(notifications chat NOTIFICATIONS_TELEGRAM_BOT_NAME)" = yawar_bot
+check "... without printing the token" lacks change-me-token "$work/out"
+check "... and the key is kept" test "$(notifications chat NOTIFICATIONS_CONTACT_KEY)" = "$contact_key"
+check "qa writes to Mailpit also when the cluster has a mail account" \
+  test "$(notifications chat NOTIFICATIONS_SMTP_HOST)" = mailpit
+create_secrets chat
+check "the bot is kept when it is not given again" test "$(notifications chat NOTIFICATIONS_TELEGRAM_BOT_NAME)" = yawar_bot
+in_production() { # [KEY=value]
+  mkdir -p "$work/prod"
+  env CLUSTER="$work/prod" PATH="$work/bin:$PATH" "$@" "$root/deploy/helm/yawar/create-secrets.sh" production >"$work/out" 2>&1
+}
+in_production SMTP_USER=mail@yawar.example SMTP_PASSWORD=change-me-smtp || true
+check "production sends with the mail account" test "$(notifications prod NOTIFICATIONS_SMTP_USER)" = mail@yawar.example
+check "... encrypted" test "$(notifications prod NOTIFICATIONS_SMTP_STARTTLS)" = true
+in_production || true
+check "... and keeps it at the next deployment" test "$(notifications prod NOTIFICATIONS_SMTP_PASSWORD)" = change-me-smtp
 
 # --- blood-key.sh: never replaces a secret, never prints the value.
 cat >"$work/bin/gh" <<'FAKE'
