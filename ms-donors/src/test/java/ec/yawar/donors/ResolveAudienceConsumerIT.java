@@ -70,7 +70,52 @@ class ResolveAudienceConsumerIT extends AbstractAudienceIT {
                     "{\"audienceId\":\"" + command.aggregateId() + "\",\"mode\":\"COUNT\",\"total\":3}"));
             assertThat(JsonPath.<String>read((String) row.get("trace_context"), "$.causationId"))
                     .isEqualTo(command.eventId().toString());
+            // A number names nobody: it stays in the conversation of the command.
+            assertThat(JsonPath.<String>read((String) row.get("trace_context"), "$.correlationId"))
+                    .isEqualTo(command.correlationId());
         });
+    }
+
+    @Test
+    void thePagesOfALaunchStartAConversationOfTheirOwnAndNameNoCause() {
+        invitable(point, BloodType.AB_NEGATIVE, 450);
+        Envelope first = command("LAUNCH", "AB_NEG", point);
+        Envelope second = command("LAUNCH", "AB_NEG", point);
+
+        deliver(first);
+        deliver(second);
+
+        // Each page holds donor ids. If it kept the correlation id of the launch, or named the command as its cause,
+        // whoever reads the ledger of events could join those donors to the blood type of the campaign.
+        List<Map<String, Object>> pages = answers(first);
+        assertThat(pages).hasSize(3);
+        List<String> correlations = pages.stream()
+                .map(row -> JsonPath.<String>read((String) row.get("trace_context"), "$.correlationId")).toList();
+        assertThat(correlations).allSatisfy(correlation -> assertThat(correlation).isNotBlank()
+                .isNotEqualTo(first.correlationId()).isNotEqualTo(first.eventId().toString())
+                .isNotEqualTo(first.aggregateId()));
+        assertThat(pages).allSatisfy(row -> assertThat(
+                JsonPath.<String>read((String) row.get("trace_context"), "$.causationId")).isNull());
+        // The pages of one answer belong together; another launch is another conversation.
+        assertThat(correlations).containsOnly(correlations.get(0));
+        assertThat(answers(second)).allSatisfy(row -> assertThat(
+                JsonPath.<String>read((String) row.get("trace_context"), "$.correlationId"))
+                .isNotEqualTo(correlations.get(0)).isNotEqualTo(second.correlationId()));
+    }
+
+    @Test
+    void theVersionOfAPageIsItsNumberPlusOne() {
+        invitable(point, BloodType.AB_POSITIVE, 450);
+        Envelope launch = command("LAUNCH", "AB_POS", point);
+        Envelope count = command("COUNT", "AB_POS", point);
+
+        deliver(launch);
+        deliver(count);
+
+        assertThat(answers(launch)).extracting(row -> ((Number) row.get("aggregate_version")).intValue())
+                .containsExactly(1, 2, 3);
+        assertThat(answers(count)).extracting(row -> ((Number) row.get("aggregate_version")).intValue())
+                .containsExactly(1);
     }
 
     @Test
@@ -228,7 +273,7 @@ class ResolveAudienceConsumerIT extends AbstractAudienceIT {
     }
 
     private List<Map<String, Object>> answers(Envelope command) {
-        return jdbc.sql("SELECT exchange, routing_key, aggregate_type, payload::text AS payload, "
+        return jdbc.sql("SELECT exchange, routing_key, aggregate_type, aggregate_version, payload::text AS payload, "
                         + "trace_context::text AS trace_context FROM outbox WHERE aggregate_id = ? AND event_type = ? "
                         + "ORDER BY coalesce((payload->>'page')::int, 0)")
                 .params(command.aggregateId(), ANSWER).query().listOfRows();
