@@ -66,7 +66,7 @@ final class ChainBuilder {
     }
 
     UnitChain build() {
-        timeline.addAll(own);
+        all.stream().filter(e -> e.refs().contains(new Ref(Ref.Kind.UNIT, unit))).forEach(timeline::add);
         if (own.stream().noneMatch(e -> e.is(UNIT_REGISTERED))) {
             missing.add(MissingLink.REGISTRATION);
         }
