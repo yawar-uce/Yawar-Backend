@@ -230,7 +230,7 @@ class RealTimeIT extends ApiIT {
         Client silent = open();
         CLOCK.advance(Duration.ofMillis(4900));
         realTime.sweep();
-        silent.pingsAnswered();
+        silent.isOpen();
         CLOCK.advance(Duration.ofMillis(100));
         realTime.sweep();
 
@@ -304,6 +304,8 @@ class RealTimeIT extends ApiIT {
         client.socket = http.newWebSocketBuilder().connectTimeout(PATIENCE)
                 .buildAsync(URI.create("ws://localhost:" + port + "/ws"), client).join();
         clients.add(client);
+        // The client can hear of the handshake before the server counts the time: the pong comes after both.
+        client.isOpen();
         return client;
     }
 
@@ -311,6 +313,7 @@ class RealTimeIT extends ApiIT {
 
         final BlockingQueue<JsonNode> frames = new LinkedBlockingQueue<>();
         final BlockingQueue<Boolean> pings = new LinkedBlockingQueue<>();
+        final BlockingQueue<Boolean> pongs = new LinkedBlockingQueue<>();
         final CompletableFuture<String> closed = new CompletableFuture<>();
         private final StringBuilder text = new StringBuilder();
         WebSocket socket;
@@ -336,10 +339,14 @@ class RealTimeIT extends ApiIT {
                     .isEqualTo(code + " " + reason);
         }
 
-        /** The connection is open. */
-        void pingsAnswered() {
+        void isOpen() {
             socket.sendPing(ByteBuffer.wrap(new byte[] {1})).join();
-            assertThat(closed).isNotDone();
+            try {
+                assertThat(pongs.poll(PATIENCE.toMillis(), TimeUnit.MILLISECONDS)).as("pong; closed: %s",
+                        closed.getNow("no")).isNotNull();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         @Override
@@ -356,6 +363,13 @@ class RealTimeIT extends ApiIT {
         @Override
         public CompletionStage<?> onPing(WebSocket ws, ByteBuffer message) {
             pings.add(true);
+            ws.request(1);
+            return null;
+        }
+
+        @Override
+        public CompletionStage<?> onPong(WebSocket ws, ByteBuffer message) {
+            pongs.add(true);
             ws.request(1);
             return null;
         }
