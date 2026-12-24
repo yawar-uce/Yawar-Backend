@@ -1,0 +1,850 @@
+asyncapi: 3.1.0
+info:
+  title: ms-campaigns messages
+  version: 0.1.0
+  description: |
+    Messages of ms-campaigns on RabbitMQ. Every one is wrapped in the Yawar envelope and leaves through a transactional
+    outbox (at least once, no order between messages): consumers deduplicate by `eventId`.
+
+    **Events** (topic exchange `yawar.events`): `campaigns.campaign.launched` and `campaigns.campaign.closed`. They
+    describe the campaign, never a donor. A campaign that is cancelled publishes nothing.
+
+    **Commands** (direct exchange `yawar.commands`, routing key `<target-service>.<action>`). ms-campaigns never calls
+    another service over REST (C-02), so it asks with a command and the answer comes back as another command:
+
+    | Routing key | From → to | Queue | What for |
+    |---|---|---|---|
+    | `donors.resolve-audience` | ms-campaigns → ms-donors | `donors.commands` | Count, or list, the donors a campaign may invite |
+    | `campaigns.audience-resolved` | ms-donors → ms-campaigns | `campaigns.commands` | The number, and at the launch the ids |
+    | `notifications.send-invitation` | ms-campaigns → ms-notifications | `notifications.commands` | Send one invitation |
+    | `campaigns.invitation-outcome` | ms-notifications → ms-campaigns | `campaigns.commands` | How that invitation ended |
+
+    **Privacy rule of these contracts.** The blood type of a person is health data and never leaves ms-donors next to
+    that person:
+
+    - A message with a `donorId` never carries a blood type nor a `campaignId`. It carries `audienceId` or
+      `invitationId`: random ids whose relation with the campaign exists only in the database of ms-campaigns.
+    - Those messages start a `correlationId` of their own, with `causationId` null. If they inherited the one of the
+      launch, the ledger of ms-traceability would let anybody join a donor and a blood type through it.
+    - `campaigns.audience-resolved` never repeats the blood type it was asked for.
+    - The outbox rows that held donor ids are erased at most one hour after they were published, in ms-donors and in
+      ms-campaigns. ms-campaigns stores `HMAC(donorId)` with a key of its own, never the id.
+
+    **Consumed events.** `inventory.stock.critical` and `analytics.shortage.predicted` create a draft (queue
+    `campaigns.alerts`); `donors.consent.revoked` erases the contacts of that donor (queue `campaigns.donors`);
+    `appointments.appointment.booked`, `appointments.appointment.cancelled` and `appointments.donation.recorded` count
+    the results (queue `campaigns.appointments`). Each queue is a quorum queue with its `.retry` queue (30 s) and its
+    `.dlq` after 5 attempts; a message that breaks its contract goes to the dead letter queue at once. The payloads are
+    defined in the AsyncAPI of each producer.
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  campaignLaunched:
+    address: campaigns.campaign.launched
+    description: A campaign became ACTIVE and its invitations start to go out.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      CampaignLaunched:
+        $ref: '#/components/messages/CampaignLaunched'
+  campaignClosed:
+    address: campaigns.campaign.closed
+    description: A campaign became CLOSED, by hand, by time or because nobody could be invited.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      CampaignClosed:
+        $ref: '#/components/messages/CampaignClosed'
+  resolveAudience:
+    address: donors.resolve-audience
+    description: >-
+      Command to ms-donors (queue `donors.commands`). Sent when a draft is born or edited and on
+      `POST /api/v1/campaigns/{id}/audience` (mode COUNT), and again at the launch (mode LAUNCH), because a donor may
+      have withdrawn the permission in between. Answer: `campaigns.audience-resolved`. A repeated command gives the same
+      logical answer.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      ResolveAudience:
+        $ref: '#/components/messages/ResolveAudience'
+  audienceResolved:
+    address: campaigns.audience-resolved
+    description: >-
+      Answer of ms-donors (queue `campaigns.commands`). COUNT: one message with the number. LAUNCH: one message per page
+      of at most 200 ids, and one page without ids when there is nobody. Pages can arrive twice or out of order.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      AudienceResolved:
+        $ref: '#/components/messages/AudienceResolved'
+  sendInvitation:
+    address: notifications.send-invitation
+    description: >-
+      Command to ms-notifications (queue `notifications.commands`): one invitation for one donor. ms-notifications
+      checks the consent COMMUNICATIONS and the opt-out just before sending, uses the channel of the donor with the
+      fallback by email, leaves the message in the inbox and adds the link to book and the way to stop receiving
+      invitations. Answer: `campaigns.invitation-outcome`. Invitations never publish
+      `notifications.notification.sent` nor `.failed`.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      SendInvitation:
+        $ref: '#/components/messages/SendInvitation'
+  invitationOutcome:
+    address: campaigns.invitation-outcome
+    description: Answer of ms-notifications (queue `campaigns.commands`), once per invitation, when its end is known.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      InvitationOutcome:
+        $ref: '#/components/messages/InvitationOutcome'
+  inventoryStockCritical:
+    address: inventory.stock.critical
+    description: >-
+      Contract of the payload in the AsyncAPI of its producer (ms-inventory). `bankId` is the `pointId` of the draft.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  analyticsShortagePredicted:
+    address: analytics.shortage.predicted
+    description: >-
+      Contract of the payload in the AsyncAPI of its producer (ms-analytics). The draft is for every point; with
+      `demo` true it is marked and never launched automatically.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  donorsConsentRevoked:
+    address: donors.consent.revoked
+    description: Contract of the payload in the AsyncAPI of its producer (ms-donors).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsAppointmentBooked:
+    address: appointments.appointment.booked
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsAppointmentCancelled:
+    address: appointments.appointment.cancelled
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+  appointmentsDonationRecorded:
+    address: appointments.donation.recorded
+    description: Contract of the payload in the AsyncAPI of its producer (ms-appointments).
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ConsumedEvent:
+        $ref: '#/components/messages/ConsumedEvent'
+operations:
+  publishCampaignLaunched:
+    action: send
+    summary: Publish CampaignLaunched (consumers ms-analytics, ms-traceability)
+    channel:
+      $ref: '#/channels/campaignLaunched'
+    messages:
+      - $ref: '#/channels/campaignLaunched/messages/CampaignLaunched'
+  publishCampaignClosed:
+    action: send
+    summary: Publish CampaignClosed (consumers ms-analytics, ms-traceability)
+    channel:
+      $ref: '#/channels/campaignClosed'
+    messages:
+      - $ref: '#/channels/campaignClosed/messages/CampaignClosed'
+  sendResolveAudience:
+    action: send
+    summary: Send the command donors.resolve-audience to ms-donors
+    channel:
+      $ref: '#/channels/resolveAudience'
+    messages:
+      - $ref: '#/channels/resolveAudience/messages/ResolveAudience'
+  receiveAudienceResolved:
+    action: receive
+    summary: Consume the command campaigns.audience-resolved of ms-donors (queue campaigns.commands)
+    channel:
+      $ref: '#/channels/audienceResolved'
+    messages:
+      - $ref: '#/channels/audienceResolved/messages/AudienceResolved'
+  sendSendInvitation:
+    action: send
+    summary: Send the command notifications.send-invitation to ms-notifications
+    channel:
+      $ref: '#/channels/sendInvitation'
+    messages:
+      - $ref: '#/channels/sendInvitation/messages/SendInvitation'
+  receiveInvitationOutcome:
+    action: receive
+    summary: Consume the command campaigns.invitation-outcome of ms-notifications (queue campaigns.commands)
+    channel:
+      $ref: '#/channels/invitationOutcome'
+    messages:
+      - $ref: '#/channels/invitationOutcome/messages/InvitationOutcome'
+  receiveInventoryStockCritical:
+    action: receive
+    summary: Follow inventory.stock.critical (queue campaigns.alerts)
+    channel:
+      $ref: '#/channels/inventoryStockCritical'
+    messages:
+      - $ref: '#/channels/inventoryStockCritical/messages/ConsumedEvent'
+  receiveAnalyticsShortagePredicted:
+    action: receive
+    summary: Follow analytics.shortage.predicted (queue campaigns.alerts)
+    channel:
+      $ref: '#/channels/analyticsShortagePredicted'
+    messages:
+      - $ref: '#/channels/analyticsShortagePredicted/messages/ConsumedEvent'
+  receiveDonorsConsentRevoked:
+    action: receive
+    summary: Follow donors.consent.revoked (queue campaigns.donors)
+    channel:
+      $ref: '#/channels/donorsConsentRevoked'
+    messages:
+      - $ref: '#/channels/donorsConsentRevoked/messages/ConsumedEvent'
+  receiveAppointmentsAppointmentBooked:
+    action: receive
+    summary: Follow appointments.appointment.booked (queue campaigns.appointments)
+    channel:
+      $ref: '#/channels/appointmentsAppointmentBooked'
+    messages:
+      - $ref: '#/channels/appointmentsAppointmentBooked/messages/ConsumedEvent'
+  receiveAppointmentsAppointmentCancelled:
+    action: receive
+    summary: Follow appointments.appointment.cancelled (queue campaigns.appointments)
+    channel:
+      $ref: '#/channels/appointmentsAppointmentCancelled'
+    messages:
+      - $ref: '#/channels/appointmentsAppointmentCancelled/messages/ConsumedEvent'
+  receiveAppointmentsDonationRecorded:
+    action: receive
+    summary: Follow appointments.donation.recorded (queue campaigns.appointments)
+    channel:
+      $ref: '#/channels/appointmentsDonationRecorded'
+    messages:
+      - $ref: '#/channels/appointmentsDonationRecorded/messages/ConsumedEvent'
+components:
+  messages:
+    ConsumedEvent:
+      name: ConsumedEvent
+      title: Event of another service
+      summary: Yawar envelope. Only the ids and the few values a campaign needs are read, and an unknown member is ignored.
+      contentType: application/json
+      payload:
+        type: object
+        required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, payload]
+        properties:
+          eventId:
+            type: string
+            format: uuid
+            description: The same event is handled once, however many times it arrives.
+          eventType:
+            type: string
+          aggregateId:
+            type: string
+          aggregateVersion:
+            type: integer
+            minimum: 0
+          occurredAt:
+            type: string
+            format: date-time
+          payload:
+            type: object
+      examples:
+        - name: stockCritical
+          payload:
+            eventId: 0b7f6c1e-5b0a-4a57-9f0e-2f4a6a1f0c11
+            eventType: inventory.stock.critical
+            aggregateId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d:O_NEG:RBC
+            aggregateVersion: 7
+            occurredAt: '2027-01-11T14:00:00Z'
+            payload:
+              bankId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+              bloodType: O_NEG
+              component: RBC
+              available: 2
+              minimum: 5
+    CampaignLaunched:
+      name: CampaignLaunched
+      title: Campaign launched
+      summary: A campaign is ACTIVE.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: campaigns.campaign.launched
+              producer:
+                const: ms-campaigns
+              payload:
+                $ref: '#/components/schemas/CampaignLaunched'
+      examples:
+        - name: launched
+          payload:
+            eventId: 5f0c2a1b-3d4e-4f5a-8b6c-7d8e9f0a1b2c
+            eventType: campaigns.campaign.launched
+            aggregateId: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+            aggregateVersion: 3
+            occurredAt: '2027-01-11T15:00:00Z'
+            schemaVersion: 1
+            correlationId: 8d1f0a2b-6c3d-4e5f-9a7b-0c1d2e3f4a5b
+            causationId: null
+            traceparent: null
+            producer: ms-campaigns
+            payload:
+              campaignId: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+              origin: STOCK_ALERT
+              demo: false
+              bloodType: O_NEG
+              pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+              templateId: URGENT_NEED
+              templateVersion: 1
+              launchedAt: '2027-01-11T15:00:00Z'
+              closesAt: '2027-01-25T15:00:00Z'
+    CampaignClosed:
+      name: CampaignClosed
+      title: Campaign closed
+      summary: A campaign is CLOSED, with its totals at that moment.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: campaigns.campaign.closed
+              producer:
+                const: ms-campaigns
+              payload:
+                $ref: '#/components/schemas/CampaignClosed'
+      examples:
+        - name: expired
+          payload:
+            eventId: 6a1d3b2c-4e5f-4a6b-9c7d-8e9f0a1b2c3d
+            eventType: campaigns.campaign.closed
+            aggregateId: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+            aggregateVersion: 5
+            occurredAt: '2027-01-25T15:00:10Z'
+            schemaVersion: 1
+            correlationId: 2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f
+            causationId: null
+            traceparent: null
+            producer: ms-campaigns
+            payload:
+              campaignId: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+              origin: STOCK_ALERT
+              demo: false
+              bloodType: O_NEG
+              pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+              launchedAt: '2027-01-11T15:00:00Z'
+              closedAt: '2027-01-25T15:00:10Z'
+              closeReason: EXPIRED
+              totals:
+                invited:
+                  value: 100
+                  masked: false
+                appointments:
+                  value: 12
+                  masked: false
+                donations:
+                  value: null
+                  masked: true
+    ResolveAudience:
+      name: ResolveAudience
+      title: Resolve audience
+      summary: Count or list the donors of one blood type who may be invited.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: donors.resolve-audience
+              producer:
+                const: ms-campaigns
+              payload:
+                $ref: '#/components/schemas/ResolveAudience'
+      examples:
+        - name: count
+          payload:
+            eventId: 7b2e4c3d-5f6a-4b7c-8d9e-0f1a2b3c4d5e
+            eventType: donors.resolve-audience
+            aggregateId: c0a1b2c3-d4e5-4f6a-8b7c-9d0e1f2a3b4c
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T14:00:00Z'
+            schemaVersion: 1
+            correlationId: 8d1f0a2b-6c3d-4e5f-9a7b-0c1d2e3f4a5b
+            causationId: null
+            traceparent: null
+            producer: ms-campaigns
+            payload:
+              audienceId: c0a1b2c3-d4e5-4f6a-8b7c-9d0e1f2a3b4c
+              mode: COUNT
+              bloodType: O_NEG
+              pointId: null
+    AudienceResolved:
+      name: AudienceResolved
+      title: Audience resolved
+      summary: The number of donors and, at the launch, one page of their ids. Never the blood type.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: campaigns.audience-resolved
+              producer:
+                const: ms-donors
+              payload:
+                $ref: '#/components/schemas/AudienceResolved'
+      examples:
+        - name: count
+          payload:
+            eventId: 8c3f5d4e-6a7b-4c8d-9e0f-1a2b3c4d5e6f
+            eventType: campaigns.audience-resolved
+            aggregateId: c0a1b2c3-d4e5-4f6a-8b7c-9d0e1f2a3b4c
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T14:00:03Z'
+            schemaVersion: 1
+            correlationId: 1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b
+            causationId: null
+            traceparent: null
+            producer: ms-donors
+            payload:
+              audienceId: c0a1b2c3-d4e5-4f6a-8b7c-9d0e1f2a3b4c
+              mode: COUNT
+              total: 42
+        - name: launchPage
+          payload:
+            eventId: 9d4a6e5f-7b8c-4d9e-8f0a-2b3c4d5e6f7a
+            eventType: campaigns.audience-resolved
+            aggregateId: d1b2c3d4-e5f6-4a7b-9c8d-0e1f2a3b4c5d
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T15:00:02Z'
+            schemaVersion: 1
+            correlationId: 3a4b5c6d-7e8f-4a9b-8c0d-1e2f3a4b5c6d
+            causationId: null
+            traceparent: null
+            producer: ms-donors
+            payload:
+              audienceId: d1b2c3d4-e5f6-4a7b-9c8d-0e1f2a3b4c5d
+              mode: LAUNCH
+              total: 2
+              page: 0
+              pages: 1
+              donorIds:
+                - 7d2f1c34-2b1e-4a7e-8e58-0d6b1f3f9a10
+                - 5d2b8a10-7c1e-4b7e-a5a7-2f6f0a9c3e44
+    SendInvitation:
+      name: SendInvitation
+      title: Send invitation
+      summary: One invitation for one donor. No campaign, no blood type.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: notifications.send-invitation
+              producer:
+                const: ms-campaigns
+              payload:
+                $ref: '#/components/schemas/SendInvitation'
+      examples:
+        - name: invitation
+          payload:
+            eventId: 0e5b7f6a-8c9d-4e0f-9a1b-3c4d5e6f7a8b
+            eventType: notifications.send-invitation
+            aggregateId: e2c3d4e5-f6a7-4b8c-8d9e-1f2a3b4c5d6e
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T15:00:05Z'
+            schemaVersion: 1
+            correlationId: 4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e
+            causationId: null
+            traceparent: null
+            producer: ms-campaigns
+            payload:
+              invitationId: e2c3d4e5-f6a7-4b8c-8d9e-1f2a3b4c5d6e
+              donorId: 7d2f1c34-2b1e-4a7e-8e58-0d6b1f3f9a10
+              subject: Tu donación puede ayudar esta semana
+              body: >-
+                Hola. En este momento necesitamos más donantes de sangre. Si puedes donar, reserva tu cita en el punto
+                de donación que prefieras. Gracias por ser parte de Yawar.
+    InvitationOutcome:
+      name: InvitationOutcome
+      title: Invitation outcome
+      summary: How one invitation ended. No donor.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: campaigns.invitation-outcome
+              producer:
+                const: ms-notifications
+              payload:
+                $ref: '#/components/schemas/InvitationOutcome'
+      examples:
+        - name: sent
+          payload:
+            eventId: 1f6c8a7b-9d0e-4f1a-8b2c-4d5e6f7a8b9c
+            eventType: campaigns.invitation-outcome
+            aggregateId: e2c3d4e5-f6a7-4b8c-8d9e-1f2a3b4c5d6e
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T15:00:09Z'
+            schemaVersion: 1
+            correlationId: 4b5c6d7e-8f9a-4b0c-9d1e-2f3a4b5c6d7e
+            causationId: 0e5b7f6a-8c9d-4e0f-9a1b-3c4d5e6f7a8b
+            traceparent: null
+            producer: ms-notifications
+            payload:
+              invitationId: e2c3d4e5-f6a7-4b8c-8d9e-1f2a3b4c5d6e
+              outcome: SENT
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Unique id; consumers deduplicate with it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the message.
+        aggregateId:
+          type: string
+          description: >-
+            Id of the campaign in the events; `audienceId` in the audience commands; `invitationId` in the invitation
+            commands.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: >-
+            Version of the campaign in the events. In `campaigns.audience-resolved`, the page number plus 1. In the other
+            commands, 1.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: >-
+            Id of the originating request, kept across services. A message with a `donorId`, and the answer to it, has
+            one of its own (see the privacy rule).
+        causationId:
+          type: [string, 'null']
+          description: Id of the message or request that caused this one; null in a message with a `donorId`.
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service; each message below fixes it.
+        payload:
+          type: object
+    BloodType:
+      type: string
+      description: ABO group and Rh factor a campaign asks for. Never next to a donor.
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    CampaignOrigin:
+      type: string
+      description: MANUAL, STOCK_ALERT or SHORTAGE_FORECAST. New values may be added.
+    Total:
+      type: object
+      description: >-
+        A number of people. A number between 1 and 4 is never published, because it could point at one person: then
+        `value` is null and `masked` true ("fewer than 5").
+      additionalProperties: false
+      required: [value, masked]
+      properties:
+        value:
+          type: [integer, 'null']
+          minimum: 0
+        masked:
+          type: boolean
+    CampaignLaunched:
+      type: object
+      description: Payload of campaigns.campaign.launched.
+      additionalProperties: false
+      required: [campaignId, origin, demo, bloodType, pointId, templateId, templateVersion, launchedAt, closesAt]
+      properties:
+        campaignId:
+          type: string
+          format: uuid
+        origin:
+          $ref: '#/components/schemas/CampaignOrigin'
+        demo:
+          type: boolean
+          description: The campaign was born from fictitious data.
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        pointId:
+          type: [string, 'null']
+          format: uuid
+          description: Donation point; null means every point.
+        templateId:
+          type: string
+        templateVersion:
+          type: integer
+          minimum: 1
+        launchedAt:
+          type: string
+          format: date-time
+        closesAt:
+          type: string
+          format: date-time
+          description: When it closes by itself.
+    CampaignClosed:
+      type: object
+      description: Payload of campaigns.campaign.closed.
+      additionalProperties: false
+      required: [campaignId, origin, demo, bloodType, pointId, launchedAt, closedAt, closeReason, totals]
+      properties:
+        campaignId:
+          type: string
+          format: uuid
+        origin:
+          $ref: '#/components/schemas/CampaignOrigin'
+        demo:
+          type: boolean
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        pointId:
+          type: [string, 'null']
+          format: uuid
+        launchedAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+        closeReason:
+          type: string
+          description: MANUAL, EXPIRED or NO_RECIPIENTS. New values may be added.
+        totals:
+          type: object
+          description: >-
+            The totals at the close. Donations recorded later are counted by the service but not published again.
+          additionalProperties: false
+          required: [invited, appointments, donations]
+          properties:
+            invited:
+              $ref: '#/components/schemas/Total'
+            appointments:
+              $ref: '#/components/schemas/Total'
+            donations:
+              $ref: '#/components/schemas/Total'
+    ResolveAudience:
+      type: object
+      description: >-
+        Payload of the command donors.resolve-audience. ms-donors selects the donors with that blood type who can donate
+        now (`eligible`), with the consent COMMUNICATIONS in force, not anonymized, and whose preferred point is
+        `pointId` (any when null). A payload that does not fit is dead-lettered at once.
+      additionalProperties: false
+      required: [audienceId, mode, bloodType, pointId]
+      properties:
+        audienceId:
+          type: string
+          format: uuid
+          description: Random, one per question; the answer repeats it. Only ms-campaigns knows which campaign it is.
+        mode:
+          type: string
+          enum: [COUNT, LAUNCH]
+          description: 'COUNT: only the number. LAUNCH: the number and the ids, in pages.'
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        pointId:
+          type: [string, 'null']
+          format: uuid
+    AudienceResolved:
+      type: object
+      description: >-
+        Payload of the command campaigns.audience-resolved. COUNT carries `audienceId`, `mode` and `total` only. LAUNCH
+        also carries `page`, `pages` and `donorIds`; every page repeats the same `total` and `pages`.
+      additionalProperties: false
+      required: [audienceId, mode, total]
+      properties:
+        audienceId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [COUNT, LAUNCH]
+        total:
+          type: integer
+          minimum: 0
+          description: Donors selected.
+        page:
+          type: integer
+          minimum: 0
+          description: LAUNCH only. Page number, from 0.
+        pages:
+          type: integer
+          minimum: 1
+          description: LAUNCH only. Number of pages; 1 when there is nobody (one page without ids).
+        donorIds:
+          type: array
+          description: LAUNCH only. Pseudonymous ids of ms-donors, 200 at most, each donor in one page only.
+          maxItems: 200
+          items:
+            type: string
+            format: uuid
+    SendInvitation:
+      type: object
+      description: >-
+        Payload of the command notifications.send-invitation. `subject` and `body` are the fixed text of a template of
+        ms-campaigns: no blood type, no clinical data.
+      additionalProperties: false
+      required: [invitationId, donorId, subject, body]
+      properties:
+        invitationId:
+          type: string
+          format: uuid
+          description: Random, one per invitation; the outcome repeats it. Only ms-campaigns knows which campaign it is.
+        donorId:
+          type: string
+          format: uuid
+          description: Pseudonymous id of ms-donors.
+        subject:
+          type: string
+          maxLength: 120
+        body:
+          type: string
+          maxLength: 1000
+    InvitationOutcome:
+      type: object
+      description: Payload of the command campaigns.invitation-outcome.
+      additionalProperties: false
+      required: [invitationId, outcome]
+      properties:
+        invitationId:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [SENT, FAILED, SKIPPED_CONSENT, SKIPPED_OPT_OUT]
+          description: >-
+            SENT: Telegram or the mail server accepted it. FAILED: the attempts ran out, or there is no address.
+            SKIPPED_CONSENT: the donor has no consent COMMUNICATIONS in force, or is not known. SKIPPED_OPT_OUT: the
+            donor chose not to receive invitations. Only SENT counts as invited and starts the 30 days without another
+            invitation.

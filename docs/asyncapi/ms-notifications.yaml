@@ -41,7 +41,9 @@ info:
     message that left the app ended. Identifiers, channel and template only: never the address, the chat or the text.
 
     It follows the events of the other services in three queues, each with its retry queue and its dead letter queue. The
-    command `notifications.send` of `yawar.commands` is reserved for the campaigns of ms-campaigns and does not exist yet.
+    command `notifications.send-invitation` of `yawar.commands` (queue `notifications.commands`) and its answer
+    `campaigns.invitation-outcome` belong to the campaigns of ms-campaigns: their contract is in
+    `docs/asyncapi/ms-campaigns.yaml`, and they do not exist in this service yet.
 servers:
   rabbitmq:
     host: rabbitmq:5672
