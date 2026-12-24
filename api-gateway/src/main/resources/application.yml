@@ -95,6 +95,18 @@ spring:
                     name: ms-traceability
                     fallbackUri: forward:/fallback/ms-traceability
                     statusCodes: 502,503,504
+            # ms-notifications (YAW-392): inbox, channels of the donor and delivery log, path unchanged like the other
+            # services. Own circuit; the default bulkhead. The fallback is a plain 503.
+            - id: ms-notifications
+              uri: lb://ms-notifications
+              predicates:
+                - Path=/api/v1/notifications,/api/v1/notifications/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-notifications
+                    fallbackUri: forward:/fallback/ms-notifications
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain

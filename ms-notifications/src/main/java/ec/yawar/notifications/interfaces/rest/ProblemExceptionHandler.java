@@ -39,6 +39,13 @@ class ProblemExceptionHandler {
                 "Envía en If-Match la versión que estás editando."));
     }
 
+    static ErrorResponseException invertedDates() {
+        ProblemDetail problem = invalidRequest(List.of("from", "to"));
+        problem.setDetail("La fecha final no puede ser anterior a la inicial.");
+        problem.setProperty("code", "date-range-inverted");
+        return refusal(problem);
+    }
+
     @ExceptionHandler(RefusedException.class)
     ResponseEntity<ProblemDetail> refused(RefusedException e) {
         ProblemDetail problem = switch (e.refusal()) {
