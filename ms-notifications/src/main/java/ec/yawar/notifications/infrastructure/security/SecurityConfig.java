@@ -16,6 +16,9 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
 
+    private static final String[] READERS = {"donor", "recruitment", "logistics", "hospital", "administrator",
+        "auditor"};
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         JwtAuthenticationConverter jwtConverter = new JwtAuthenticationConverter();
@@ -31,6 +34,10 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/v1/notifications/settings").hasRole("donor")
                         .requestMatchers(HttpMethod.POST, "/api/v1/notifications/telegram-links").hasRole("donor")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/notifications/telegram-link").hasRole("donor")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/notifications", "/api/v1/notifications/unread-count")
+                        .hasAnyRole(READERS)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/notifications/*/read",
+                                "/api/v1/notifications/read-all").hasAnyRole(READERS)
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.

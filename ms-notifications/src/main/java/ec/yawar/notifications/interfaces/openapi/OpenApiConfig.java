@@ -6,6 +6,13 @@ import io.swagger.v3.oas.annotations.info.Info;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import io.swagger.v3.oas.annotations.servers.Server;
+import io.swagger.v3.oas.models.media.Schema;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
@@ -29,4 +36,34 @@ import org.springframework.context.annotation.Configuration;
 @SecurityScheme(name = "keycloak", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT",
         description = "Keycloak access token (Authorization Code + PKCE), audience yawar-api")
 class OpenApiConfig {
+
+    /**
+     * OpenAPI 3.1 has no {@code nullable}: a member that can be null is typed {@code [string, 'null']}. When such a
+     * member also lists its values, the list must hold null as well, or a validator (and a generated client) refuses
+     * the null the service really sends. The annotations cannot say it, so it is added here for every schema.
+     */
+    @Bean
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    OpenApiCustomizer nullInNullableEnums() {
+        return openApi -> {
+            if (openApi.getComponents() == null || openApi.getComponents().getSchemas() == null) {
+                return;
+            }
+            for (Schema schema : openApi.getComponents().getSchemas().values()) {
+                Map<String, Schema> properties = schema.getProperties();
+                if (properties == null) {
+                    continue;
+                }
+                for (Schema property : properties.values()) {
+                    Set<String> types = property.getTypes();
+                    List values = property.getEnum();
+                    if (types != null && types.contains("null") && values != null && !values.contains(null)) {
+                        List withNull = new ArrayList(values);
+                        withNull.add(null);
+                        property.setEnum(withNull);
+                    }
+                }
+            }
+        };
+    }
 }

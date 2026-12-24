@@ -5,7 +5,10 @@ import java.time.Duration;
 /** A use case says no. The REST adapter gives each reason its status and its text. */
 public class RefusedException extends RuntimeException {
 
-    public enum Refusal { DONOR_NOT_READY, STALE_SETTINGS, TELEGRAM_NOT_LINKED, TELEGRAM_NOT_AVAILABLE, TELEGRAM_LINK_LIMIT }
+    public enum Refusal {
+        DONOR_NOT_READY, STALE_SETTINGS, TELEGRAM_NOT_LINKED, TELEGRAM_NOT_AVAILABLE, TELEGRAM_LINK_LIMIT,
+        NOTIFICATION_NOT_FOUND, HOSPITAL_SITE_MISSING, HOSPITAL_SITE_INVALID
+    }
 
     private final transient Refusal refusal;
     private final transient Duration retryAfter;
