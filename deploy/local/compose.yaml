@@ -642,6 +642,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis}
       NOTIFICATIONS_SMTP_HOST: mailpit
       NOTIFICATIONS_SMTP_PORT: "1025"
+      # As in ms-donors: a default for an .env created before this service. It only encrypts local data.
+      NOTIFICATIONS_CONTACT_KEY: ${NOTIFICATIONS_CONTACT_KEY:-change-me-notifications-contact-key-local}
       NOTIFICATIONS_TELEGRAM_BOT_TOKEN: ${NOTIFICATIONS_TELEGRAM_BOT_TOKEN:-}
       NOTIFICATIONS_TELEGRAM_BOT_NAME: ${NOTIFICATIONS_TELEGRAM_BOT_NAME:-}
       # The token's iss is what the browser sees (localhost); the keys come from the container network.

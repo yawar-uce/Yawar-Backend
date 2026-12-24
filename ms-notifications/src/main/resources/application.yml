@@ -142,3 +142,9 @@ springdoc:
 info:
   yawar:
     environment: ${YAWAR_ENV:dev}
+
+yawar:
+  notifications:
+    contact:
+      # Key of the addresses and chats at rest, 32 characters or more. Without it the service does not start.
+      key: ${NOTIFICATIONS_CONTACT_KEY:}
