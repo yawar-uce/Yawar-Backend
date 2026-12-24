@@ -123,7 +123,7 @@ for name in traceability notifications; do
   expect "enabled: the Job creates ${name}_db" "$(manifest Job "$name-db-1")" \
     "{ name: ${name^^}_DB_NAME, value: \"${name}_db\" }"
   if [ "$name" = notifications ]; then
-    expect "enabled: the links of $s are of the environment" "$(manifest Deployment "$s")" "https://yawar.example"
+    expect "enabled: the links of $s are of the environment" "$(manifest Deployment "$s")" 'value: "https://yawar.example"'
     if manifest Deployment "$s" | grep -qE "BOT_TOKEN|CONTACT_KEY|SMTP_PASSWORD"; then
       echo "FAIL the secrets of $s are in its Deployment"; failures=$((failures + 1))
     else

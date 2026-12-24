@@ -4,7 +4,7 @@
 # every install and upgrade (idempotent) and before the Deployments; its ConfigMap is a hook too, created first.
 # Reads: Secret rds-master (username, password: refreshed on the node from Secrets Manager by node-lib.sh),
 # postgres-secrets (donors and keycloak), postgres-services (appointments and n8n, optional), ms-inventory-secrets
-# ms-distribution-secrets and ms-traceability-secrets (optional).
+# ms-distribution-secrets ms-traceability-secrets and ms-notifications-secrets (optional).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -83,6 +83,13 @@ spec:
             - name: TRACEABILITY_DB_{{ $field }}
               valueFrom:
                 secretKeyRef: { name: ms-traceability-secrets, key: TRACEABILITY_DB_{{ $field }}, optional: true }
+            {{- end }}
+            # ms-notifications: database, role and password from its own Secret; skipped while the Secret does not exist.
+            - { name: NOTIFICATIONS_DB_NAME, value: {{ .Values.global.database.names.notifications | quote }} }
+            {{- range $field := list "USER" "PASSWORD" }}
+            - name: NOTIFICATIONS_DB_{{ $field }}
+              valueFrom:
+                secretKeyRef: { name: ms-notifications-secrets, key: NOTIFICATIONS_DB_{{ $field }}, optional: true }
             {{- end }}
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault }, readOnlyRootFilesystem: true }
           resources:

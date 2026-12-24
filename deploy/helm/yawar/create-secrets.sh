@@ -13,6 +13,8 @@
 #                          cluster generates one once. A value different from the cluster's stops the script.
 #        DONORS_KEYCLOAK_CLIENT_SECRET   secret of the Keycloak client ms-donors (GitHub secret of the environment),
 #                          letters and digits; without it (kind) the cluster's is kept or one is generated.
+#        NOTIFICATIONS_TELEGRAM_BOT_TOKEN, NOTIFICATIONS_TELEGRAM_BOT_NAME   bot of ms-notifications (not the one of n8n);
+#                          without them the cluster's is kept, and without any the donors only get email.
 #        N8N_ADMIN_EMAIL   who n8n notifies, stored in n8n-smtp (default: SMTP_USER)
 #        N8N_OWNER_EMAIL, N8N_OWNER_PASSWORD   login of n8n: stored in n8n-secrets, also when it exists (its encryption
 #                          key and broker password are kept). Without them: admin@yawar.lab and a random password, once.
@@ -75,6 +77,7 @@ n8n_db=$(keep postgres-services N8N_DB_PASSWORD "$(random)")
 inventory_db=$(keep ms-inventory-secrets INVENTORY_DB_PASSWORD "$(random)")
 distribution_db=$(keep ms-distribution-secrets DISTRIBUTION_DB_PASSWORD "$(random)")
 traceability_db=$(keep ms-traceability-secrets TRACEABILITY_DB_PASSWORD "$(random)")
+notifications_db=$(keep ms-notifications-secrets NOTIFICATIONS_DB_PASSWORD "$(random)")
 rabbit=$(keep rabbitmq-secrets RABBITMQ_DEFAULT_PASS "$(random)")
 redis=$(keep redis-secrets REDIS_PASSWORD "$(random)")
 config=$(keep config-server-secrets CONFIG_SERVER_PASSWORD "$(random)")
@@ -202,3 +205,22 @@ else
     fi
   done
 fi
+
+# ms-notifications (YAW-392). The key encrypts the contacts and must never change: they could not be read any more. The bot
+# can be added or replaced. Only production writes to real mailboxes; qa keeps the in-cluster Mailpit.
+contact_key=$(keep ms-notifications-secrets NOTIFICATIONS_CONTACT_KEY "$(random)$(random)")
+bot_token=${NOTIFICATIONS_TELEGRAM_BOT_TOKEN:-$(keep ms-notifications-secrets NOTIFICATIONS_TELEGRAM_BOT_TOKEN "")}
+bot_name=${NOTIFICATIONS_TELEGRAM_BOT_NAME:-$(keep ms-notifications-secrets NOTIFICATIONS_TELEGRAM_BOT_NAME "")}
+mail=(NOTIFICATIONS_SMTP_HOST mailpit NOTIFICATIONS_SMTP_PORT 1025)
+if [ "$env" = production ]; then
+  mail=(NOTIFICATIONS_SMTP_HOST "$(keep keycloak-smtp KC_SMTP_HOST "")" NOTIFICATIONS_SMTP_PORT "$(keep keycloak-smtp KC_SMTP_PORT "")"
+    NOTIFICATIONS_SMTP_USER "$(keep keycloak-smtp KC_SMTP_USER "")"
+    NOTIFICATIONS_SMTP_PASSWORD "$(keep keycloak-smtp KC_SMTP_PASSWORD "")"
+    NOTIFICATIONS_SMTP_AUTH true NOTIFICATIONS_SMTP_STARTTLS true
+    NOTIFICATIONS_MAIL_FROM "Yawar <$(keep keycloak-smtp KC_SMTP_FROM "")>")
+fi
+upsert ms-notifications-secrets NOTIFICATIONS_DB_USER notifications_app NOTIFICATIONS_DB_PASSWORD "$notifications_db" \
+  NOTIFICATIONS_CONTACT_KEY "$contact_key" NOTIFICATIONS_TELEGRAM_BOT_TOKEN "$bot_token" \
+  NOTIFICATIONS_TELEGRAM_BOT_NAME "$bot_name" "${mail[@]}" REDIS_PASSWORD "$redis" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"

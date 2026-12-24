@@ -23,7 +23,7 @@ global:
     sslMode: ""           # sslmode of JDBC and libpq; "require" for RDS (rds.force_ssl=1); "" = driver default
     # Names of the databases the chart builds URLs for (the same value feeds the RDS bootstrap Job). Keycloak's name is
     # not here: its pod and the Job both read KEYCLOAK_DB_NAME of the Secret postgres-secrets.
-    names: { donors: donors_db, appointments: appointments_db, inventory: inventory_db, distribution: distribution_db, traceability: traceability_db, n8n: n8n }
+    names: { donors: donors_db, appointments: appointments_db, inventory: inventory_db, distribution: distribution_db, traceability: traceability_db, notifications: notifications_db, n8n: n8n }
     # PostgreSQL major version of the server in RDS mode: the same number as engine_major_version of the Terraform module
     # rds (node-deploy.sh sets it from the output). The RDS Job and make db-backup / db-restore use postgres:<this>-alpine,
     # so psql and pg_dump are never older than the server. The in-cluster StatefulSet keeps using postgres.image.
@@ -244,6 +244,43 @@ ms-traceability:
   # TRACEABILITY_DB_USER / _PASSWORD, RABBITMQ_*, CONFIG_SERVER_* and EUREKA_* (create-secrets.sh). The database Jobs
   # (traceability-db in the cluster, rds-bootstrap on RDS) read the login from this same Secret, so they cannot disagree.
   envFromSecret: ms-traceability-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
+ms-notifications:
+  enabled: false                          # no environment runs it yet: its node needs Terraform first (README.md)
+  image: { repository: yawar/ms-notifications }
+  containerPort: 8086
+  service: { port: 8086 }                 # reached only through the API Gateway
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    # The datasource is built from its parts, the same in the cluster and on RDS: only global.database changes
+    # (values-rds.yaml sets the endpoint and sslMode require). No URL and no login in the values.
+    NOTIFICATIONS_DB_HOST: "{{ .Values.global.database.host }}"
+    NOTIFICATIONS_DB_PORT: "{{ .Values.global.database.port }}"
+    NOTIFICATIONS_DB_NAME: "{{ .Values.global.database.names.notifications }}"
+    NOTIFICATIONS_DB_SSLMODE: '{{ .Values.global.database.sslMode | default "prefer" }}'
+    NOTIFICATIONS_DB_POOL_SIZE: "8"         # per replica; a small RDS instance allows about 80 connections in all
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    REDIS_HOST: redis                      # send rate, pauses and link attempts; nothing is lost without it
+    NOTIFICATIONS_WEB_URL: '{{ .Values.global.publicUrl }}'
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # NOTIFICATIONS_DB_USER / _PASSWORD, the contact key, the bot, the mail account (Mailpit in qa), REDIS_PASSWORD,
+  # RABBITMQ_*, CONFIG_SERVER_* and EUREKA_* (create-secrets.sh). The database Jobs
+  # (notifications-db in the cluster, rds-bootstrap on RDS) read the login from this same Secret, so they cannot disagree.
+  envFromSecret: ms-notifications-secrets
   resources:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
