@@ -55,7 +55,7 @@ public abstract class AbstractNotificationsIT {
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:8.2-alpine").withExposedPorts(6379);
 
     /** Takes every email of the tests; its API says what arrived. No message leaves this machine. */
-    static final GenericContainer<?> MAILPIT = new GenericContainer<>("axllent/mailpit:v1.34.0")
+    protected static final GenericContainer<?> MAILPIT = new GenericContainer<>("axllent/mailpit:v1.34.0")
             .withExposedPorts(1025, 8025);
 
     protected static final FakeTelegram TELEGRAM = new FakeTelegram();

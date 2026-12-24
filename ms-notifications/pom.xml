@@ -23,6 +23,7 @@
         <tomcat.version>11.0.29</tomcat.version>
         <spring-cloud.version>2025.1.5</spring-cloud.version>
         <resilience4j.version>2.4.0</resilience4j.version>
+        <json-schema-validator.version>3.0.9</json-schema-validator.version>
         <springdoc.version>3.2.1</springdoc.version>
         <archunit.version>1.5.1</archunit.version>
         <jacoco.version>0.8.16</jacoco.version>
@@ -132,6 +133,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+        <!-- 3.x is built on Jackson 3, like Spring Boot 4: the events are checked against docs/asyncapi -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>${json-schema-validator.version}</version>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
