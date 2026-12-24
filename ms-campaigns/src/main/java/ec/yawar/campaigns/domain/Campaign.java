@@ -70,9 +70,10 @@ public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, bo
 
     /**
      * @param currentTemplate the text as it is today: the version that goes out is the one of the launch
+     * @param launchRequestId the question the launch asks ms-donors (who to invite); its pages find the campaign by it
      * @throws CampaignWithoutRecipientsException the number is zero
      */
-    public Campaign launch(CampaignTemplate currentTemplate, Instant now) {
+    public Campaign launch(CampaignTemplate currentTemplate, UUID launchRequestId, Instant now) {
         if (status != CampaignStatus.READY) {
             throw new InvalidCampaignTransitionException(status, CampaignStatus.ACTIVE);
         }
@@ -80,13 +81,9 @@ public record Campaign(UUID id, CampaignStatus status, CampaignOrigin origin, bo
             throw new CampaignWithoutRecipientsException();
         }
         return new Campaign(id, CampaignStatus.ACTIVE, origin, demo, bloodType, pointId, templateId,
-                currentTemplate.version(), durationDays, forecastWeek, audience, createdAt, now,
+                currentTemplate.version(), durationDays, forecastWeek,
+                new Audience(Audience.Status.COUNTED, audience.total(), audience.countedAt(), launchRequestId), createdAt, now,
                 now.plus(Duration.ofDays(durationDays)), null, null, null, version + 1);
-    }
-
-    /** The launch that also keeps the question it asks ms-donors. */
-    public Campaign launch(CampaignTemplate currentTemplate, UUID launchRequestId, Instant now) {
-        return launch(currentTemplate, now);
     }
 
     public Campaign cancel(Instant now) {
