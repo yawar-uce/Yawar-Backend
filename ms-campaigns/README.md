@@ -1,0 +1,53 @@
+# ms-campaigns
+
+Donation campaigns for a blood type that is running short (YAW-DOC-07 §7.3.7, EP-06): a stock alert or a shortage
+forecast opens a draft, the staff of recruitment reviews and launches it, the donors who allowed communications get
+one invitation, and the campaign counts the appointments and donations that followed.
+
+- Port **8088**, package `ec.yawar.campaigns`, hexagonal layout (`domain`, `application`, `infrastructure`,
+  `interfaces`) checked by `ArchitectureTest`.
+- Database: **MongoDB** `campaigns_db`, a replica set (transactions), through
+  [`yawar-platform-mongo`](../yawar-platform-mongo): outbox, relay, idempotent inbox. No JDBC on the classpath
+  (`NoJdbcTest`).
+- It talks to the other services through RabbitMQ only (C-02). Contracts: `docs/openapi/ms-campaigns.yaml` and
+  `docs/asyncapi/ms-campaigns.yaml`.
+- Security: resource server for Keycloak tokens (audience `yawar-api`). The probes, `/info` and `/v3/api-docs` are
+  public; every other path is denied until it has its own rule.
+
+## Configuration
+
+Everything comes from the environment; nothing in `application.yml` is a credential.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAMPAIGNS_PORT` | `8088` | HTTP port |
+| `CAMPAIGNS_DB_URI` | built from the parts below | the whole MongoDB connection string (what the chart sets) |
+| `CAMPAIGNS_DB_HOST`, `CAMPAIGNS_DB_PORT`, `CAMPAIGNS_DB_NAME`, `CAMPAIGNS_DB_USER` | `localhost`, `27017`, `campaigns_db`, `campaigns_app` | parts of the connection string |
+| `CAMPAIGNS_DB_PASSWORD` | none: required | password of the account; letters, digits and `- . _ ~` only (it goes inside the string) |
+| `CAMPAIGNS_DB_OPTIONS` | `directConnection=true`, timeouts of 2 s and 5 s, 20 connections | options of the connection string |
+| `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
+
+`yawar-config` has no file for this service: its values are here, and `application*.yml` of that repository still
+applies.
+
+## Local
+
+```bash
+make up PROFILE=campaigns        # MongoDB, RabbitMQ, config-server, discovery-service and ms-campaigns
+curl http://localhost:8088/health/ready
+```
+
+MongoDB runs in its own container (`mongo:8.0.40`, 512 MB, WiredTiger cache 0.25 GB) as a replica set of one node
+with access control. Its entrypoint (`deploy/local/mongodb/`) refuses an empty password, initiates the replica set
+and creates the account `campaigns_app`, which can only read and write `campaigns_db`. An `.env` written before this
+service needs two new lines, `MONGO_ADMIN_PASSWORD` and `CAMPAIGNS_DB_PASSWORD` (see `.env.example`); without them
+the other profiles work as before and MongoDB refuses to start.
+
+## Tests
+
+```bash
+./mvnw -B -pl ms-campaigns -am verify      # unit + integration (Docker: MongoDB 8.0 and RabbitMQ 4.2) + coverage gate
+.github/scripts/test-local-stack.sh        # the compose profile and the MongoDB entrypoint, without starting anything
+```
+
+Time is a test clock (`AbstractCampaignsIT`); no test waits for a date to come.
