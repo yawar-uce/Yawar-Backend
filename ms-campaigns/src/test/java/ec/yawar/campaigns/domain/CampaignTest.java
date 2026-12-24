@@ -22,6 +22,7 @@ class CampaignTest {
     private static final UUID ID = UUID.randomUUID();
     private static final UUID POINT = UUID.randomUUID();
     private static final UUID QUESTION = UUID.randomUUID();
+    private static final UUID LAUNCH_QUESTION = UUID.randomUUID();
 
     // --- birth ---------------------------------------------------------------------------------------------------
 
@@ -173,7 +174,7 @@ class CampaignTest {
         Instant launch = NOW.plus(Duration.ofHours(1));
         CampaignTemplate newer = new CampaignTemplate("URGENT_NEED", 4, "Necesidad urgente", "Asunto", "Cuerpo");
 
-        Campaign active = ready(42).launch(newer, launch);
+        Campaign active = ready(42).launch(newer, LAUNCH_QUESTION, launch);
 
         assertThat(active.status()).isEqualTo(CampaignStatus.ACTIVE);
         assertThat(active.launchedAt()).isEqualTo(launch);
@@ -181,26 +182,31 @@ class CampaignTest {
         // The text that goes out is the one of the launch.
         assertThat(active.templateVersion()).isEqualTo(4);
         assertThat(active.version()).isEqualTo(3);
-        assertThat(active.audience()).isEqualTo(Audience.counted(42, NOW));
+        // The number it was counted with, and the question the launch asks: who they are.
+        assertThat(active.audience())
+                .isEqualTo(new Audience(Audience.Status.COUNTED, 42, NOW, LAUNCH_QUESTION));
+        // The answer to the count, late, and a number sent to the question of the launch change nothing.
+        assertThat(active.counted(QUESTION, 7, launch)).isSameAs(active);
+        assertThat(active.counted(LAUNCH_QUESTION, 7, launch)).isSameAs(active);
     }
 
     @Test
     void aDraftCannotBeLaunched() {
-        assertTransitionRefused(() -> draft().launch(TEMPLATE, NOW), CampaignStatus.DRAFT, CampaignStatus.ACTIVE);
+        assertTransitionRefused(() -> draft().launch(TEMPLATE, LAUNCH_QUESTION, NOW), CampaignStatus.DRAFT, CampaignStatus.ACTIVE);
     }
 
     @Test
     void aCampaignIsLaunchedOnce() {
-        assertTransitionRefused(() -> active().launch(TEMPLATE, NOW), CampaignStatus.ACTIVE, CampaignStatus.ACTIVE);
-        assertTransitionRefused(() -> active().close(CloseReason.MANUAL, NOW).launch(TEMPLATE, NOW),
+        assertTransitionRefused(() -> active().launch(TEMPLATE, LAUNCH_QUESTION, NOW), CampaignStatus.ACTIVE, CampaignStatus.ACTIVE);
+        assertTransitionRefused(() -> active().close(CloseReason.MANUAL, NOW).launch(TEMPLATE, LAUNCH_QUESTION, NOW),
                 CampaignStatus.CLOSED, CampaignStatus.ACTIVE);
-        assertTransitionRefused(() -> ready(42).cancel(NOW).launch(TEMPLATE, NOW),
+        assertTransitionRefused(() -> ready(42).cancel(NOW).launch(TEMPLATE, LAUNCH_QUESTION, NOW),
                 CampaignStatus.CANCELLED, CampaignStatus.ACTIVE);
     }
 
     @Test
     void withNobodyToInviteItCannotBeLaunched() {
-        assertThatThrownBy(() -> ready(0).launch(TEMPLATE, NOW))
+        assertThatThrownBy(() -> ready(0).launch(TEMPLATE, LAUNCH_QUESTION, NOW))
                 .isInstanceOf(CampaignWithoutRecipientsException.class);
     }
 
@@ -299,7 +305,7 @@ class CampaignTest {
     }
 
     private static Campaign active() {
-        return ready(42).launch(TEMPLATE, NOW);
+        return ready(42).launch(TEMPLATE, LAUNCH_QUESTION, NOW);
     }
 
     private static void assertTransitionRefused(org.assertj.core.api.ThrowableAssert.ThrowingCallable change,
