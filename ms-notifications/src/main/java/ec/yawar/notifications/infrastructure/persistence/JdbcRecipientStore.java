@@ -4,6 +4,7 @@ import ec.yawar.notifications.application.recipient.RecipientStore;
 import ec.yawar.notifications.domain.recipient.Recipient;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -25,6 +26,18 @@ class JdbcRecipientStore implements RecipientStore {
         insertIfAbsent(Recipient.unknown(donorId));
         return jdbc.sql("SELECT * FROM recipient WHERE donor_id = :donor FOR UPDATE").param("donor", donorId)
                 .query(JdbcRecipientStore::recipient).single();
+    }
+
+    @Override
+    public Optional<Recipient> findByUser(String userId) {
+        return jdbc.sql("SELECT * FROM recipient WHERE user_id = :user").param("user", userId)
+                .query(JdbcRecipientStore::recipient).optional();
+    }
+
+    @Override
+    public Optional<Recipient> lockByUser(String userId) {
+        return jdbc.sql("SELECT * FROM recipient WHERE user_id = :user FOR UPDATE").param("user", userId)
+                .query(JdbcRecipientStore::recipient).optional();
     }
 
     @Override

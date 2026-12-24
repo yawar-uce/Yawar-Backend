@@ -1,6 +1,7 @@
 package ec.yawar.notifications.application.recipient;
 
 import ec.yawar.notifications.domain.recipient.Recipient;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import org.springframework.stereotype.Service;
@@ -11,9 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class FollowDonors {
 
     private final RecipientStore recipients;
+    private final List<DonorData> data;
 
-    FollowDonors(RecipientStore recipients) {
+    FollowDonors(RecipientStore recipients, List<DonorData> data) {
         this.recipients = recipients;
+        this.data = data;
     }
 
     @Transactional
@@ -22,6 +25,9 @@ public class FollowDonors {
         Recipient after = change.apply(before);
         if (!after.equals(before)) {
             recipients.save(after);
+        }
+        if (after.erased()) {
+            data.forEach(d -> d.erase(donorId));
         }
     }
 }
