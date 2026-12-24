@@ -7,7 +7,7 @@ import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 
-/** Hexagonal rules of YAW-DOC-07 §7.4, checked on every build. The scaffold has no domain nor use cases yet. */
+/** Hexagonal rules of YAW-DOC-07 §7.4, checked on every build. */
 @AnalyzeClasses(packages = "ec.yawar.traceability", importOptions = ImportOption.DoNotIncludeTests.class)
 class ArchitectureTest {
 
@@ -15,19 +15,19 @@ class ArchitectureTest {
     static final ArchRule domainHasNoFrameworkCode = noClasses().that().resideInAPackage("..traceability.domain..")
             .should().dependOnClassesThat().resideInAnyPackage("org.springframework..", "jakarta.persistence..",
                     "org.hibernate..", "ec.yawar.platform..")
-            .as("the domain is plain Java: no Spring, JPA or platform imports").allowEmptyShould(true);
+            .as("the domain is plain Java: no Spring, JPA or platform imports");
 
     @ArchTest
     static final ArchRule domainDoesNotSeeOuterLayers = noClasses().that().resideInAPackage("..traceability.domain..")
             .should().dependOnClassesThat().resideInAnyPackage("..traceability.application..",
-                    "..traceability.infrastructure..", "..traceability.interfaces..").allowEmptyShould(true);
+                    "..traceability.infrastructure..", "..traceability.interfaces..");
 
     @ArchTest
     static final ArchRule applicationDoesNotSeeAdapters = noClasses()
             .that().resideInAPackage("..traceability.application..")
             .should().dependOnClassesThat().resideInAnyPackage("..traceability.infrastructure..",
                     "..traceability.interfaces..", "jakarta.persistence..", "org.hibernate..",
-                    "org.springframework.amqp..", "org.springframework.jdbc..").allowEmptyShould(true);
+                    "org.springframework.amqp..", "org.springframework.jdbc..");
 
     @ArchTest
     static final ArchRule restAdapterDoesNotSeeOtherAdapters = noClasses()
