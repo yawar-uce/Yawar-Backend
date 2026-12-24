@@ -997,3 +997,6 @@ components:
           description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
           items:
             type: string
+        code:
+          type: string
+          description: "`invalid-request` only, when the dates are the reason: `date-range-inverted`"
