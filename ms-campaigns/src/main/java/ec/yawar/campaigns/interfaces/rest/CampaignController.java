@@ -52,7 +52,7 @@ class CampaignController {
                 request.templateId(),
                 request.durationDays() == null ? Campaign.DEFAULT_DURATION_DAYS : request.durationDays()));
         return ResponseEntity.created(URI.create("/api/v1/campaigns/" + campaign.id()))
-                .eTag(ETags.of(campaign.version())).body(CampaignResponse.of(campaign));
+                .eTag(etag(campaign)).body(CampaignResponse.of(campaign));
     }
 
     @GetMapping
@@ -75,7 +75,12 @@ class CampaignController {
         return one(campaigns.get(id));
     }
 
+    /** The ETag of this API: the strong single form {@code "<version>"} and nothing else. */
+    private static String etag(Campaign campaign) {
+        return "\"" + campaign.version() + "\"";
+    }
+
     private static ResponseEntity<CampaignResponse> one(Campaign campaign) {
-        return ResponseEntity.ok().eTag(ETags.of(campaign.version())).body(CampaignResponse.of(campaign));
+        return ResponseEntity.ok().eTag(etag(campaign)).body(CampaignResponse.of(campaign));
     }
 }
