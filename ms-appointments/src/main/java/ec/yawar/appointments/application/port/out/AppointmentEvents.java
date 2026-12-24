@@ -10,7 +10,7 @@ import java.util.Objects;
 
 /**
  * Announces what happened to appointments (ADR-048): {@code appointments.appointment.booked} and
- * {@code appointments.appointment.cancelled}. The events carry identifiers only.
+ * {@code appointments.appointment.cancelled}. The events carry no personal data.
  *
  * <p>Every method must run inside the transaction that changed the appointment, so the change and its event commit
  * or roll back together (transactional outbox). Call each method once per real change: a replay of a booking, a

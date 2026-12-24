@@ -74,7 +74,7 @@ class AppointmentEventsOutboxIT extends AbstractBookingIT {
     // --- booking ------------------------------------------------------------------------------------------------
 
     @Test
-    void aBookingWritesOneBookedRowWithIdentifiersOnly() {
+    void aBookingWritesOneBookedRowWithIdentifiersTimeAndPlace() {
         Slot slot = slot(0, 2);
         String user = donor();
 
@@ -88,7 +88,10 @@ class AppointmentEventsOutboxIT extends AbstractBookingIT {
         assertThat(row.exchange()).isEqualTo("yawar.events");
         assertThat(row.version()).isZero();
         assertThat(row.payload().propertyNames()).containsExactlyInAnyOrder("appointmentId", "donorId", "slotId",
-                "pointId", "date");
+                "pointId", "date", "startsAt", "pointName", "pointAddress");
+        assertThat(row.payload().get("startsAt").asString()).isEqualTo(slot.startsAt().toString());
+        assertThat(row.payload().get("pointName").asString()).isEqualTo(point.getName());
+        assertThat(row.payload().get("pointAddress").asString()).isEqualTo(point.getAddress());
         assertThat(row.payload().get("appointmentId").asString()).isEqualTo(appointment.getId().toString());
         assertThat(row.payload().get("donorId").asString()).isEqualTo(donorId(user).toString());
         assertThat(row.payload().get("slotId").asString()).isEqualTo(slot.id().toString());
@@ -228,6 +231,12 @@ class AppointmentEventsOutboxIT extends AbstractBookingIT {
         assertThat(freed.reason()).isEqualTo("RESCHEDULED");
         assertThat(freed.payload().get("date").asString()).isEqualTo(DAY0.toString());
         assertThat(taken.payload().get("date").asString()).isEqualTo(DAY0.plusDays(1).toString());
+        assertThat(taken.payload().propertyNames()).contains("startsAt", "pointName", "pointAddress");
+        assertThat(taken.payload().get("startsAt").asString()).isEqualTo(to.startsAt().toString());
+        assertThat(taken.payload().get("pointName").asString()).isEqualTo(point.getName());
+        assertThat(taken.payload().get("pointAddress").asString()).isEqualTo(point.getAddress());
+        assertThat(freed.payload().propertyNames()).as("the place that was left keeps its fields")
+                .containsExactlyInAnyOrder("appointmentId", "donorId", "slotId", "pointId", "date", "reason");
         assertThat(taken.payload().get("appointmentId").asString()).isEqualTo(appointment.getId().toString());
         assertThat(freed.payload().get("appointmentId").asString()).isEqualTo(appointment.getId().toString());
         // One version bump, one fact: both rows carry the version the appointment has after the move.
