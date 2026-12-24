@@ -100,6 +100,8 @@ class SecurityConfig {
                         .pathMatchers(HttpMethod.DELETE, "/api/v1/notifications/telegram-link").hasRole("donor")
                         .pathMatchers(HttpMethod.GET, "/api/v1/notifications/deliveries")
                         .hasAnyRole("administrator", "auditor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/notifications/contact-requests").hasRole("administrator")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/notifications/contact-requests").hasRole("administrator")
                         .pathMatchers(HttpMethod.GET, "/api/v1/notifications", "/api/v1/notifications/unread-count")
                         .hasAnyRole(PEOPLE)
                         .pathMatchers(HttpMethod.POST, "/api/v1/notifications/*/read", "/api/v1/notifications/read-all")

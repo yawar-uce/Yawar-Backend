@@ -32,6 +32,7 @@ All need a token. The gateway and the service apply the same roles. "Every perso
 | `GET` (the base path), `GET /unread-count`, `POST /{id}/read`, `POST /read-all` | every person |
 | `GET`, `PUT /settings`; `POST /telegram-links`; `DELETE /telegram-link` | donor |
 | `GET /deliveries` | auditor, administrator |
+| `GET`, `POST /contact-requests` (it needs `Idempotency-Key`) | administrator |
 
 `GET /ws` opens the WebSocket. It has no token in the request: the first frame brings it, and the service closes who sends
 none in 5 seconds. The edge must let it through without authorization, allow connections of hours (there is a ping every 30
@@ -48,6 +49,7 @@ seconds) and keep it on the host of the load balancer, because an HTTP API does 
 | `NOTIFICATIONS_MAIL_FROM` | `Yawar <no-reply@yawar.local>` | sender |
 | `NOTIFICATIONS_WEB_URL` | `http://localhost:5173` | the web app, for the links |
 | `NOTIFICATIONS_REMINDER_LEAD` | `24h` | how long before the appointment |
+| `NOTIFICATIONS_BLOOD_BANK_CONTACT` | empty | name, phone and email of the blood bank, the end of the text that asks a donor to contact it: set it in every real environment |
 | `REDIS_*`, `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*` | as every service | platform |
 
 ## Run and test
