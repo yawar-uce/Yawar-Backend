@@ -1,11 +1,13 @@
 package ec.yawar.analytics.application.indicators;
 
+import ec.yawar.analytics.domain.indicators.AvailableUnits;
 import ec.yawar.analytics.domain.indicators.Dashboard;
 import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.Period;
 import ec.yawar.analytics.domain.indicators.Stock;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -20,6 +22,9 @@ public interface IndicatorsReader {
      * @param pointId only the units of this point (the bank of ms-inventory has the same id); null for the network
      */
     Stock stock(Dataset dataset, UUID pointId, Instant now);
+
+    /** Per blood type and component, the AVAILABLE units that have not expired at that moment. */
+    List<AvailableUnits> availableUnits(Dataset dataset, Instant now);
 
     /** Since when there are data of that dataset and when the newest was stored. */
     DataSpan span(Dataset dataset);

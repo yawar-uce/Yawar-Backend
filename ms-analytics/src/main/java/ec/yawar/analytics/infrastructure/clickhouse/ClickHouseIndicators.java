@@ -2,6 +2,7 @@ package ec.yawar.analytics.infrastructure.clickhouse;
 
 import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
 import ec.yawar.analytics.application.indicators.IndicatorsReader;
+import ec.yawar.analytics.domain.indicators.AvailableUnits;
 import ec.yawar.analytics.domain.indicators.Dashboard;
 import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
@@ -157,6 +158,11 @@ public class ClickHouseIndicators implements IndicatorsReader {
             }
         }
         return new Stock(items, unknown);
+    }
+
+    @Override
+    public List<AvailableUnits> availableUnits(Dataset dataset, Instant now) {
+        return List.of();
     }
 
     @Override
