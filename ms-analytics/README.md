@@ -30,6 +30,10 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `ANALYTICS_MAX_CONCURRENT_READS` | `8` | queries of the indicators that run in ClickHouse at once |
 | `yawar.analytics.demo.seed` | `20260101` | seed of the fictitious demand |
 | `yawar.analytics.demo.generate` | `false` | `true` only in the run of the command that generates it |
+| `ANALYTICS_DEMO_PUBLISH_SHORTAGES` | `false` | `yawar.analytics.demo.publish-shortages`: publish the shortages of the fictitious demand too, always with `demo: true` |
+| `ANALYTICS_TRAINING_CRON` | `0 0 6 * * *` | when the training of the week is asked for (America/Guayaquil); `-` never |
+| `yawar.analytics.training.datasets` | `REAL` | datasets the weekly training covers |
+| `ANALYTICS_PUBLICATIONS_CRON` | `*/15 * * * * *` | when a round of the relay runs; `-` never |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
 `yawar.analytics.clickhouse.connect-timeout` (2 s) and `query-timeout` (5 s) bound every call. `yawar-config` has no
@@ -223,6 +227,58 @@ demand; `DemoForecastAccuracyTest` writes it to `target/forecast-demo-accuracy.t
 
 The moving average stays in 16 series, Holt-Winters is chosen in 12 and Holt in 4. The MAPE is high because of the
 rare series: one unit of error over a demand of one or two units is 50–100 %. The generator was not tuned to lower it.
+
+### Training, one at a time
+
+A training fits every series of a dataset and leaves a **model version**: per series its method, its parameters,
+the weeks it used and its errors. A model is therefore "which method for which series".
+
+- **On demand**: `POST /api/v1/analytics/models/train` (administrator, `Idempotency-Key` required) answers `202`
+  with the run and its `Location`; `GET …/models/runs/{id}` shows it `QUEUED`, `RUNNING`, `SUCCEEDED` or `FAILED`.
+  The id of the run is computed from the key, so the same key is the same run without any other database; the same
+  key with another body is `422`.
+- **Weekly**: every replica asks every day at 06:00 for the training of the week. The id of that run is computed
+  from the dataset and the Monday of the week, so only the first request of the week trains. A weekly run that
+  failed is not tried again that week: ask for one by hand.
+- **One at a time, with any number of replicas**: the request writes the run and sends the command
+  `analytics.train` to the service itself through the queue `analytics.training`, a quorum queue with
+  `x-single-active-consumer`. The broker hands its messages to one replica only, and to another one if that replica
+  goes away. There is no lock in a database, and no other database.
+- **A new version replaces the current one only if it is better over the same weeks.** The methods of the current
+  version are fitted again to today's history and backtested over the very weeks of the candidate; the candidate
+  becomes `CURRENT` (and the other `REPLACED`) only if its absolute error is strictly smaller. Otherwise it is kept
+  as `REJECTED` and the forecast in force is the current version fitted to today's history. The first version is
+  always the current one.
+- `GET …/forecasts` and `GET …/models` read what the last training left: reading never trains. Before the first
+  training every forecast is `INSUFFICIENT_DATA`. The expiry risk uses the mean of the forecast weeks of the
+  current model.
+- A run whose state could not even be read or written (ClickHouse away) goes back to the queue through
+  `analytics.training.retry` (30 s); a message that is not a training goes to `analytics.training.dlq`.
+
+### What it tells the other services
+
+| Event | When | Once per |
+|---|---|---|
+| `analytics.forecast.updated` | a version is the current one of its dataset | dataset and version |
+| `analytics.shortage.predicted` | the forecast demand of **next week** is higher than the available units that do not expire before it starts | blood type, component, week and dataset |
+
+ClickHouse has no transactions like PostgreSQL, so there is **no transactional outbox**. Instead:
+
+1. the training writes each message to the table `publications` **before** it writes its run as ended, with an
+   `eventId` computed from what the message says (type, aggregate and version; a name-based UUID). Writing the
+   same message again, in a repeated run or in another training of the same week, keeps the first one;
+2. a relay publishes what waits, the oldest first, with publisher confirms, and marks each message once the
+   broker confirmed it. It runs right after every training and every 15 seconds in every replica.
+
+If the service stops before publishing, the message still waits and goes out later. If it stops after publishing
+and before marking, or two replicas take the same message, it goes out more than once **with the same `eventId`**,
+and the inbox of each consumer drops the repeated one. An event no queue listens to yet counts as published, as
+in the outbox of the other services.
+
+The shortages of the dataset DEMO stay inside unless `yawar.analytics.demo.publish-shortages` is `true`; when they
+are published they say `demo: true`, and ms-campaigns never launches by itself a draft that comes from one. No unit
+is fictitious, so with DEMO every expected demand is a shortage with `availableUnits: 0`. No message says anything of
+a person.
 
 ## Running it locally
 
