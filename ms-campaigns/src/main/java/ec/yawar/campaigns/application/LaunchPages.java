@@ -109,7 +109,9 @@ public class LaunchPages {
         if (progress.complete() && progress.recipients() == 0) {
             Campaign closed = campaign.close(CloseReason.NO_RECIPIENTS, now);
             store.update(closed);
-            outbox.append(CampaignMessages.closed(closed, results.totals(closed.id())));
+            // The page named donors: the event of the campaign shares no conversation with it.
+            Conversations.ofItsOwn(
+                    () -> outbox.append(CampaignMessages.closed(closed, results.totals(closed.id()))));
         }
     }
 }

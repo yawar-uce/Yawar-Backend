@@ -93,5 +93,6 @@ class MongoContacts implements Contacts, InitializingBean {
 
     @Override
     public void forget(String donorKey) {
+        mongo.remove(query(where("_id").is(donorKey)), COLLECTION);
     }
 }
