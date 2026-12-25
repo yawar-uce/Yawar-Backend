@@ -68,7 +68,7 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,rabbit
+          include: readinessState,rabbit,clickHouse
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}
@@ -93,6 +93,17 @@ info:
     environment: ${YAWAR_ENV:dev}
 
 yawar:
+  analytics:
+    clickhouse:
+      # The HTTP interface of ClickHouse, with the account of this service (never `default`). No password here:
+      # the service does not start without ANALYTICS_DB_PASSWORD.
+      # YAW-DOC-07 §9.4: no connection attempt waits longer than 2 s and no statement longer than 5 s.
+      url: ${ANALYTICS_DB_URL:http://localhost:8123}
+      database: ${ANALYTICS_DB_NAME:analytics_db}
+      user: ${ANALYTICS_DB_USER:analytics_app}
+      password: ${ANALYTICS_DB_PASSWORD}
+      connect-timeout: 2s
+      query-timeout: 5s
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
