@@ -10,6 +10,7 @@ config-server/ discovery-service/ api-gateway/   platform services (Sprint 2)
 ms-donors/ ms-appointments/ …   one top-level folder per microservice, named exactly as in Jira
 e2e-tests/                  API-level end-to-end tests (REST Assured), standalone, root profile `e2e`
 saga-e2e-tests/             the dispatch saga with the real ms-inventory and ms-distribution (Testcontainers)
+shortage-e2e-tests/         a shortage forecast with the real ms-analytics and ms-campaigns (Testcontainers)
 deploy/local/                docker compose for the local environment (.env.example, init scripts)
 deploy/kind/                 local Kubernetes cluster (kind)
 deploy/helm/                 Helm: umbrella chart yawar (qa, production) + shared chart yawar-service
