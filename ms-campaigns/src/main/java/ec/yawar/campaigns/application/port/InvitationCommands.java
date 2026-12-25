@@ -14,4 +14,11 @@ public interface InvitationCommands {
      * @return invitations stopped
      */
     int withdraw(UUID campaignId, UUID launchId, Instant now);
+
+    /**
+     * Deletes the commands that were published before that instant. A command that was not published yet stays.
+     *
+     * @return commands deleted
+     */
+    int purgePublished(Instant publishedBefore);
 }

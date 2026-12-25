@@ -106,6 +106,11 @@ class MongoInvitationCommands implements InvitationCommands {
         return invitationIds.size();
     }
 
+    @Override
+    public int purgePublished(Instant publishedBefore) {
+        return 0;
+    }
+
     /** Nobody holds the command, or the lease of the relay that held it ended. */
     private static Criteria notBeingPublished(Instant now) {
         return new Criteria().orOperator(where("leaseUntil").exists(false), where("leaseUntil").lte(Date.from(now)));
