@@ -7,6 +7,7 @@ public class EventReading implements SmartLifecycle {
 
     private final EventSource source;
     private final EventIngestion ingestion;
+    private volatile boolean running;
 
     public EventReading(EventSource source, EventIngestion ingestion) {
         this.source = source;
@@ -14,17 +15,23 @@ public class EventReading implements SmartLifecycle {
     }
 
     @Override
-    public void start() {
-        // Nothing yet.
+    public synchronized void start() {
+        if (!running) {
+            source.deliverTo(ingestion::ingest);
+            running = true;
+        }
     }
 
     @Override
-    public void stop() {
-        // Nothing yet.
+    public synchronized void stop() {
+        if (running) {
+            source.stop();
+            running = false;
+        }
     }
 
     @Override
     public boolean isRunning() {
-        return false;
+        return running;
     }
 }

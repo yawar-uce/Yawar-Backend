@@ -19,4 +19,14 @@ public record IngestionProperties(
         @DefaultValue("1s") Duration batchWait,
         @DefaultValue("5s") Duration retryDelay,
         @DefaultValue("5s") Duration confirmTimeout) {
+
+    public IngestionProperties {
+        if (batchSize < 1 || batchSize > 10_000) {
+            throw new IllegalArgumentException("yawar.analytics.ingestion.batch-size must be between 1 and 10000");
+        }
+        if (batchWait.isNegative() || batchWait.isZero() || retryDelay.isNegative() || confirmTimeout.isNegative()
+                || confirmTimeout.isZero()) {
+            throw new IllegalArgumentException("the times of yawar.analytics.ingestion must be positive");
+        }
+    }
 }
