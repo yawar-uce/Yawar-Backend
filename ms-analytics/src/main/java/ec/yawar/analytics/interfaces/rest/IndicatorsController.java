@@ -3,8 +3,11 @@ package ec.yawar.analytics.interfaces.rest;
 import ec.yawar.analytics.application.indicators.DashboardService;
 import ec.yawar.analytics.domain.indicators.Dashboard;
 import ec.yawar.analytics.domain.indicators.Dataset;
+import java.time.LocalDate;
+import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** The dashboard, as docs/openapi/ms-analytics.yaml describes it. The roles are in the security configuration. */
@@ -19,7 +22,14 @@ class IndicatorsController {
     }
 
     @GetMapping("/dashboard")
-    Dashboard dashboard() {
-        return dashboards.dashboard(Dataset.REAL, null, null, null);
+    Dashboard dashboard(@RequestParam(required = false) String from, @RequestParam(required = false) String to,
+            @RequestParam(required = false) String pointId, @RequestParam(required = false) String dataset) {
+        Parameters parameters = new Parameters();
+        LocalDate first = parameters.date("from", from);
+        LocalDate last = parameters.date("to", to);
+        UUID point = parameters.uuid("pointId", pointId);
+        Dataset chosen = parameters.dataset(dataset);
+        parameters.check();
+        return dashboards.dashboard(chosen, first, last, point);
     }
 }
