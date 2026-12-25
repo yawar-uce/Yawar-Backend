@@ -54,6 +54,7 @@ public abstract class GatewayITSupport {
     protected static final WireMockServer TRACEABILITY = start();
     protected static final WireMockServer NOTIFICATIONS = start();
     protected static final WireMockServer CAMPAIGNS = start();
+    protected static final WireMockServer ANALYTICS = start();
 
     @Autowired
     protected WebTestClient client;
@@ -86,6 +87,7 @@ public abstract class GatewayITSupport {
         registry.add("spring.cloud.discovery.client.simple.instances.ms-traceability[0].uri", TRACEABILITY::baseUrl);
         registry.add("spring.cloud.discovery.client.simple.instances.ms-notifications[0].uri", NOTIFICATIONS::baseUrl);
         registry.add("spring.cloud.discovery.client.simple.instances.ms-campaigns[0].uri", CAMPAIGNS::baseUrl);
+        registry.add("spring.cloud.discovery.client.simple.instances.ms-analytics[0].uri", ANALYTICS::baseUrl);
     }
 
     @BeforeEach
@@ -108,6 +110,8 @@ public abstract class GatewayITSupport {
         TRACEABILITY.stubFor(any(anyUrl()).willReturn(okJson("{\"traceability\":true}")));
         NOTIFICATIONS.stubFor(any(anyUrl()).willReturn(okJson("{\"notifications\":true}")));
         CAMPAIGNS.stubFor(any(anyUrl()).willReturn(okJson("{\"campaigns\":true}")));
+        ANALYTICS.resetAll();
+        ANALYTICS.stubFor(any(anyUrl()).willReturn(okJson("{\"analytics\":true}")));
     }
 
     protected static void publishJwks() {
