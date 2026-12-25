@@ -200,6 +200,13 @@ interval configurable) and publishes `EligibilityChanged`.
 **Fallbacks.** RabbitMQ down: the outbox buffers. ms-donors down: the projection is stale and the rule is re-checked at
 recording. Database down: readiness fails and the API Gateway circuit breaker answers 503.
 
+**Readiness without the broker** (YAW-341, every microservice). `/health/ready` includes the database and not RabbitMQ:
+with the broker down every pod would leave the Service at once, for a fault that only delays the events. The API answers,
+a write commits with its event in the outbox, and the relay publishes it about a minute after the broker is back at the latest; a
+pod that starts meanwhile is ready too. The outage stays visible to alert on it: the gauge `rabbitmq.connections`
+(`rabbitmq_connections` in Prometheus) is 0, and the health contributor `rabbit` is DOWN. YAW-DOC-07 §9.4 ("Health
+Check") and §12.3 ("Probes") still say "DB and broker" and must be corrected.
+
 ## Consequences
 - (+) No oversell and no double booking under concurrency, with no distributed lock; one transaction per operation.
 - (+) Booking works while ms-donors is down, using the last projection.
