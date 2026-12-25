@@ -3,6 +3,9 @@
 server:
   port: ${NOTIFICATIONS_PORT:8086}
   shutdown: graceful
+  # The address of a request is the one the API Gateway forwards (X-Forwarded-For, read from the end and only
+  # through private addresses): the public request to stop the invitations is limited by address.
+  forward-headers-strategy: native
 
 spring:
   application:
