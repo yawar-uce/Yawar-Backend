@@ -101,6 +101,18 @@ public final class AllowedFields {
         return lists.getOrDefault(eventType, Map.of());
     }
 
+    /** Every member that may be stored of that type, as a path with dots: {@code units.unitId}. */
+    public Set<String> paths(String eventType) {
+        Set<String> paths = new LinkedHashSet<>();
+        of(eventType).forEach((name, inside) -> {
+            if (inside.isEmpty()) {
+                paths.add(name);
+            }
+            inside.forEach(member -> paths.add(name + "." + member));
+        });
+        return paths;
+    }
+
     /** What may be stored of that event. */
     public StoredEvent keep(IncomingEvent event) {
         Map<String, Set<String>> allowed = lists.get(event.eventType());
