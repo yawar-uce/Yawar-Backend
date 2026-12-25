@@ -4,6 +4,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 
 import ec.yawar.analytics.infrastructure.clickhouse.ClickHouse;
 import ec.yawar.platform.envelope.EnvelopeCodec;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
+import org.testcontainers.utility.MountableFile;
 
 /**
  * Real ClickHouse 26.8 (the image of the local stack, with an account of its own and 1 GiB, as there) and RabbitMQ
@@ -59,6 +61,8 @@ public abstract class AbstractAnalyticsIT {
             .withEnv("CLICKHOUSE_DB", DATABASE)
             .withEnv("CLICKHOUSE_USER", USER)
             .withEnv("CLICKHOUSE_PASSWORD", PASSWORD)
+            .withCopyFileToContainer(settings("config.d"), "/etc/clickhouse-server/config.d/yawar-small.xml")
+            .withCopyFileToContainer(settings("users.d"), "/etc/clickhouse-server/users.d/yawar-small.xml")
             .withExposedPorts(8123)
             .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withMemory(1024L * 1024 * 1024))
             .waitingFor(Wait.forHttp("/ping").forPort(8123).forStatusCode(200));
@@ -69,6 +73,12 @@ public abstract class AbstractAnalyticsIT {
     static {
         CLICKHOUSE.start();
         RABBIT.start();
+    }
+
+    /** The settings of the local stack, from the repository: the tests run on what a developer runs. */
+    private static MountableFile settings(String folder) {
+        return MountableFile.forHostPath(Path.of("..", "deploy", "local", "clickhouse", folder, "yawar-small.xml")
+                .toAbsolutePath().normalize());
     }
 
     protected static String clickHouseUrl() {
