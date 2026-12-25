@@ -23,7 +23,7 @@ global:
     sslMode: ""           # sslmode of JDBC and libpq; "require" for RDS (rds.force_ssl=1); "" = driver default
     # Names of the databases the chart builds URLs for (the same value feeds the RDS bootstrap Job). Keycloak's name is
     # not here: its pod and the Job both read KEYCLOAK_DB_NAME of the Secret postgres-secrets.
-    names: { donors: donors_db, appointments: appointments_db, inventory: inventory_db, distribution: distribution_db, traceability: traceability_db, notifications: notifications_db, n8n: n8n }
+    names: { donors: donors_db, appointments: appointments_db, inventory: inventory_db, distribution: distribution_db, traceability: traceability_db, notifications: notifications_db, n8n: n8n, campaigns: campaigns_db }
     # PostgreSQL major version of the server in RDS mode: the same number as engine_major_version of the Terraform module
     # rds (node-deploy.sh sets it from the output). The RDS Job and make db-backup / db-restore use postgres:<this>-alpine,
     # so psql and pg_dump are never older than the server. The in-cluster StatefulSet keeps using postgres.image.
@@ -284,6 +284,51 @@ ms-notifications:
   resources:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 768Mi }
+
+ms-campaigns:
+  enabled: false                          # no environment runs it yet: its node needs Terraform first (README.md)
+  image: { repository: yawar/ms-campaigns }
+  containerPort: 8088
+  service: { port: 8088 }                 # reached only through the API Gateway
+  env:
+    YAWAR_ENV: "{{ .Values.global.env }}"
+    CONFIG_SERVER_URL: http://config-server:8888/config
+    CONFIG_IMPORT_MODE: ""
+    CONFIG_FAIL_FAST: "true"
+    # MongoDB of the chart (templates/mongodb.yaml), rendered only with this service. The connection string is built
+    # by the service from these parts and from the login of its Secret: no URL and no login in the values.
+    CAMPAIGNS_DB_HOST: mongodb
+    CAMPAIGNS_DB_PORT: "27017"
+    CAMPAIGNS_DB_NAME: "{{ .Values.global.database.names.campaigns }}"
+    # A campaign born from an alert waits for a person. Turning this on is a decision of the blood bank, not of a
+    # deployment (ADR-057).
+    CAMPAIGNS_AUTO_LAUNCH: "false"
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_VHOST: "yawar-{{ .Values.global.env }}"
+    EUREKA_HOST: discovery-service
+    KEYCLOAK_ISSUER_URI: '{{ required "global.publicUrl is required" .Values.global.publicUrl }}/auth/realms/yawar-{{ .Values.global.env }}'
+    KEYCLOAK_JWK_SET_URI: "http://keycloak:8080/auth/realms/yawar-{{ .Values.global.env }}/protocol/openid-connect/certs"
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    MANAGEMENT_TRACING_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED: "{{ .Values.global.observability }}"
+    SWAGGER_UI_ENABLED: "false"
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  # CAMPAIGNS_DB_USER / _PASSWORD (the same as in mongodb-secrets), CAMPAIGNS_CONTACT_KEY (the donors are hashed with
+  # it: never change it), RABBITMQ_*, CONFIG_SERVER_* and EUREKA_* (create-secrets.sh).
+  envFromSecret: ms-campaigns-secrets
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
+# MongoDB of ms-campaigns (YAW-412): rendered only when ms-campaigns.enabled, so it has no switch of its own. One node,
+# a replica set (the service needs transactions) with access control. The WiredTiger cache is fixed at 0.25 GB by its
+# entrypoint, the smallest MongoDB accepts; the limit leaves room for connections and for mongosh in the probes.
+mongodb:
+  image: mongo:8.0.40                      # the version the integration tests and the local stack run
+  storage: 2Gi
+  resources:
+    requests: { cpu: 50m, memory: 384Mi }
+    limits: { memory: 512Mi }
 
 ms-cold-chain:
   enabled: false                          # YAW-241: nothing is rendered until an environment sets it to true

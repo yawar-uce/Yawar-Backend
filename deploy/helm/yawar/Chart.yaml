@@ -46,6 +46,11 @@ dependencies:
     repository: file://../yawar-service
     condition: ms-notifications.enabled     # off until its Secret exists in the cluster (README.md)
   - name: yawar-service
+    alias: ms-campaigns
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-campaigns.enabled         # off, with its MongoDB, until its node exists (README.md)
+  - name: yawar-service
     alias: ms-cold-chain
     version: 0.1.0
     repository: file://../yawar-service

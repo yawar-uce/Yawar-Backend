@@ -206,6 +206,19 @@ else
   done
 fi
 
+# ms-campaigns and its MongoDB (YAW-412). The contact key hashes the donor ids and must never change: the donors
+# invited before would not be recognized, and could be invited again too soon. The passwords are kept too: the
+# replica set derives its key file from the one of the administrator, and MongoDB creates the account of the service
+# with the one both Secrets share. Letters and digits only: it goes inside a connection string.
+campaigns_db=$(keep ms-campaigns-secrets CAMPAIGNS_DB_PASSWORD "$(random)")
+campaigns_key=$(keep ms-campaigns-secrets CAMPAIGNS_CONTACT_KEY "$(random)$(random)")
+mongo_admin=$(keep mongodb-secrets MONGO_INITDB_ROOT_PASSWORD "$(random)")
+upsert mongodb-secrets MONGO_INITDB_ROOT_USERNAME admin MONGO_INITDB_ROOT_PASSWORD "$mongo_admin" \
+  CAMPAIGNS_DB_USER campaigns_app CAMPAIGNS_DB_PASSWORD "$campaigns_db"
+upsert ms-campaigns-secrets CAMPAIGNS_DB_USER campaigns_app CAMPAIGNS_DB_PASSWORD "$campaigns_db" \
+  CAMPAIGNS_CONTACT_KEY "$campaigns_key" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+
 # ms-notifications (YAW-392). The key encrypts the contacts and must never change: they could not be read any more. The bot
 # can be added or replaced. Only production writes to real mailboxes; qa keeps the in-cluster Mailpit.
 contact_key=$(keep ms-notifications-secrets NOTIFICATIONS_CONTACT_KEY "$(random)$(random)")

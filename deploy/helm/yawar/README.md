@@ -61,6 +61,7 @@ login when it is given).
 | `keycloak-smtp` (production) | from `SMTP_USER` and `SMTP_PASSWORD`; see [Keycloak, "Production email"](../../keycloak/README.md) |
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
+| `ms-campaigns-secrets`, `mongodb-secrets` | account of ms-campaigns on MongoDB (`CAMPAIGNS_DB_USER`, `CAMPAIGNS_DB_PASSWORD`, the same in both), the MongoDB administrator (`MONGO_INITDB_ROOT_*`, only in `mongodb-secrets`) and `CAMPAIGNS_CONTACT_KEY`, the key the donor ids are hashed with: never change it, or the donors invited before are not recognized |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
 
 ## Observability
@@ -190,6 +191,14 @@ make kind-up && make kind-install                  # needs ../yawar-config
 curl -s http://localhost/auth/realms/yawar-qa/.well-known/openid-configuration
 ```
 Remove it with `helm -n yawar-qa uninstall yawar` (volumes and Secrets stay) or `make kind-down`.
+
+## ms-campaigns and MongoDB
+`ms-campaigns.enabled` is `false` in every values file: no environment runs it yet, and its image is not published
+while it is off. Turning it on renders the service and, with it, MongoDB (`templates/mongodb.yaml`): a StatefulSet of
+one node that is a replica set with access control, started by the scripts of the local stack
+(`deploy/local/mongodb`, linked from `files/mongodb`). `.github/scripts/test-campaigns-chart.sh` checks both states
+without a cluster. It has never been installed: before an environment turns it on it needs a node with 1.3 GiB to
+spare (768 Mi + 512 Mi of limits) and 2 Gi of disk, the routes in the edge, and a first run in the kind smoke test.
 
 ## Pending
 - The ClusterIssuer `letsencrypt-prod` and the Ingress controller come with the cluster (YAW-215, YAW-219).

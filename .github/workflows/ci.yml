@@ -168,6 +168,10 @@ jobs:
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-platform-release.sh
 
+      - name: ms-campaigns and its MongoDB are in the chart, and off (helm template, fake kubectl)
+        if: ${{ env.RUN == 'true' }}
+        run: .github/scripts/test-campaigns-chart.sh
+
       - name: Database backup and restore (real PostgreSQL, fake AWS)
         if: ${{ env.RUN == 'true' }}
         run: .github/scripts/test-db-backup.sh

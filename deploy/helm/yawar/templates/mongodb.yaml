@@ -1,0 +1,93 @@
+{{- if (index .Values "ms-campaigns").enabled }}
+{{- /* campaigns_db of ms-campaigns on an in-cluster MongoDB (YAW-412): a replica set of one node with access control,
+       started by the same scripts as the local stack (deploy/local/mongodb, linked from files/mongodb), which refuse an
+       empty password, initiate the replica set and create the account of the service. It exists only with the
+       service: nothing else uses it. Secret mongodb-secrets: MONGO_INITDB_ROOT_USERNAME, MONGO_INITDB_ROOT_PASSWORD
+       (the administrator, which stays in this pod), CAMPAIGNS_DB_USER and CAMPAIGNS_DB_PASSWORD (the account
+       ms-campaigns uses, the same values as in ms-campaigns-secrets). */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mongodb-scripts
+  labels: {{- include "yawar.labels" "mongodb" | nindent 4 }}
+data:
+  {{- range list "mongodb-entrypoint.sh" "mongodb-setup.sh" "mongodb-setup.js" "mongodb-health.js" }}
+  {{ . }}: |
+    {{- $.Files.Get (printf "files/mongodb/%s" .) | required (printf "files/mongodb/%s is missing" .) | nindent 4 }}
+  {{- end }}
+---
+{{- /* Headless, and published before the pod is ready: the replica set names its only member mongodb-0.mongodb, and
+       the node must reach itself by that name to become primary, which is what makes it ready. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  labels: {{- include "yawar.labels" "mongodb" | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: { app.kubernetes.io/name: mongodb }
+  ports: [{ name: mongodb, port: 27017 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  labels: {{- include "yawar.labels" "mongodb" | nindent 4 }}
+spec:
+  serviceName: mongodb
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mongodb }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "mongodb" | nindent 8 }}
+      annotations:
+        checksum/scripts: {{ printf "%s%s%s" (.Files.Get "files/mongodb/mongodb-entrypoint.sh") (.Files.Get "files/mongodb/mongodb-setup.sh") (.Files.Get "files/mongodb/mongodb-setup.js") | sha256sum }}
+    spec:
+      {{- with include "yawar.placement" .Values.mongodb }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
+      containers:
+        - name: mongodb
+          image: {{ .Values.mongodb.image }}
+          command: ["/bin/sh", "/opt/yawar/mongodb-entrypoint.sh"]
+          ports: [{ containerPort: 27017 }]
+          envFrom: [{ secretRef: { name: mongodb-secrets } }]
+          env:
+            - { name: CAMPAIGNS_DB_NAME, value: {{ .Values.global.database.names.campaigns | quote }} }
+            - { name: MONGODB_MEMBER_HOST, value: "mongodb-0.mongodb:27017" }
+            # The key file of the replica set, derived from the administrator password at every start.
+            - { name: MONGODB_KEY_FILE, value: /var/run/yawar/mongodb-keyfile }
+            - { name: HOME, value: /tmp }
+          # Ready when the account of ms-campaigns signs in and the node is the primary.
+          startupProbe: &ready
+            exec:
+              command: ["mongosh", "--quiet", "--nodb", "--file", "/opt/yawar/mongodb-health.js"]
+            periodSeconds: 10
+            timeoutSeconds: 8
+            failureThreshold: 30
+          readinessProbe: *ready
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.mongodb.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data/db }
+            - { name: scripts, mountPath: /opt/yawar, readOnly: true }
+            - { name: run, mountPath: /var/run/yawar }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap: { name: mongodb-scripts, defaultMode: 0555 }
+        - name: run
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.mongodb.storage }} } }
+{{- end }}
