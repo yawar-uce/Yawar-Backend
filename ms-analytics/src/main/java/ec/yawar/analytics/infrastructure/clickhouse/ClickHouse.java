@@ -85,7 +85,7 @@ public class ClickHouse {
         query.put("date_time_output_format", "iso");
         query.put("date_time_input_format", "best_effort");
         query.putAll(options);
-        parameters.forEach((name, value) -> query.put("param_" + name, value));
+        parameters.forEach((name, value) -> query.put("param_" + name, escaped(value)));
         StringBuilder uri = new StringBuilder(properties.url()).append("/?");
         query.forEach((name, value) -> uri.append(URLEncoder.encode(name, StandardCharsets.UTF_8)).append('=')
                 .append(URLEncoder.encode(value, StandardCharsets.UTF_8)).append('&'));
@@ -114,6 +114,11 @@ public class ClickHouse {
             throw new ClickHouseUnavailableException(detail, null);
         }
         throw new ClickHouseQueryException(code, detail);
+    }
+
+    /** ClickHouse reads the value of a parameter with escapes, like a tab-separated field: a backslash starts one. */
+    private static String escaped(String value) {
+        return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r");
     }
 
     private static int number(String text) {
