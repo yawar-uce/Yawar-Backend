@@ -57,6 +57,18 @@ public class InMemoryModels implements ModelStore, RunStore {
     }
 
     @Override
+    public List<ModelVersion> versions(Dataset dataset, long offset, int limit) {
+        check();
+        return of(dataset).reversed().stream().skip(offset).limit(limit).toList();
+    }
+
+    @Override
+    public long count(Dataset dataset) {
+        check();
+        return of(dataset).size();
+    }
+
+    @Override
     public void save(ModelVersion version) {
         check();
         versions.put(version.dataset() + ":" + version.version(), version);

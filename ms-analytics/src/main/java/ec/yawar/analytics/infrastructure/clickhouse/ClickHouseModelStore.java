@@ -70,6 +70,16 @@ public class ClickHouseModelStore implements ModelStore, RunStore {
     }
 
     @Override
+    public List<ModelVersion> versions(Dataset dataset, long offset, int limit) {
+        return List.of();
+    }
+
+    @Override
+    public long count(Dataset dataset) {
+        return 0;
+    }
+
+    @Override
     public void save(ModelVersion version) {
         ObjectNode row = mapper.createObjectNode();
         row.put("dataset", version.dataset().name());
