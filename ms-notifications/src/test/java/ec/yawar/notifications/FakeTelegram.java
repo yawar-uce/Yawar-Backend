@@ -27,6 +27,10 @@ public final class FakeTelegram {
     public record Sent(String chat, String text) {
     }
 
+    /** A button under a message the bot sent. */
+    public record Button(String chat, String text, String data) {
+    }
+
     private record Update(long id, String json) {
     }
 
@@ -36,6 +40,9 @@ public final class FakeTelegram {
     private final HttpServer server;
     private final List<Update> updates = new ArrayList<>();
     private final List<Sent> sent = new ArrayList<>();
+    private final List<Button> buttons = new ArrayList<>();
+    private final List<String> answeredPresses = new ArrayList<>();
+    private List<String> allowedUpdates = List.of();
     private final Deque<Answer> nextSends = new ArrayDeque<>();
     private final Map<String, Answer> refusals = new HashMap<>();
     private final AtomicLong ids = new AtomicLong(1000);
@@ -69,6 +76,35 @@ public final class FakeTelegram {
                 .formatted(id, chat, type) + "\"text\":" + JSON.writeValueAsString(text) + "}}"));
     }
 
+    /** Somebody presses a button under a message of the bot, in a private chat. */
+    public synchronized String press(String chat, String data) {
+        return press(chat, "private", data);
+    }
+
+    /** @return the id of the press, which the bot has to answer */
+    public synchronized String press(String chat, String type, String data) {
+        long id = ids.incrementAndGet();
+        String press = "press-" + id;
+        updates.add(new Update(id, ("{\"update_id\":%d,\"callback_query\":{\"id\":\"%s\",\"from\":{\"id\":%s},"
+                + "\"message\":{\"message_id\":1,\"chat\":{\"id\":%s,\"type\":\"%s\"}},").formatted(id, press, chat, chat,
+                type) + "\"data\":" + JSON.writeValueAsString(data) + "}}"));
+        return press;
+    }
+
+    public synchronized List<Button> buttonsTo(String chat) {
+        return buttons.stream().filter(b -> b.chat.equals(chat)).toList();
+    }
+
+    /** The presses the bot answered, so that the button stops waiting. */
+    public synchronized List<String> answeredPresses() {
+        return List.copyOf(answeredPresses);
+    }
+
+    /** The kinds of update the bot asked for the last time: Telegram gives no other. */
+    public synchronized List<String> allowedUpdates() {
+        return allowedUpdates;
+    }
+
     public synchronized List<Sent> sentTo(String chat) {
         return sent.stream().filter(s -> s.chat.equals(chat)).toList();
     }
@@ -100,9 +136,12 @@ public final class FakeTelegram {
         JsonNode body = JSON.readTree(exchange.getRequestBody().readAllBytes());
         Answer answer;
         if (path.equals("/bot" + TOKEN + "/getUpdates")) {
-            answer = updates(body.path("offset").asLong(0));
+            answer = updates(body.path("offset").asLong(0), body.path("allowed_updates").valueStream()
+                    .map(JsonNode::asString).toList());
         } else if (path.equals("/bot" + TOKEN + "/sendMessage")) {
             answer = send(body);
+        } else if (path.equals("/bot" + TOKEN + "/answerCallbackQuery")) {
+            answer = answered(body.path("callback_query_id").asString());
         } else {
             answer = new Answer(404, "{\"ok\":false,\"error_code\":404,\"description\":\"Not Found\"}");
         }
@@ -114,17 +153,21 @@ public final class FakeTelegram {
     }
 
     /** Like the real one: an offset confirms, and forgets, everything before it. */
-    private Answer updates(long offset) {
+    private Answer updates(long offset, List<String> allowed) {
         synchronized (this) {
             polls++;
+            allowedUpdates = allowed;
             if (failingPolls > 0) {
                 failingPolls--;
                 return new Answer(502, "Bad Gateway");
             }
             updates.removeIf(u -> u.id < offset);
-            if (!updates.isEmpty()) {
-                return new Answer(200, "{\"ok\":true,\"result\":[" + String.join(",", updates.stream().map(Update::json)
-                        .toList()) + "]}");
+            // Like the real one: a kind that was not asked for is never given.
+            List<String> given = updates.stream().map(Update::json)
+                    .filter(json -> allowed.contains(json.contains("\"callback_query\"") ? "callback_query" : "message"))
+                    .toList();
+            if (!given.isEmpty()) {
+                return new Answer(200, "{\"ok\":true,\"result\":[" + String.join(",", given) + "]}");
             }
         }
         try {
@@ -133,6 +176,11 @@ public final class FakeTelegram {
             Thread.currentThread().interrupt();
         }
         return new Answer(200, "{\"ok\":true,\"result\":[]}");
+    }
+
+    private synchronized Answer answered(String press) {
+        answeredPresses.add(press);
+        return new Answer(200, "{\"ok\":true,\"result\":true}");
     }
 
     /** From now on every message takes that long. */
@@ -158,6 +206,9 @@ public final class FakeTelegram {
             return refusal;
         }
         sent.add(new Sent(body.path("chat_id").asString(), body.path("text").asString()));
+        body.at("/reply_markup/inline_keyboard").valueStream().flatMap(JsonNode::valueStream)
+                .forEach(b -> buttons.add(new Button(body.path("chat_id").asString(), b.path("text").asString(),
+                        b.path("callback_data").asString())));
         return new Answer(200, "{\"ok\":true,\"result\":{\"message_id\":7}}");
     }
 }
