@@ -118,6 +118,10 @@ yawar:
       batch-wait: 1s
       retry-delay: 5s
       confirm-timeout: 5s
+    publications:
+      # When a round of the relay runs: it publishes what waits and marks it. "-" never.
+      cron: "${ANALYTICS_PUBLICATIONS_CRON:*/15 * * * * *}"
+      confirm-timeout: 5s
     training:
       # When the training of the week is asked for (America/Guayaquil); "-" never. Every day: the run of a week is
       # one, so only the first request of the week trains. Trainings also run on demand (POST …/models/train).
