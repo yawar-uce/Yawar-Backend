@@ -3,6 +3,7 @@ package ec.yawar.analytics.application.indicators;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ec.yawar.analytics.domain.indicators.AvailableUnits;
 import ec.yawar.analytics.domain.indicators.Dashboard;
 import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
@@ -98,6 +99,11 @@ class DashboardServiceTest {
         public Stock stock(Dataset dataset, UUID pointId, Instant now) {
             asked("stock " + dataset + " " + pointId + " " + now);
             return new Stock(List.of(new Stock.Level("O_NEG", "RBC", 4, 1)), 2);
+        }
+
+        @Override
+        public List<AvailableUnits> availableUnits(Dataset dataset, Instant now) {
+            throw new AssertionError("the dashboard does not look at single units");
         }
 
         @Override

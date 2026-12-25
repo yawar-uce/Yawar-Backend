@@ -74,6 +74,18 @@ class PeriodTest {
     }
 
     @Test
+    void onlyAPeriodThatIsAskedForHasALimit() {
+        LocalDate from = LocalDate.parse("2089-03-04");
+
+        // The service itself may describe a longer one: up to the last expiry of the stock, for instance.
+        assertThatCode(() -> new Period(from, from.plusDays(800))).doesNotThrowAnyException();
+        InvalidPeriodException inverted = catchThrowableOfType(InvalidPeriodException.class,
+                () -> new Period(from, from.minusDays(1)));
+        assertThat(inverted).isNotNull();
+        assertThat(inverted.reason()).isEqualTo(InvalidPeriodException.Reason.INVERTED);
+    }
+
+    @Test
     void itStartsAndEndsAtMidnightOfTheNetwork() {
         Period period = new Period(LocalDate.parse("2090-03-01"), LocalDate.parse("2090-03-04"));
 
