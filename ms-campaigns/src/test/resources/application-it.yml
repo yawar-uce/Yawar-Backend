@@ -11,3 +11,6 @@ yawar:
   campaigns:
     # No campaign is closed behind a test: each one moves the clock and runs the expiry itself.
     expiry-cron: "-"
+    invitations:
+      # Only for the tests: the key the donor ids are hashed with.
+      contact-key: it-only-contact-key-0123456789abcdef
