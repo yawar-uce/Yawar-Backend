@@ -1,6 +1,7 @@
 package ec.yawar.notifications.application.delivery;
 
 import ec.yawar.notifications.application.contact.ContactStore;
+import ec.yawar.notifications.application.contact.OptOutStore;
 import ec.yawar.notifications.application.invitation.InvitationOutcome;
 import ec.yawar.notifications.application.invitation.InvitationOutcomes;
 import ec.yawar.notifications.application.recipient.DonorData;
@@ -46,16 +47,18 @@ public class Deliveries implements DonorData {
     private final DeliveryStore store;
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final OptOutStore optOuts;
     private final RetainedContacts retained;
     private final DeliveryEvents events;
     private final InvitationOutcomes invitations;
     private final Clock clock;
 
-    Deliveries(DeliveryStore store, RecipientStore recipients, ContactStore contacts, RetainedContacts retained,
-            DeliveryEvents events, InvitationOutcomes invitations, Clock clock) {
+    Deliveries(DeliveryStore store, RecipientStore recipients, ContactStore contacts, OptOutStore optOuts,
+            RetainedContacts retained, DeliveryEvents events, InvitationOutcomes invitations, Clock clock) {
         this.store = store;
         this.recipients = recipients;
         this.contacts = contacts;
+        this.optOuts = optOuts;
         this.retained = retained;
         this.events = events;
         this.invitations = invitations;
@@ -112,13 +115,16 @@ public class Deliveries implements DonorData {
                 }
                 continue;
             }
-            Optional<Contact> contact = contact(recipients.find(delivery.donorId()), delivery.message().kind());
+            Recipient donor = recipients.find(delivery.donorId());
+            Optional<Contact> contact = contact(donor, delivery.message().kind());
             if (contact.isPresent()) {
                 return Optional.of(new Ready(delivery, address(contact.get(), channel)));
             }
             store.cancel(delivery.id());
             if (isInvitation(delivery)) {
-                invitations.end(delivery.source(), InvitationOutcome.SKIPPED_CONSENT);
+                // Without the consent the answer is the consent, whatever the donor chose about the invitations.
+                invitations.end(delivery.source(), donor.communications() ? InvitationOutcome.SKIPPED_OPT_OUT
+                        : InvitationOutcome.SKIPPED_CONSENT);
             }
         }
     }
@@ -127,6 +133,9 @@ public class Deliveries implements DonorData {
     private Optional<Contact> contact(Recipient donor, Kind kind) {
         if (donor.erased()) {
             return kind == Kind.CONTACT_BLOOD_BANK ? retained.find(donor.donorId()) : Optional.empty();
+        }
+        if (kind == Kind.CAMPAIGN_INVITATION && optOuts.optedOut(donor.donorId())) {
+            return Optional.empty();
         }
         return !NEEDS_CONSENT.contains(kind) || donor.communications() ? Optional.of(contacts.find(donor.donorId()))
                 : Optional.empty();

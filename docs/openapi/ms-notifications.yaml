@@ -32,7 +32,8 @@ info:
 
     **Optimistic concurrency.** `GET` and `PUT /settings` carry an `ETag` with the form `"<version>"`. `PUT` must send it
     back in `If-Match`: without the header 428 `if-match-required`; with another version, or a value that is not exactly
-    `"<digits>"`, 412 `stale-settings`. Linking or unlinking Telegram changes the version too: read again and repeat.
+    `"<digits>"`, 412 `stale-settings`. Linking or unlinking Telegram, and turning the invitations of campaigns off or
+    on, change the version too: read again and repeat.
 
     **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last path
     segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be shown
@@ -218,6 +219,7 @@ paths:
                     pointName: Centro de Donación Norte
                     pointAddress: Av. de la Prensa N45-12, Quito
                     reminderAt: "2027-01-07T14:30:00Z"
+                campaignInvitations: true
                 version: 4
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -228,10 +230,12 @@ paths:
     put:
       tags: [Settings]
       operationId: updateSettings
-      summary: Choose the channel
+      summary: Choose the channel and the invitations of campaigns
       description: >-
         Role: donor. TELEGRAM needs a linked chat (409 `telegram-not-linked`). PUSH is accepted and, until it exists,
-        delivered by email: see `effectiveChannel`.
+        delivered by email: see `effectiveChannel`. `campaignInvitations` turns the invitations of campaigns off or on
+        again; without it they stay as they are. It is about them alone: neither the consent nor the messages of the
+        appointments change.
       parameters:
         - name: If-Match
           in: header
@@ -747,10 +751,13 @@ components:
       properties:
         channel:
           $ref: "#/components/schemas/Channel"
+        campaignInvitations:
+          type: boolean
+          description: Receive the invitations of campaigns. Left out, it does not change
     Settings:
       type: object
       description: Everything stored about the donor, except the messages
-      required: [donorId, channel, telegram, consents, appointments, version]
+      required: [donorId, channel, telegram, consents, appointments, campaignInvitations, version]
       properties:
         donorId:
           type: string
@@ -778,6 +785,11 @@ components:
           description: Appointments that are kept to send their reminder
           items:
             $ref: "#/components/schemas/ReminderAppointment"
+        campaignInvitations:
+          type: boolean
+          description: >-
+            false: the person asked for no more invitations of campaigns. It is turned on again here. True until they
+            turn it off
         version:
           type: integer
           format: int64

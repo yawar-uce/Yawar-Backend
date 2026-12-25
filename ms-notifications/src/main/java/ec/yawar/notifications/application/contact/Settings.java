@@ -8,9 +8,10 @@ import java.util.List;
 /**
  * Everything that is stored about a donor, except the messages.
  *
- * @param telegramAvailable this environment has a bot
- * @param appointments      those to come, kept for their reminder
+ * @param telegramAvailable   this environment has a bot
+ * @param appointments        those to come, kept for their reminder
+ * @param campaignInvitations false when the donor asked for no more invitations of campaigns
  */
 public record Settings(Recipient recipient, Contact contact, boolean telegramAvailable,
-        List<Appointment> appointments) {
+        List<Appointment> appointments, boolean campaignInvitations) {
 }

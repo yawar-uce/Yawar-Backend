@@ -1,5 +1,6 @@
 package ec.yawar.notifications.application.invitation;
 
+import ec.yawar.notifications.application.contact.OptOutStore;
 import ec.yawar.notifications.application.invitation.InvitationStore.Origin;
 import ec.yawar.notifications.application.message.Messages;
 import ec.yawar.notifications.application.recipient.RecipientStore;
@@ -24,14 +25,16 @@ public class Invitations {
     private final InvitationStore store;
     private final InvitationOutcomes outcomes;
     private final RecipientStore recipients;
+    private final OptOutStore optOuts;
     private final Messages messages;
     private final Clock clock;
 
-    Invitations(InvitationStore store, InvitationOutcomes outcomes, RecipientStore recipients, Messages messages,
-            Clock clock) {
+    Invitations(InvitationStore store, InvitationOutcomes outcomes, RecipientStore recipients, OptOutStore optOuts,
+            Messages messages, Clock clock) {
         this.store = store;
         this.outcomes = outcomes;
         this.recipients = recipients;
+        this.optOuts = optOuts;
         this.messages = messages;
         this.clock = clock;
     }
@@ -48,6 +51,8 @@ public class Invitations {
         String source = InvitationOutcomes.sourceOf(invitation.id());
         if (!recipients.find(invitation.donorId()).communications() || !consents(recipients.lock(invitation.donorId()))) {
             outcomes.end(source, InvitationOutcome.SKIPPED_CONSENT);
+        } else if (optOuts.optedOut(invitation.donorId())) {
+            outcomes.end(source, InvitationOutcome.SKIPPED_OPT_OUT);
         } else if (!messages.toDonor(source, invitation.donorId(), Texts.invitation(invitation.subject(),
                 invitation.body()))) {
             outcomes.end(source, InvitationOutcome.FAILED);

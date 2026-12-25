@@ -21,6 +21,7 @@ record SettingsResponse(
         @Schema(requiredMode = RequiredMode.REQUIRED) Consents consents,
         @Schema(types = {"boolean", "null"}) Boolean eligible,
         @Schema(requiredMode = RequiredMode.REQUIRED) List<Appointment> appointments,
+        @Schema(requiredMode = RequiredMode.REQUIRED) boolean campaignInvitations,
         @Schema(requiredMode = RequiredMode.REQUIRED) long version) {
 
     @Schema(name = "TelegramSettings")
@@ -58,6 +59,7 @@ record SettingsResponse(
                 new Telegram(settings.telegramAvailable(), c.chatId() != null, c.chatId(), c.linkedAt()),
                 new Consents(!settings.recipient().erased(), settings.recipient().communications()),
                 settings.recipient().eligible(),
-                settings.appointments().stream().map(Appointment::from).toList(), c.version());
+                settings.appointments().stream().map(Appointment::from).toList(), settings.campaignInvitations(),
+                c.version());
     }
 }

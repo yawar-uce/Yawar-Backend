@@ -39,7 +39,9 @@ class SettingsController {
     }
 
     @Schema(name = "UpdateSettings")
-    record Update(@NotNull @Schema(requiredMode = RequiredMode.REQUIRED) Channel channel) {
+    record Update(@NotNull @Schema(requiredMode = RequiredMode.REQUIRED) Channel channel,
+            @Schema(description = "Receive the invitations of campaigns. Left out: it does not change")
+            Boolean campaignInvitations) {
     }
 
     @GetMapping("/settings")
@@ -52,7 +54,8 @@ class SettingsController {
     }
 
     @PutMapping("/settings")
-    @Operation(operationId = "updateSettings", summary = "Choose the channel", description = "Role: donor.")
+    @Operation(operationId = "updateSettings", summary = "Choose the channel and the invitations of campaigns",
+            description = "Role: donor.")
     @ApiResponse(responseCode = "200", description = "The new settings, with their `ETag`", content = @Content(
             mediaType = "application/json", schema = @Schema(implementation = SettingsResponse.class)))
     @ApiResponse(responseCode = "400", description = "`invalid-request`", content = @Content(
@@ -64,7 +67,8 @@ class SettingsController {
     ResponseEntity<SettingsResponse> put(@Parameter(hidden = true) Authentication user,
             @Parameter(required = true) @RequestHeader(name = "If-Match", required = false) String ifMatch,
             @Valid @RequestBody Update update) {
-        return answer(settings.choose(user.getName(), ETags.required(ifMatch), update.channel()));
+        return answer(settings.choose(user.getName(), ETags.required(ifMatch), update.channel(),
+                update.campaignInvitations()));
     }
 
     private static ResponseEntity<SettingsResponse> answer(Settings settings) {
