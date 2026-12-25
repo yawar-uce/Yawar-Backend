@@ -8,6 +8,7 @@ import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.Period;
 import ec.yawar.analytics.domain.indicators.Stock;
+import ec.yawar.analytics.infrastructure.config.IndicatorsProperties;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -137,7 +138,7 @@ public class ClickHouseIndicators implements IndicatorsReader {
 
     private final ClickHouse clickHouse;
 
-    public ClickHouseIndicators(ClickHouse clickHouse) {
+    public ClickHouseIndicators(ClickHouse clickHouse, IndicatorsProperties properties) {
         this.clickHouse = clickHouse;
     }
 

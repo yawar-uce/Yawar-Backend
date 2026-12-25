@@ -36,7 +36,8 @@ class ExpiryRiskServiceTest {
             case "O_NEG/PLASMA" -> OptionalDouble.of(0.5);
             default -> OptionalDouble.empty();
         };
-        ExpiryRiskService service = new ExpiryRiskService(reader, forecast, Clock.fixed(NOW, ZoneOffset.UTC));
+        ExpiryRiskService service = new ExpiryRiskService(reader, forecast, Clock.fixed(NOW, ZoneOffset.UTC),
+                () -> Duration.ZERO);
 
         ExpiryRisk risk = service.expiryRisk(Dataset.REAL);
 
@@ -57,7 +58,7 @@ class ExpiryRiskServiceTest {
         DemandForecast forecast = (dataset, bloodType, component) ->
                 dataset == Dataset.DEMO ? OptionalDouble.of(70.0) : OptionalDouble.empty();
 
-        ExpiryRisk risk = new ExpiryRiskService(reader, forecast, Clock.fixed(NOW, ZoneOffset.UTC))
+        ExpiryRisk risk = new ExpiryRiskService(reader, forecast, Clock.fixed(NOW, ZoneOffset.UTC), () -> Duration.ZERO)
                 .expiryRisk(Dataset.DEMO);
 
         assertThat(risk.dataset()).isEqualTo(Dataset.DEMO);

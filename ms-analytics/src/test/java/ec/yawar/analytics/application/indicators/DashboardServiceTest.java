@@ -28,7 +28,8 @@ class DashboardServiceTest {
     private static final DataSpan SPAN = new DataSpan(Instant.parse("2090-01-01T00:00:00Z"), NOW.minusSeconds(5));
 
     private final Reader reader = new Reader();
-    private final DashboardService service = new DashboardService(reader, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final DashboardService service = new DashboardService(reader, Clock.fixed(NOW, ZoneOffset.UTC),
+            () -> java.time.Duration.ZERO);
 
     @Test
     void withoutDatesItAnswersTheThirtyDaysThatEndTodayInTheNetwork() {
