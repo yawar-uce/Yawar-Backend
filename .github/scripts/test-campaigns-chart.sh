@@ -53,10 +53,12 @@ lacks() { # <description> <text> <fixed text>
 # --- no environment runs it yet ---
 render "$work/qa" values-qa.yaml
 render "$work/prod" values-prod.yaml
+ours='ms-campaigns|campaigns_|CAMPAIGNS_|mongo'
 for environment in qa prod; do
-  if grep -Eiq 'campaigns|mongo' "$work/$environment"; then
+  # Not the bare word: the realm describes the recruitment role as the staff of "campaigns".
+  if grep -Eiq "$ours" "$work/$environment"; then
     fail "nothing of ms-campaigns or MongoDB is rendered with the values of $environment"
-    grep -Ein 'campaigns|mongo' "$work/$environment" | head -3
+    grep -Ein "$ours" "$work/$environment" | head -3
   else
     pass "nothing of ms-campaigns or MongoDB is rendered with the values of $environment"
   fi
