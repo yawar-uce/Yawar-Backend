@@ -69,6 +69,12 @@ class FallbackController {
         return unavailable(exchange, "The campaigns service is temporarily unavailable. Try again shortly.");
     }
 
+    /** No stale data: an old figure of the stock or an old forecast would be read as today's. */
+    @RequestMapping("/fallback/ms-analytics")
+    Mono<Void> msAnalytics(ServerWebExchange exchange) {
+        return unavailable(exchange, "The analytics service is temporarily unavailable. Try again shortly.");
+    }
+
     /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
     @RequestMapping("/fallback/ms-cold-chain")
     Mono<Void> msColdChain(ServerWebExchange exchange) {
