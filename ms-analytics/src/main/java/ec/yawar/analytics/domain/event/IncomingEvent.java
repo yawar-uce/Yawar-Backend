@@ -20,8 +20,12 @@ public record IncomingEvent(
         String correlationId,
         Map<String, Object> payload) {
 
+    /** The history holds instants with milliseconds from 1970 to the end of 2199; nothing real is outside. */
+    private static final Instant FIRST = Instant.parse("1970-01-01T00:00:00Z");
+    private static final Instant AFTER_LAST = Instant.parse("2200-01-01T00:00:00Z");
+
     /** Whether the history can hold an event of that instant. */
     public boolean storable() {
-        return true;
+        return !occurredAt.isBefore(FIRST) && occurredAt.isBefore(AFTER_LAST);
     }
 }
