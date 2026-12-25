@@ -8,11 +8,11 @@ public final class Figures {
 
     /** Units, with two decimals. */
     public static double units(double value) {
-        return value;
+        return Math.round(value * 100) / 100.0;
     }
 
     /** An error or a coverage as a fraction, with four decimals; null stays null. */
     public static Double fraction(Double value) {
-        return value;
+        return value == null ? null : Math.round(value * 10_000) / 10_000.0;
     }
 }

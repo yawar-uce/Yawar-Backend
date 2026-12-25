@@ -1,12 +1,15 @@
 package ec.yawar.analytics.domain.model;
 
+import ec.yawar.analytics.domain.forecast.Accuracy;
 import ec.yawar.analytics.domain.forecast.ForecastMethod;
+import ec.yawar.analytics.domain.forecast.ForecastStatus;
 import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.Period;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -42,6 +45,32 @@ public record ModelPage(Dataset dataset, Period period, Instant updatedAt, Insta
      */
     public static ModelPage of(Dataset dataset, DataSpan span, ModelVersion current, List<ModelVersion> versions,
             int page, int size, long total) {
-        return new ModelPage(dataset, null, null, null, List.of(), 0, 0, 0, 0);
+        Period period = current == null || current.model().firstWeek() == null ? null
+                : new Period(current.model().firstWeek(), current.model().lastWeek().plusDays(6));
+        return new ModelPage(dataset, period, span.updatedAt(), span.dataSince(),
+                versions.stream().map(ModelPage::version).toList(), page, size, total,
+                (int) ((total + size - 1) / size));
+    }
+
+    private static Version version(ModelVersion version) {
+        TrainedModel model = version.model();
+        Accuracy accuracy = model.accuracy();
+        return new Version(version.version(), version.status(), version.trainedAt(), version.runId(),
+                model.weeksUsed(), model.backtestWeeks(), accuracy == null ? null : Figures.fraction(accuracy.wape()),
+                accuracy == null ? null : Figures.fraction(accuracy.mape()),
+                accuracy == null ? 0 : accuracy.mapeSkippedWeeks(),
+                accuracy == null ? null : Figures.fraction(accuracy.intervalCoverage()),
+                model.series().stream().filter(series -> series.forecast().status() == ForecastStatus.OK)
+                        .map(ModelPage::series).toList());
+    }
+
+    private static Series series(ModelSeries series) {
+        Accuracy accuracy = series.forecast().accuracy();
+        return new Series(series.bloodType(), series.component(), series.forecast().method(),
+                new TreeMap<>(series.forecast().parameters()), series.forecast().weeksUsed(),
+                accuracy == null ? null : Figures.fraction(accuracy.wape()),
+                accuracy == null ? null : Figures.fraction(accuracy.mape()),
+                accuracy == null ? 0 : accuracy.mapeSkippedWeeks(),
+                accuracy == null ? null : Figures.fraction(accuracy.intervalCoverage()));
     }
 }

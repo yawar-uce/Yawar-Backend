@@ -3,6 +3,7 @@ package ec.yawar.analytics.interfaces.rest;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -18,6 +19,9 @@ final class Parameters {
     private static final Pattern UUID_TEXT =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Pattern DATE_TEXT = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+
+    /** At most six digits: enough for every limit of the contract, and it always fits an int. */
+    private static final Pattern DIGITS = Pattern.compile("[0-9]{1,6}");
 
     private final Set<String> invalid = new TreeSet<>();
 
@@ -47,6 +51,30 @@ final class Parameters {
         }
         invalid.add(name);
         return null;
+    }
+
+    /** One of the values the contract lists; null when the parameter was not sent. */
+    String oneOf(String name, String value, List<String> allowed) {
+        if (value == null || allowed.contains(value)) {
+            return value;
+        }
+        invalid.add(name);
+        return null;
+    }
+
+    /** A whole number between two limits, both included; the default when the parameter was not sent. */
+    int integer(String name, String value, int minimum, int maximum, int byDefault) {
+        if (value == null) {
+            return byDefault;
+        }
+        if (DIGITS.matcher(value).matches()) {
+            int number = Integer.parseInt(value);
+            if (number >= minimum && number <= maximum) {
+                return number;
+            }
+        }
+        invalid.add(name);
+        return byDefault;
     }
 
     /** REAL when the parameter was not sent. */

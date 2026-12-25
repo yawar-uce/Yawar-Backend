@@ -1,12 +1,18 @@
 package ec.yawar.analytics.domain.model;
 
+import ec.yawar.analytics.domain.forecast.Accuracy;
+import ec.yawar.analytics.domain.forecast.DemandSeries;
 import ec.yawar.analytics.domain.forecast.ForecastMethod;
 import ec.yawar.analytics.domain.forecast.ForecastStatus;
+import ec.yawar.analytics.domain.forecast.Forecaster;
+import ec.yawar.analytics.domain.forecast.Interval;
+import ec.yawar.analytics.domain.forecast.SeriesForecast;
 import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.Period;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -57,6 +63,51 @@ public record ForecastList(Dataset dataset, Period period, Instant updatedAt, In
      */
     public static ForecastList of(Dataset dataset, DataSpan span, CurrentForecast forecast, LocalDate thisWeek,
             String bloodType, String component) {
-        return new ForecastList(dataset, new Period(thisWeek, thisWeek), null, null, null, null, List.of());
+        LocalDate first = forecast == null ? thisWeek : forecast.model().lastWeek().plusWeeks(1);
+        Period period = new Period(first, first.plusWeeks(Forecaster.HORIZON).minusDays(1));
+        List<Item> items = new ArrayList<>();
+        for (String oneType : DemandSeries.BLOOD_TYPES) {
+            for (String oneComponent : DemandSeries.COMPONENTS) {
+                if ((bloodType == null || bloodType.equals(oneType))
+                        && (component == null || component.equals(oneComponent))) {
+                    ModelSeries series = forecast == null ? null : forecast.model().series(oneType, oneComponent);
+                    items.add(series == null ? nothing(oneType, oneComponent) : item(series));
+                }
+            }
+        }
+        return new ForecastList(dataset, period, span.updatedAt(), span.dataSince(),
+                forecast == null ? null : forecast.modelVersion(), forecast == null ? null : forecast.trainedAt(),
+                items);
+    }
+
+    private static Item nothing(String bloodType, String component) {
+        return new Item(bloodType, component, ForecastStatus.INSUFFICIENT_DATA, null, true, 0, List.of(), null, 0,
+                null, null, List.of(), null);
+    }
+
+    private static Item item(ModelSeries series) {
+        SeriesForecast forecast = series.forecast();
+        List<Week> weeks = new ArrayList<>();
+        for (int ahead = 1; ahead <= forecast.weeks().size(); ahead++) {
+            Interval week = forecast.weeks().get(ahead - 1);
+            weeks.add(new Week(series.lastWeek().plusWeeks(ahead), Figures.units(week.demand()),
+                    Figures.units(week.low()), Figures.units(week.high())));
+        }
+        List<WeekUnits> history = new ArrayList<>();
+        int known = series.history().size();
+        for (int week = 0; week < known; week++) {
+            history.add(new WeekUnits(series.lastWeek().minusWeeks(known - 1L - week),
+                    Math.round(series.history().get(week))));
+        }
+        Accuracy accuracy = forecast.accuracy();
+        Accuracy baseline = forecast.baseline();
+        return new Item(series.bloodType(), series.component(), forecast.status(), forecast.method(),
+                forecast.shortHistory(), forecast.weeksUsed(), weeks,
+                accuracy == null ? null : Figures.fraction(accuracy.mape()),
+                accuracy == null ? 0 : accuracy.mapeSkippedWeeks(),
+                accuracy == null ? null : Figures.fraction(accuracy.wape()),
+                accuracy == null ? null : Figures.fraction(accuracy.intervalCoverage()), history,
+                baseline == null ? null : new Baseline(Figures.fraction(baseline.wape()),
+                        Figures.fraction(baseline.mape()), baseline.mapeSkippedWeeks()));
     }
 }
