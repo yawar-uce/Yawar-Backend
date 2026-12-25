@@ -2,7 +2,10 @@ package ec.yawar.analytics.infrastructure.clickhouse;
 
 import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
 import ec.yawar.analytics.application.indicators.IndicatorsReader;
+import ec.yawar.analytics.domain.indicators.Dashboard;
+import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
+import ec.yawar.analytics.domain.indicators.Period;
 import ec.yawar.analytics.domain.indicators.Stock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -66,6 +69,36 @@ public class ClickHouseIndicators implements IndicatorsReader {
             }
         }
         return new Stock(items, unknown);
+    }
+
+    @Override
+    public DataSpan span(Dataset dataset) {
+        return DataSpan.nothing();
+    }
+
+    @Override
+    public Dashboard.Donations donations(Dataset dataset, Period period, UUID pointId) {
+        return new Dashboard.Donations(0, List.of());
+    }
+
+    @Override
+    public Dashboard.Expiry expiry(Dataset dataset, Period period, UUID pointId) {
+        return new Dashboard.Expiry(0, 0, null);
+    }
+
+    @Override
+    public Dashboard.Demand demand(Dataset dataset, Period period) {
+        return new Dashboard.Demand(0, 0, List.of(), 0, null, null);
+    }
+
+    @Override
+    public Dashboard.Alerts alerts(Dataset dataset, Period period, UUID pointId) {
+        return new Dashboard.Alerts(0, 0);
+    }
+
+    @Override
+    public Dashboard.Campaigns campaigns(Dataset dataset, Period period) {
+        return new Dashboard.Campaigns(0, 0, 0, 0, 0, false);
     }
 
     private List<JsonNode> ask(String sql, Map<String, String> parameters) {
