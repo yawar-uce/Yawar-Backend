@@ -16,6 +16,7 @@ outbox of `yawar-platform`. Decisions: [ADR-055](../docs/adr/ADR-055-ms-notifica
 | request reserved, dispatched, delivered, rejected, cancelled, failed | the hospital of the request; `failed` also logistics | no |
 | an administrator asks them to contact the blood bank: a fixed text, never why | the donor | yes |
 | critical stock (grouped for 15 minutes) | logistics, administrators | no |
+| ms-campaigns asks to invite them to a campaign (with `COMMUNICATIONS`, and unless they turned the invitations off) | the donor | yes, after everything else |
 
 ## How it works
 1. The event writes the message in the inbox and a pending delivery, in one transaction.
@@ -25,8 +26,29 @@ outbox of `yawar-platform`. Decisions: [ADR-055](../docs/adr/ADR-055-ms-notifica
 
 A delivery that ends as `EXPIRED` was about an appointment that had already begun.
 
+## Invitations of campaigns
+ms-campaigns sends one command `notifications.send-invitation` for each donor, with the text of a template. This
+service never learns the campaign, and what it answers never names the donor.
+
+- The invitation is written in the inbox, with the link to book (`/donor/points`), and goes out by the channel of the
+  donor with the same tries, limits and fallback to email as every message.
+- `COMMUNICATIONS` and the switch of the donor are looked at when the command arrives and again just before sending.
+- One answer for each invitation, `campaigns.invitation-outcome`, when nothing else can happen to it: `SENT`, `FAILED`
+  (the tries ran out or there is no address), `SKIPPED_CONSENT` or `SKIPPED_OPT_OUT`. Invitations publish neither
+  `notifications.notification.sent` nor `.failed`, and the delivery log lists them without the donor: a campaign asks
+  for one blood type, so who was invited would tell the type of a donor.
+- **They go out last.** They share the limit of Telegram with the messages of the appointments, so the sender takes
+  them only when nothing else is due (`delivery.priority`). A 429 is not a try: with thousands queued, none is lost.
+- **Stopping them** changes `campaignInvitations` in the settings and nothing else: the consent and the messages of
+  the appointments stay. Three ways: the switch in `PUT /settings`, where it is also turned on again; the button
+  «No quiero más invitaciones» under each invitation in Telegram; and the link at the end of each email,
+  `/unsubscribe#<code>`, to a page of the web app. Mail filters open the links they see, so opening it stops nothing:
+  only the `POST` that the page sends when the person confirms does. A code is random (256 bits), stored as its
+  SHA-256, good once and for 90 days; the answer is the same whether it works or not.
+- With the account, the switch and the codes are deleted, and an invitation that still waited ends `SKIPPED_CONSENT`.
+
 ## Routes (for the edge, YAW-261)
-All need a token. The gateway and the service apply the same roles. "Every person" is every role but `agent`.
+All but the last need a token. The gateway and the service apply the same roles. "Every person" is every role but `agent`.
 
 | Method and path (`/api/v1/notifications`…) | Roles |
 |---|---|
@@ -34,6 +56,11 @@ All need a token. The gateway and the service apply the same roles. "Every perso
 | `GET`, `PUT /settings`; `POST /telegram-links`; `DELETE /telegram-link` | donor |
 | `GET /deliveries` | auditor, administrator |
 | `GET`, `POST /contact-requests` (it needs `Idempotency-Key`) | administrator |
+| `POST /campaigns/unsubscribe` | none: public |
+
+`POST /campaigns/unsubscribe` is limited by the service to 10 requests a minute for each address. The address is the
+last one a proxy with a private address added to `X-Forwarded-For` (`server.forward-headers-strategy: native`), so the
+edge has to forward that header and must not let a client reach the service without passing through it.
 
 `GET /ws` opens the WebSocket. It has no token in the request: the first frame brings it, and the service closes who sends
 none in 5 seconds. The edge must let it through without authorization, allow connections of hours (there is a ping every 30
