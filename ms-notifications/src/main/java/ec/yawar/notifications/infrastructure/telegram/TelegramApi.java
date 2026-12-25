@@ -23,8 +23,16 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class TelegramApi implements TelegramBot {
 
-    /** A text written to the bot in a private chat. */
-    record Update(long id, String chatId, String text) {
+    /**
+     * A text written to the bot in a private chat, or a button pressed there.
+     *
+     * @param press null when it is not a button
+     */
+    record Update(long id, String chatId, String text, Press press) {
+    }
+
+    /** A button under a message of the bot that somebody pressed. */
+    record Press(String id, String data) {
     }
 
     private static final Duration CONNECT = Duration.ofSeconds(2);
@@ -59,8 +67,12 @@ class TelegramApi implements TelegramBot {
         return result.valueStream().map(u -> {
             boolean mine = "private".equals(u.at("/message/chat/type").asString(""));
             return new Update(u.path("update_id").asLong(), u.at("/message/chat/id").asString(""),
-                    mine ? u.at("/message/text").asString("") : "");
+                    mine ? u.at("/message/text").asString("") : "", null);
         }).toList();
+    }
+
+    /** Tells Telegram that the press was heard. Nothing yet. */
+    void answer(String pressId) {
     }
 
     void send(String chatId, String text) {
