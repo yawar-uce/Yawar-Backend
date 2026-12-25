@@ -25,7 +25,9 @@ public record Dashboard(Dataset dataset, Period period, Instant updatedAt, Insta
 
         /** Every week that touches the period, the oldest first; a week without donations has 0. */
         public static Donations of(Period period, Map<LocalDate, Long> countByWeek) {
-            return new Donations(0, List.of());
+            List<WeekCount> weeks = period.weeks().stream()
+                    .map(week -> new WeekCount(week, countByWeek.getOrDefault(week, 0L))).toList();
+            return new Donations(weeks.stream().mapToLong(WeekCount::count).sum(), weeks);
         }
     }
 
@@ -41,7 +43,7 @@ public record Dashboard(Dataset dataset, Period period, Instant updatedAt, Insta
     public record Expiry(long expired, long ended, Double rate) {
 
         public static Expiry of(long expired, long ended) {
-            return new Expiry(0, 0, 0.0);
+            return new Expiry(expired, ended, ended == 0 ? null : (double) expired / ended);
         }
     }
 
@@ -60,7 +62,11 @@ public record Dashboard(Dataset dataset, Period period, Instant updatedAt, Insta
         /** Every week that touches the period; a week without requests has 0. The hours are null without deliveries. */
         public static Demand of(Period period, long requests, Map<LocalDate, Long> unitsByWeek, long delivered,
                 Double medianHours, Double p90Hours) {
-            return new Demand(0, 0, List.of(), 0, 0.0, 0.0);
+            List<WeekUnits> weeks = period.weeks().stream()
+                    .map(week -> new WeekUnits(week, unitsByWeek.getOrDefault(week, 0L))).toList();
+            boolean any = delivered > 0;
+            return new Demand(requests, weeks.stream().mapToLong(WeekUnits::units).sum(), weeks, delivered,
+                    any ? medianHours : null, any ? p90Hours : null);
         }
     }
 
