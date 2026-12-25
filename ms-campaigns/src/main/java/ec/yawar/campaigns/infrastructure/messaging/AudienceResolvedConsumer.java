@@ -4,17 +4,32 @@ import ec.yawar.campaigns.application.CampaignAutomation;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
 import ec.yawar.platform.inbox.ConsumerSupport;
+import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-/** The answers of ms-donors to {@code donors.resolve-audience}. */
+/**
+ * The answers of ms-donors to {@code donors.resolve-audience} (message {@code AudienceResolved} of
+ * docs/asyncapi/ms-campaigns.yaml). The platform runs {@link #handle} in the transaction of the idempotent inbox
+ * insert: an answer delivered again changes nothing, and one that breaks the contract is dead-lettered at once (also
+ * one that repeats a blood type, which the answer may never carry).
+ */
 @Component
 public class AudienceResolvedConsumer extends BaseConsumer {
 
     public static final String QUEUE_NAME = "campaigns.commands";
     public static final String EVENT_TYPE = "campaigns.audience-resolved";
 
+    private static final Logger log = LoggerFactory.getLogger(AudienceResolvedConsumer.class);
+    private static final Set<String> COUNT_MEMBERS = Set.of("audienceId", "mode", "total");
+
+    private final CampaignAutomation automation;
+
     AudienceResolvedConsumer(ConsumerSupport support, CampaignAutomation automation) {
         super(support);
+        this.automation = automation;
     }
 
     @Override
@@ -24,5 +39,23 @@ public class AudienceResolvedConsumer extends BaseConsumer {
 
     @Override
     protected void handle(Envelope envelope) {
+        Payloads payload = new Payloads(EVENT_TYPE, envelope.payload());
+        if (!EVENT_TYPE.equals(envelope.eventType())) {
+            throw payload.invalid("unexpected event type");
+        }
+        if (envelope.schemaVersion() != 1) {
+            throw payload.invalid("unsupported schema version");
+        }
+        UUID audienceId = payload.uuid("audienceId");
+        switch (payload.text("mode")) {
+            case "COUNT" -> {
+                payload.onlyMembers(COUNT_MEMBERS);
+                automation.counted(audienceId, payload.notNegative("total"));
+                log.info("Audience answer {}: the number of a campaign arrived", envelope.eventId());
+            }
+            // Retried and then kept in the dead-letter queue: the pages are not thrown away.
+            case "LAUNCH" -> throw new IllegalStateException("the pages of a launch are not handled yet (YAW-409)");
+            default -> throw payload.invalid("mode is not one of the contract");
+        }
     }
 }

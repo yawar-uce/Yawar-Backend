@@ -129,16 +129,7 @@ public class CampaignService {
      * @throws ec.yawar.campaigns.domain.CampaignWithoutRecipientsException its number is zero
      */
     public Campaign launch(UUID id, OptionalLong expectedVersion) {
-        return work.run(() -> {
-            Campaign campaign = current(id, expectedVersion);
-            CampaignTemplate template = CampaignTemplates.find(campaign.templateId())
-                    .orElseThrow(UnknownTemplateException::new);
-            Campaign active = campaign.launch(template, UUID.randomUUID(), now());
-            store.update(active);
-            outbox.append(CampaignMessages.launched(active));
-            outbox.append(CampaignMessages.whoToInvite(active));
-            return active;
-        });
+        return work.run(() -> CampaignLaunch.start(current(id, expectedVersion), now(), store, outbox));
     }
 
     public Campaign cancel(UUID id, OptionalLong expectedVersion) {
