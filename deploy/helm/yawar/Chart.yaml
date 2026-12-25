@@ -51,6 +51,11 @@ dependencies:
     repository: file://../yawar-service
     condition: ms-campaigns.enabled         # off, with its MongoDB, until its node exists (README.md)
   - name: yawar-service
+    alias: ms-analytics
+    version: 0.1.0
+    repository: file://../yawar-service
+    condition: ms-analytics.enabled         # off, with its ClickHouse, until its node exists (README.md)
+  - name: yawar-service
     alias: ms-cold-chain
     version: 0.1.0
     repository: file://../yawar-service

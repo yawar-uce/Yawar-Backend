@@ -62,6 +62,7 @@ login when it is given).
 | `n8n-smtp` | Gmail server and account of n8n (`SMTP_USER`, `SMTP_PASSWORD`) and recipient (`N8N_ADMIN_EMAIL`) |
 | `n8n-secrets` | n8n login (`N8N_OWNER_EMAIL` and `N8N_OWNER_PASSWORD`; default `admin@yawar.lab` and a random password), its encryption key and broker password |
 | `ms-campaigns-secrets`, `mongodb-secrets` | account of ms-campaigns on MongoDB (`CAMPAIGNS_DB_USER`, `CAMPAIGNS_DB_PASSWORD`, the same in both), the MongoDB administrator (`MONGO_INITDB_ROOT_*`, only in `mongodb-secrets`) and `CAMPAIGNS_CONTACT_KEY`, the key the donor ids are hashed with: never change it, or the donors invited before are not recognized |
+| `ms-analytics-secrets`, `clickhouse-secrets` | account of ms-analytics on ClickHouse (`ANALYTICS_DB_USER`, `ANALYTICS_DB_PASSWORD`; the same values as `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`), kept once created; broker, Config Server and Eureka logins. No AWS key |
 | `keycloak-google` (optional) | `KC_GOOGLE_ENABLED`, `KC_GOOGLE_CLIENT_ID`, `KC_GOOGLE_CLIENT_SECRET` |
 
 ## Observability
@@ -199,6 +200,22 @@ one node that is a replica set with access control, started by the scripts of th
 (`deploy/local/mongodb`, linked from `files/mongodb`). `.github/scripts/test-campaigns-chart.sh` checks both states
 without a cluster. It has never been installed: before an environment turns it on it needs a node with 1.3 GiB to
 spare (768 Mi + 512 Mi of limits) and 2 Gi of disk, the routes in the edge, and a first run in the kind smoke test.
+
+## ms-analytics and ClickHouse
+`ms-analytics.enabled` is `false` in every values file: no environment runs it yet, and its image is not published
+while it is off. Turning it on renders the service and, with it, ClickHouse (`templates/clickhouse.yaml`): a
+StatefulSet of one node, with only its HTTP interface, started by the entrypoint and with the settings of the local
+stack (`deploy/local/clickhouse`, linked from `files/clickhouse`), which refuse the account `default`.
+`.github/scripts/test-analytics-chart.sh` checks both states without a cluster.
+
+- **The weekly training has no CronJob.** The service asks for it on its own schedule (`ANALYTICS_TRAINING_CRON`,
+  every day at 06:00 in America/Guayaquil); the run of a week is one whoever asks, and the queue lets one replica
+  train at a time. A CronJob would be one more who asks, with one more image to keep.
+- **The monthly archive** goes to an `emptyDir` (`/var/lib/yawar/archive`): the files are lost with the pod. The
+  durable store is the bucket (`ANALYTICS_ARCHIVE_STORE=s3`), which needs Terraform first.
+- It has never been installed: before an environment turns it on it needs a node with 1.8 GiB to spare (768 Mi +
+  1 Gi of limits) and 5 Gi of disk, the routes in the edge, and a first run in the kind smoke test. Whether the
+  ClickHouse image starts as user 101 with these mounts is checked only there.
 
 ## Pending
 - The ClusterIssuer `letsencrypt-prod` and the Ingress controller come with the cluster (YAW-215, YAW-219).

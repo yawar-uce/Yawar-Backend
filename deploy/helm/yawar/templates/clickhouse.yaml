@@ -1,0 +1,82 @@
+{{- if (index .Values "ms-analytics").enabled }}
+{{- /* analytics_db of ms-analytics on an in-cluster ClickHouse (YAW-423): one node, started by the entrypoint and with
+       the settings of the local stack (deploy/local/clickhouse, linked from files/clickhouse), made for 1 GiB. The
+       entrypoint refuses to start without an account of its own: the image then removes `default`. It exists only
+       with the service: nothing else uses it. Secret clickhouse-secrets: CLICKHOUSE_USER and CLICKHOUSE_PASSWORD, the
+       same values as ANALYTICS_DB_USER and ANALYTICS_DB_PASSWORD in ms-analytics-secrets. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-settings
+  labels: {{- include "yawar.labels" "clickhouse" | nindent 4 }}
+data:
+  {{- range list "clickhouse-entrypoint.sh" "config-yawar-small.xml" "users-yawar-small.xml" }}
+  {{ . }}: |
+    {{- $.Files.Get (printf "files/clickhouse/%s" .) | required (printf "files/clickhouse/%s is missing" .) | nindent 4 }}
+  {{- end }}
+---
+{{- /* Only the HTTP interface: the service uses no driver and nothing speaks the native protocol. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+  labels: {{- include "yawar.labels" "clickhouse" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: clickhouse }
+  ports: [{ name: http, port: 8123 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse
+  labels: {{- include "yawar.labels" "clickhouse" | nindent 4 }}
+spec:
+  serviceName: clickhouse
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: clickhouse }
+  template:
+    metadata:
+      labels: {{- include "yawar.labels" "clickhouse" | nindent 8 }}
+      annotations:
+        checksum/settings: {{ printf "%s%s%s" (.Files.Get "files/clickhouse/clickhouse-entrypoint.sh") (.Files.Get "files/clickhouse/config-yawar-small.xml") (.Files.Get "files/clickhouse/users-yawar-small.xml") | sha256sum }}
+    spec:
+      {{- with include "yawar.placement" .Values.clickhouse }}
+      {{- . | trim | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101 }
+      containers:
+        - name: clickhouse
+          image: {{ .Values.clickhouse.image }}
+          command: ["/bin/sh", "/opt/yawar/clickhouse-entrypoint.sh"]
+          ports: [{ containerPort: 8123 }]
+          envFrom: [{ secretRef: { name: clickhouse-secrets } }]
+          env:
+            - { name: CLICKHOUSE_DB, value: {{ .Values.global.database.names.analytics | quote }} }
+          startupProbe: &ready
+            httpGet: { path: /ping, port: 8123 }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe: *ready
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, seccompProfile: { type: RuntimeDefault } }
+          resources: {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/clickhouse }
+            - { name: logs, mountPath: /var/log/clickhouse-server }
+            - { name: settings, mountPath: /opt/yawar/clickhouse-entrypoint.sh, subPath: clickhouse-entrypoint.sh, readOnly: true }
+            - { name: settings, mountPath: /etc/clickhouse-server/config.d/yawar-small.xml, subPath: config-yawar-small.xml, readOnly: true }
+            - { name: settings, mountPath: /etc/clickhouse-server/users.d/yawar-small.xml, subPath: users-yawar-small.xml, readOnly: true }
+      volumes:
+        - name: settings
+          configMap: { name: clickhouse-settings, defaultMode: 0555 }
+        - name: logs
+          emptyDir: { sizeLimit: 128Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.clickhouse.storage }} } }
+{{- end }}
