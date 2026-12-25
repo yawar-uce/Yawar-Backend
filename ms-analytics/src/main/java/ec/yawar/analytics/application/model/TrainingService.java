@@ -47,17 +47,20 @@ public class TrainingService {
      * Trains the dataset of the run with the whole weeks there are, keeps the result as a new version, makes it the
      * current one only if it is better over the same weeks, and leaves the forecast of today in force. A failure ends
      * the run as FAILED; it is never thrown.
+     *
+     * @return false only when not even the state of the run could be read or written: the same run must then be
+     *         handed in again later
      */
-    public void run(UUID runId) {
+    public boolean run(UUID runId) {
         TrainingRun run;
         try {
             run = runs.find(runId).orElse(null);
         } catch (AnalyticsUnavailableException e) {
             log.warn("Training run {} could not be read: the database is not available", runId);
-            return;
+            return true;
         }
         if (run == null || run.status().finished()) {
-            return;
+            return true;
         }
         try {
             run = run.started(clock.instant());
@@ -70,6 +73,7 @@ public class TrainingService {
             log.error("Training run {} failed", runId, e);
             end(run.failed(TrainingRun.INTERNAL, clock.instant()));
         }
+        return true;
     }
 
     private TrainingRun train(TrainingRun run) {
