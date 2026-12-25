@@ -104,6 +104,14 @@ yawar:
       password: ${ANALYTICS_DB_PASSWORD}
       connect-timeout: 2s
       query-timeout: 5s
+    ingestion:
+      # The events of the queue analytics.events are stored in batches of batch-size or of batch-wait, whichever
+      # comes first. batch-size is also the prefetch: the most the service holds without an acknowledgement.
+      # retry-delay: the wait before reading again when ClickHouse could not take a batch.
+      batch-size: 500
+      batch-wait: 1s
+      retry-delay: 5s
+      confirm-timeout: 5s
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).

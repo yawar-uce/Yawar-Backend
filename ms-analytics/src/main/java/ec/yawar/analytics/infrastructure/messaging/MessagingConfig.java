@@ -4,6 +4,8 @@ import ec.yawar.analytics.application.ingest.EventIngestion;
 import ec.yawar.analytics.application.ingest.EventReading;
 import ec.yawar.analytics.application.ingest.EventSource;
 import ec.yawar.platform.envelope.EnvelopeCodec;
+import ec.yawar.platform.inbox.ConsumerTopology;
+import org.springframework.amqp.core.Declarables;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -13,6 +15,16 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(IngestionProperties.class)
 class MessagingConfig {
+
+    /**
+     * {@code analytics.events}, with its retry and dead letter queues, takes every event of the seven services that
+     * make the history of the network. Never {@code analytics.#}: what this service publishes is not history.
+     */
+    @Bean
+    Declarables analyticsEventsTopology() {
+        return ConsumerTopology.events(RabbitEventSource.QUEUE, "donors.#", "appointments.#", "inventory.#",
+                "coldchain.#", "distribution.#", "notifications.#", "campaigns.#");
+    }
 
     @Bean
     DeadLetters deadLetters(ConnectionFactory connectionFactory, IngestionProperties properties) {
