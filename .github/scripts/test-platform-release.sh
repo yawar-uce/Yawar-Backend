@@ -9,6 +9,9 @@
 #
 # And what no environment runs yet (YAW-383, YAW-392): ms-traceability and ms-notifications are not rendered with the qa nor the production values, and
 # enabling one renders the service with its database Job.
+#
+# And the trace sampling of production (YAW-341): 0.2 in every service, also in the ones that are still off there, because
+# yawar-config no longer sets it and the default of a service is 1.0.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -131,6 +134,17 @@ for name in traceability notifications; do
     fi
   fi
   cp "$qa.off" "$qa"
+done
+
+# --- production samples 20 % of the traces (YAW-341), also in the services that it does not run yet ---
+off=(ms-inventory ms-distribution ms-traceability ms-notifications)
+for s in "${off[@]}"; do check "production" "$without" "$s" stopped; done
+render_with "$prod" values-prod.yaml --set "$(IFS=,; echo "${off[*]/%/.enabled=true}")"
+cp "$prod" "$qa"                           # manifest() reads $qa
+for s in api-gateway ms-donors ms-appointments ms-cold-chain "${off[@]}"; do
+  sampling=$(manifest Deployment "$s" | awk '/^name: TRACING_SAMPLING$/ { getline; print }')
+  if [ "$sampling" = 'value: "0.2"' ]; then echo "PASS production: $s samples 0.2 of the traces"
+  else echo "FAIL production: $s has TRACING_SAMPLING '${sampling:-not set}', not 0.2"; failures=$((failures + 1)); fi
 done
 rm -f "$prod" "$prod.err" "$qa.on" "$qa.on.err" "$qa.off"
 rm -f "$qa" "$qa.err"
