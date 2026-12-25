@@ -12,6 +12,10 @@ yawar:
     indicators:
       # Every test reads what it has just written; the test of the load turns the memory on itself.
       cache-ttl: 0s
+    archive:
+      # No test waits for a time of the day; every test that archives has its own folder.
+      cron: "-"
+      folder: ${java.io.tmpdir}/yawar-analytics-it-archive
     publications:
       # No test waits for a round: the one that checks the relay calls it.
       cron: "-"
