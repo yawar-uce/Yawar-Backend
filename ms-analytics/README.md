@@ -338,6 +338,9 @@ java -jar ms-analytics.jar --yawar.analytics.archive.command=restore --yawar.ana
 Known limits: archiving again a month that lost part of its events replaces the file with the smaller one; the
 default folder is under the temporary one, so without a volume the files do not outlive the container.
 
+In the local stack the archive is the volume `analytics-archive` (`/var/lib/yawar/archive`, a folder the image
+already has for the user of the service); in the chart it is an `emptyDir`, lost with the pod.
+
 ## Running it locally
 
 ```bash

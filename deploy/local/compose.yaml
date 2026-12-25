@@ -814,6 +814,9 @@ services:
       ANALYTICS_DB_USER: ${ANALYTICS_DB_USER:-analytics_app}
       # Not `:?`: an .env created before this service must keep working for the other profiles.
       ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:-}
+      # The monthly archive (Parquet), in a volume: it outlives the container.
+      ANALYTICS_ARCHIVE_STORE: folder
+      ANALYTICS_ARCHIVE_FOLDER: /var/lib/yawar/archive
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
@@ -825,6 +828,8 @@ services:
       EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
       EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    volumes:
+      - analytics-archive:/var/lib/yawar/archive
     ports:
       - "127.0.0.1:${ANALYTICS_PORT:-8089}:8089"
     depends_on:
@@ -1191,3 +1196,4 @@ volumes:
   mosquitto-data:
   mongodb-data:
   clickhouse-data:
+  analytics-archive:

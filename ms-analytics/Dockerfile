@@ -31,7 +31,8 @@ FROM eclipse-temurin:21.0.13_9-jre-alpine
 # Patched OS packages (Trivy V-03), then a numeric UID so Kubernetes runAsNonRoot can verify it.
 # Alpine security fixes: CI passes the date, so a cached copy of this layer is at most one day old (YAW-232).
 ARG SECURITY_UPDATES_DATE=unset
-RUN echo "Alpine security updates of $SECURITY_UPDATES_DATE" && apk upgrade --no-cache && addgroup -S -g 10001 yawar && adduser -S -u 10001 -G yawar yawar
+RUN echo "Alpine security updates of $SECURITY_UPDATES_DATE" && apk upgrade --no-cache && addgroup -S -g 10001 yawar && adduser -S -u 10001 -G yawar yawar \
+  && mkdir -p /var/lib/yawar/archive && chown 10001:10001 /var/lib/yawar/archive
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
 COPY --from=build /extracted/spring-boot-loader/ ./
