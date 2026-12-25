@@ -48,7 +48,7 @@ class UnitStateIT extends AbstractAnalyticsIT {
                 delivered(unit + "-r", 3, at(4), unit)));
 
         assertThat(orders).isEqualTo(120);
-        assertThat(states()).hasSize(120).containsOnly(Map.entry("DELIVERED", 120L));
+        assertThat(states()).containsOnly(Map.entry("DELIVERED", 120L));
     }
 
     @Test
