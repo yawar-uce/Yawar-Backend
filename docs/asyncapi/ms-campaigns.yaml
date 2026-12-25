@@ -368,7 +368,7 @@ components:
       name: CampaignLaunched
       title: Campaign launched
       summary: A campaign is ACTIVE.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -457,7 +457,7 @@ components:
       name: ResolveAudience
       title: Resolve audience
       summary: Count or list the donors of one blood type who may be invited.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
