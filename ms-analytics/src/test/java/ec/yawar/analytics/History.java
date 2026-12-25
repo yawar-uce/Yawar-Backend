@@ -26,11 +26,14 @@ public final class History {
     private History() {
     }
 
-    /** Empties the history, the fictitious demand, the models and the runs: every test starts from nothing. */
+    /**
+     * Empties the history, the fictitious demand, the models, the runs and what waits to be published: every test
+     * starts from nothing.
+     */
     public static void clear(ClickHouse clickHouse) {
         clickHouse.execute("TRUNCATE TABLE events", Map.of());
         clickHouse.execute("TRUNCATE TABLE demo_demand", Map.of());
-        for (String table : List.of("model_versions", "forecasts", "training_runs")) {
+        for (String table : List.of("model_versions", "forecasts", "training_runs", "publications")) {
             clickHouse.execute("TRUNCATE TABLE " + table, Map.of());
         }
     }
