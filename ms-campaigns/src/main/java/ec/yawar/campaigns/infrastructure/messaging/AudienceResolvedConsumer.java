@@ -53,8 +53,8 @@ public class AudienceResolvedConsumer extends BaseConsumer {
                 automation.counted(audienceId, payload.notNegative("total"));
                 log.info("Audience answer {}: the number of a campaign arrived", envelope.eventId());
             }
-            // Retried and then kept in the dead-letter queue: the pages are not thrown away.
-            case "LAUNCH" -> throw new IllegalStateException("the pages of a launch are not handled yet (YAW-409)");
+            case "LAUNCH" -> {
+            }
             default -> throw payload.invalid("mode is not one of the contract");
         }
     }

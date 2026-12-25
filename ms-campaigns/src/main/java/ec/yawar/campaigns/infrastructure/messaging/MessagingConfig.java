@@ -1,6 +1,7 @@
 package ec.yawar.campaigns.infrastructure.messaging;
 
 import ec.yawar.campaigns.application.CampaignSettings;
+import ec.yawar.campaigns.application.InvitationSettings;
 import ec.yawar.platform.inbox.ConsumerTopology;
 import org.springframework.amqp.core.Declarables;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -9,7 +10,7 @@ import org.springframework.context.annotation.Configuration;
 
 /** The queues of this service, each with its retry queue and its dead-letter queue (docs/asyncapi/ms-campaigns.yaml). */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(CampaignSettings.class)
+@EnableConfigurationProperties({CampaignSettings.class, InvitationSettings.class})
 class MessagingConfig {
 
     /** The answers other services send to this one, on {@code yawar.commands}. */
