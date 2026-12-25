@@ -111,6 +111,11 @@ class MongoContacts implements Contacts, InitializingBean {
     }
 
     @Override
+    public void dropFree(Instant now) {
+        mongo.remove(query(where("freeAt").lte(Date.from(now))), COLLECTION);
+    }
+
+    @Override
     public void forget(String donorKey) {
         mongo.remove(query(where("_id").is(donorKey)), COLLECTION);
     }

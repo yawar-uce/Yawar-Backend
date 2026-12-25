@@ -29,6 +29,9 @@ public interface Contacts {
     /** The invitation of that launch did not go out: the donor is free at once, unless another launch holds them. */
     void release(String donorKey, UUID launchId);
 
+    /** Drops the donors who are free at that instant. The database does it by itself; this makes sure. */
+    void dropFree(Instant now);
+
     /** Erases what is kept of a donor here. */
     void forget(String donorKey);
 }

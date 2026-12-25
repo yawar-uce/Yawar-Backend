@@ -47,6 +47,12 @@ public interface CampaignStore {
     /** CANCELLED campaigns that had been launched, cancelled at {@code since} or later, the last one first. */
     List<Campaign> cancelledAfterLaunch(Instant since, int limit);
 
+    /** The campaigns closed or cancelled at that instant or before whose contacts were not erased yet, oldest first. */
+    List<UUID> endedWithContacts(Instant notAfter, int limit);
+
+    /** Notes that the contacts of a campaign were erased. It is not a change of the campaign: no new version. */
+    void contactsErased(UUID id, Instant at);
+
     /**
      * Every member is optional (null: any). {@code pointId} selects the campaigns of that point only, never the ones
      * for every point.

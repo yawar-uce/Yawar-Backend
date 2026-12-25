@@ -123,6 +123,9 @@ yawar:
       # outlives the hour here.
       command-retention: PT30M
       purge-cron: "0 */10 * * * *"
+      # When the invitations of the campaigns that ended 90 days ago lose the key of their donor (- turns it off).
+      # The totals stay; nothing says any more who was invited.
+      erase-cron: "0 30 3 * * *"
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).

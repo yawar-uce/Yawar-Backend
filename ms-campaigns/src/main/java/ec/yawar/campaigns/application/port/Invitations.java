@@ -49,6 +49,13 @@ public interface Invitations {
      */
     Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at);
 
+    /**
+     * Takes the key of the donor out of every invitation of a campaign: they still count, and belong to nobody.
+     *
+     * @return how many had one
+     */
+    int forgetCampaign(UUID campaignId);
+
     /** The last invitation that donor had at that instant, whatever became of it. */
     Optional<Invitation> latest(String donorKey, Instant notAfter);
 
