@@ -60,6 +60,52 @@ kept by its own team, and what is needed is small.
   way is run again from its first statement. Write every statement so that it can be repeated
   (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE … ADD COLUMN IF NOT EXISTS`).
 
+## The history of events
+
+The quorum queue `analytics.events` (with `analytics.events.retry` and `analytics.events.dlq`) is bound to
+`donors.#`, `appointments.#`, `inventory.#`, `coldchain.#`, `distribution.#`, `notifications.#` and `campaigns.#` of
+`yawar.events`, and never to `analytics.#`. Every event ends as one row of the table `events`.
+
+**Where the events come from is behind a port**, `application.ingest.EventSource`. RF-32 says Kafka; today the
+adapter is `infrastructure.messaging.RabbitEventSource`, and the day the events come from Kafka only that adapter
+changes: the port states what any source must keep (bounded batches, confirmation after the store, one bad message
+put aside alone, waiting when the store is down).
+
+**Batches.** One consumer with a prefetch of 500: the service never holds more than one batch, however long the
+queue is (with 50,000 events queued the broker never had more than 500 unacknowledged). A batch is written when it
+has 500 events or after one second, in one INSERT (one per month, and a batch is nearly always of one month). The
+acknowledgement leaves **after** ClickHouse confirmed the INSERT.
+
+| What happens | What the service does |
+|---|---|
+| A message is not a Yawar envelope, or its date is outside 1970–2199 | It goes alone to `analytics.events.dlq`, with the reason in the header `x-yawar-error` (never a part of the message); the rest of the batch is stored |
+| ClickHouse says the data of the batch is wrong | The events are written one by one; the one refused alone goes to the dead letters |
+| ClickHouse is down, or refuses for any other reason | Nothing is acknowledged: the batch goes back to the queue and the reader waits `retry-delay` (5 s). No attempt is counted, so nothing goes to the dead letters however long it lasts |
+| The dead letter queue does not confirm | The same: the batch goes back and is read again |
+| The service dies between the INSERT and the acknowledgement | The batch comes again and is written again; it counts once |
+
+**Counted once.** `events` is a `ReplacingMergeTree` ordered by `event_id` with one partition per month of the
+event. ClickHouse drops the repeats when it merges parts, and it merges when it wants, so **every query reads
+`events FINAL`**, which gives the same answer before and after a merge. The tests stop the merges to prove it.
+
+**What is stored.** Of the envelope: `eventId`, `eventType`, `producer`, `aggregateId`, `aggregateVersion`,
+`occurredAt`, `schemaVersion` and `correlationId` (not `causationId` nor `traceparent`). Of the payload, only the
+members listed for that event type in `domain.event.AllowedFields`; a test compares the lists with the AsyncAPI
+files of the seven services, so a new event needs a decision before the build passes. An event of a type that is
+in no list is stored with its envelope and an empty payload (`known = false`).
+
+No person is in the history:
+
+- `donorId` and `userId` are in no list, and a listed member only keeps scalars, so nothing travels inside an
+  object.
+- The `aggregateId` of every `donors.*` event is the donor id: it is stored empty, for known and unknown types.
+- A unit does not keep its `donationId`, nor a donation its `appointmentId`: a blood type cannot be followed back
+  to an appointment.
+- No free text (`label`, `pointName`, `pointAddress`).
+
+`yawar.analytics.ingestion.batch-size` (500), `batch-wait` (1 s), `retry-delay` (5 s) and `confirm-timeout` (5 s)
+change the figures above.
+
 ## Running it locally
 
 ```bash
