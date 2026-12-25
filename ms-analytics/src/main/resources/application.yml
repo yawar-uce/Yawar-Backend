@@ -126,8 +126,19 @@ yawar:
     archive:
       # When the month that ended is archived, if its file is not there yet (America/Guayaquil); "-" never.
       cron: "${ANALYTICS_ARCHIVE_CRON:0 30 6 * * *}"
-      # The folder of the files (Parquet, one per month). Local work only: it must be a volume to outlive the pod.
-      folder: ${ANALYTICS_ARCHIVE_FOLDER:./archive}
+      # Where the files are kept: folder, or s3 (a bucket; off until it is chosen here).
+      store: ${ANALYTICS_ARCHIVE_STORE:folder}
+      # The folder of the files (Parquet, one per month), for local work. By default under the temporary folder,
+      # which the image can write: give it a volume for the files to outlive the container.
+      folder: ${ANALYTICS_ARCHIVE_FOLDER:${java.io.tmpdir}/yawar-analytics-archive}
+      s3:
+        # Read only when the store is s3. There is no key here or anywhere else: the credentials are those of the
+        # environment (in the cluster, the role of the machine).
+        bucket: ${ANALYTICS_ARCHIVE_S3_BUCKET:}
+        region: ${ANALYTICS_ARCHIVE_S3_REGION:}
+        prefix: ${ANALYTICS_ARCHIVE_S3_PREFIX:analytics/}
+        # Only for an S3 that is not the one of AWS (a simulated one): its address. Empty for Amazon S3.
+        endpoint: ${ANALYTICS_ARCHIVE_S3_ENDPOINT:}
       # The longest wait for ClickHouse to write or read one file.
       timeout: 60s
     demo:
