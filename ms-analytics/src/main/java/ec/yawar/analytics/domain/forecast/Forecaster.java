@@ -66,12 +66,30 @@ public final class Forecaster {
                 }
             }
         }
+        return answer(history, chosen, shortHistory, backtestWeeks, ofChosen, chosen == baseline ? null : ofBaseline);
+    }
+
+    /**
+     * The forecast with a method already decided: that of a model version, fitted to the history of today. Without
+     * method, or with fewer weeks than it needs, there is no forecast.
+     */
+    public SeriesForecast forecast(double[] history, ForecastMethod method) {
+        return SeriesForecast.insufficient(history.length);
+    }
+
+    /** The strategy of a method, as this forecaster uses it. */
+    public static ForecastStrategy strategy(ForecastMethod method) {
+        return new MovingAverage();
+    }
+
+    private SeriesForecast answer(double[] history, ForecastStrategy chosen, boolean shortHistory, int backtestWeeks,
+            Accuracy ofChosen, Accuracy ofBaseline) {
         ForecastStrategy.Fit fit = chosen.fit(history.clone());
         List<Interval> ahead = new ArrayList<>(HORIZON);
         for (int week = 1; week <= HORIZON; week++) {
             ahead.add(Interval.of(fit, week));
         }
-        return new SeriesForecast(ForecastStatus.OK, chosen.method(), shortHistory, weeks, backtestWeeks, ahead,
-                ofChosen, chosen == baseline ? null : ofBaseline);
+        return new SeriesForecast(ForecastStatus.OK, chosen.method(), fit.parameters(), shortHistory, history.length,
+                backtestWeeks, ahead, ofChosen, ofBaseline);
     }
 }

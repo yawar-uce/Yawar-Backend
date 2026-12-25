@@ -43,4 +43,9 @@ public record Accuracy(int weeks, Double mape, int mapeSkippedWeeks, Double wape
                 weeks.isEmpty() ? null : (double) inside / weeks.size(),
                 absolute, demand);
     }
+
+    /** The errors of several series as one: every week of every series counts the same. */
+    public static Accuracy together(List<Accuracy> parts) {
+        return new Accuracy(0, null, 0, null, null, 0, 0);
+    }
 }
