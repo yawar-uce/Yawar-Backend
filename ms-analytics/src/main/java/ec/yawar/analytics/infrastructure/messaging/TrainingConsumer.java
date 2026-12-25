@@ -1,5 +1,6 @@
 package ec.yawar.analytics.infrastructure.messaging;
 
+import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
 import ec.yawar.analytics.application.model.TrainingService;
 import ec.yawar.analytics.application.publication.PublicationRelay;
 import ec.yawar.platform.envelope.Envelope;
@@ -18,6 +19,9 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
  * <p>A run that ended, well or badly, is acknowledged. When not even the state of the run could be read or written
  * (the database is away), the message is rejected: it waits in {@code analytics.training.retry} and comes back. A
  * message that is not a training is moved to {@code analytics.training.dlq}.
+ *
+ * <p>After a training the relay runs at once, so what the training has to tell the other services does not wait for
+ * the next round.
  */
 public class TrainingConsumer {
 
@@ -51,6 +55,12 @@ public class TrainingConsumer {
         }
         if (!training.run(runId)) {
             throw new AmqpRejectAndDontRequeueException("the state of the training run could not be read or written");
+        }
+        try {
+            // What the training kept to be published goes out now, without waiting for the next round.
+            relay.relay();
+        } catch (AnalyticsUnavailableException e) {
+            log.warn("What training run {} left to publish waits for the next round of the relay", runId);
         }
     }
 }
