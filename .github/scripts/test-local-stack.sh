@@ -366,9 +366,9 @@ ok "clickhouse: without an account of its own it does not start" ch_refuses CLIC
 ok "clickhouse: the service never uses the account default" \
   ch_refuses CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=x CLICKHOUSE_DB=analytics_db
 ch_started=$(mktemp -d -p "$tmp")
-ok "clickhouse: with its account and a password it starts the entrypoint of the image" sh -c \
-  '"$@" && grep -q "^started" "$0/entry.log"' "$ch_started" \
+ok "clickhouse: with its account and a password it starts" \
   start_clickhouse "$ch_started" CLICKHOUSE_USER=analytics_app CLICKHOUSE_PASSWORD=x CLICKHOUSE_DB=analytics_db
+ok "clickhouse: and what it starts is the entrypoint of the image" grep -q "^started" "$ch_started/entry.log"
 ok "clickhouse: the password is never printed" sh -c '! grep -q "s3cret-value" "$0/out"' "$(
   folder=$(mktemp -d -p "$tmp"); start_clickhouse "$folder" CLICKHOUSE_USER=analytics_app CLICKHOUSE_PASSWORD=s3cret-value \
     CLICKHOUSE_DB=analytics_db; echo "$folder")"
