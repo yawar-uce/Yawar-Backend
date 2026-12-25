@@ -96,6 +96,32 @@ of at most 200 ids (queue `campaigns.commands`), at least once and in any order.
   last two pages were handled at the same moment and neither saw the other) is closed, and the waiting invitations of
   a campaign cancelled in the last day are stopped again.
 
+## Results
+
+`GET /api/v1/campaigns/{id}/results` gives six totals and never a donor: `recipients` = `pending` + `invited` +
+`notSent`, then `appointments` and `donations`.
+
+- **Invited** is an invitation ms-notifications says went out (`campaigns.invitation-outcome` with `SENT`, queue
+  `campaigns.commands`). Only then the donor waits the 30 days, counted from that moment. `FAILED`,
+  `SKIPPED_CONSENT` and `SKIPPED_OPT_OUT` count as not sent and free the donor at once. An invitation ends once; an
+  outcome wins over a cancellation that came too late to stop the command, and never touches the donor another
+  campaign holds meanwhile.
+- **Appointments** are the invited donors with an appointment booked between their invitation and the end of the
+  campaign (queue `campaigns.appointments`). A moved appointment counts once, a cancelled one is taken back, and
+  its **donation** counts also when it comes after the end. ms-appointments promises no order, so every event
+  leaves the same result wherever it falls: the first booking is the earliest one seen, the state is the one of
+  the highest version of the appointment (a move, `cancelled` with `RESCHEDULED`, changes nothing) and a donation
+  is final. The appointment counts for the last invitation its donor had when it was first booked.
+- **What is stored of an appointment**: `HMAC(appointmentId)` as the id, its state and the invitation it counts
+  for. Neither the id of ms-appointments nor the key of the donor. Of a donor nobody invited, nothing.
+- **Small numbers**: a total between 1 and 4 could point at one person. The auditor gets it masked
+  (`{"value": null, "masked": true}`), and so does everybody in `campaigns.campaign.closed`. Recruitment and
+  administrators get the number.
+- **90 days after a campaign was closed or cancelled** its invitations lose the key of their donor
+  (`yawar.campaigns.invitations.erase-cron`, every night; `-` turns it off). The invitations and the appointments
+  stay, so the totals do not change, and a donation that comes later still counts. A booking that arrives after
+  that, for a day before the end, can no longer be counted.
+
 ## Local
 
 ```bash
