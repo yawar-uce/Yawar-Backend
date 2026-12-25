@@ -31,6 +31,7 @@
         <module>ms-traceability</module>
         <module>ms-notifications</module>
         <module>ms-campaigns</module>
+        <module>ms-analytics</module>
         <module>coldchain-simulator</module>
         <!-- Runs the jars of ms-inventory and ms-distribution: needs Docker, not the stack. -->
         <module>saga-e2e-tests</module>
