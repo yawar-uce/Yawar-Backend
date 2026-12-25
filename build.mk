@@ -110,3 +110,10 @@ e2e: $(ENV_FILE) ## API-level E2E tests through the API Gateway (stack up and re
 	  GATEWAY_URL=$${GATEWAY_URL:-http://localhost:$${GATEWAY_PORT:-8000}} \
 	  KEYCLOAK_URL=$${KEYCLOAK_URL:-http://localhost:$${KEYCLOAK_PORT:-8080}} \
 	  $(MVN) -f e2e-tests/pom.xml verify $(if $(E2E_TESTS),-Dit.test='$(E2E_TESTS)')
+
+# Not a test: ms-analytics writes its fictitious demand (dataset DEMO, fixed seed) into ClickHouse and ends. Without it
+# the forecast has nothing to learn from in a new stack. Needs the compose profile analytics up. The container of the
+# command does not register in Eureka: the gateway must never send a request to it.
+.PHONY: analytics-demo
+analytics-demo: $(ENV_FILE) ## Write the fictitious demand of ms-analytics (dataset DEMO) into the local ClickHouse; the container ends
+	$(COMPOSE) --profile analytics run --rm --no-deps -T -e EUREKA_ENABLED=false ms-analytics --yawar.analytics.demo.generate=true

@@ -403,7 +403,7 @@ test_plan() {
   files=$(cat)
   has() { grep -qE "$1" <<<"$files"; }
   for m in yawar-platform yawar-platform-mongo config-server discovery-service api-gateway ms-donors ms-appointments \
-    ms-cold-chain coldchain-simulator ms-traceability ms-notifications ms-campaigns; do
+    ms-cold-chain coldchain-simulator ms-traceability ms-notifications ms-campaigns ms-analytics; do
     if has "^$m/"; then mods+="${mods:+,}$m"; fi
   done
   if has '^\.github/'; then ci=true; fi
@@ -451,6 +451,7 @@ not_applicable() { # <unit|functional|contracts|e2e|load>  (files on stdin)
   elif has '^yawar-platform(-mongo)?/'; then echo "library, it serves no traffic"
   elif has '^(ms-cold-chain|coldchain-simulator)/'; then echo "run by the cold chain job, on its own stack (see the other checks)"
   elif has '^ms-(traceability|notifications|campaigns)/'; then echo "run by the job records of ci.yml, on the pull request to qa"
+  elif has '^ms-analytics/'; then echo "run by the job analytics of ci.yml, on the pull request to qa"
   elif has '^\.github/'; then echo "CI code, it serves no traffic (its shell tests are the unit and functional ones)"
   elif has '^deploy/(helm|keycloak|n8n|ad|local|kind)/'; then echo "deployment code, checked against the real service (see the other checks)"
   elif has '^(docs|load-tests)/'; then echo "documentation and load profiles, no code of this kind"
