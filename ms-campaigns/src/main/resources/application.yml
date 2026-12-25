@@ -75,7 +75,8 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,mongo,rabbit
+          # Not rabbit: without the broker the API still answers and what it has to say waits in the outbox.
+          include: readinessState,mongo
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}
