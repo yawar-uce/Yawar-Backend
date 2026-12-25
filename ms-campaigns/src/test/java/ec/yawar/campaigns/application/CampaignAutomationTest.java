@@ -177,8 +177,7 @@ class CampaignAutomationTest {
     @Test
     void theNumberMakesTheDraftReady() {
         CampaignAutomation automation = automation(OFF);
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
-        Campaign draft = store.all().get(0);
+        Campaign draft = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
         now = NOW.plusSeconds(3);
 
         automation.counted(draft.audience().requestId(), 42);
@@ -190,8 +189,7 @@ class CampaignAutomationTest {
     @Test
     void anAnswerNobodyWaitsForAndARepeatedOneChangeNothing() {
         CampaignAutomation automation = automation(ON);
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
-        Campaign draft = store.all().get(0);
+        Campaign draft = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
 
         automation.counted(UUID.randomUUID(), 42);
         assertThat(store.find(draft.id())).contains(draft);
@@ -211,8 +209,7 @@ class CampaignAutomationTest {
     @Test
     void byDefaultNothingIsLaunchedAlone() {
         CampaignAutomation automation = automation(OFF);
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
-        Campaign draft = store.all().get(0);
+        Campaign draft = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
 
         automation.counted(draft.audience().requestId(), 42);
 
@@ -223,8 +220,7 @@ class CampaignAutomationTest {
     @Test
     void whenItIsTurnedOn_anAutomaticCampaignWithinTheLimitIsLaunchedWhenItsNumberArrives() {
         CampaignAutomation automation = automation(ON);
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
-        Campaign draft = store.all().get(0);
+        Campaign draft = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
         now = NOW.plusSeconds(3);
 
         automation.counted(draft.audience().requestId(), 200);
@@ -244,8 +240,7 @@ class CampaignAutomationTest {
     @Test
     void whenItIsTurnedOn_oneDonorOverTheLimitLeavesItReadyForAPerson() {
         CampaignAutomation automation = automation(ON);
-        automation.shortagePredicted(BloodType.O_NEG, LocalDate.parse("2027-01-18"), false);
-        Campaign draft = store.all().get(0);
+        Campaign draft = born(automation.shortagePredicted(BloodType.O_NEG, LocalDate.parse("2027-01-18"), false));
 
         automation.counted(draft.audience().requestId(), 201);
 
@@ -256,11 +251,11 @@ class CampaignAutomationTest {
     @Test
     void whenItIsTurnedOn_theLimitIsTheConfiguredOne() {
         CampaignAutomation automation = automation(new CampaignSettings(true, 10, Duration.ofDays(7)));
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
-        automation.stockCritical(BloodType.O_POS, BANK, false);
+        Campaign atTheLimit = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
+        Campaign over = born(automation.stockCritical(BloodType.O_POS, BANK, false));
 
-        automation.counted(store.all().get(0).audience().requestId(), 10);
-        automation.counted(store.all().get(1).audience().requestId(), 11);
+        automation.counted(atTheLimit.audience().requestId(), 10);
+        automation.counted(over.audience().requestId(), 11);
 
         assertThat(store.all()).extracting(Campaign::status)
                 .containsExactly(CampaignStatus.ACTIVE, CampaignStatus.READY);
@@ -269,11 +264,11 @@ class CampaignAutomationTest {
     @Test
     void aDemoCampaignIsNeverLaunchedAlone() {
         CampaignAutomation automation = automation(ON);
-        automation.stockCritical(BloodType.O_NEG, BANK, true);
-        automation.shortagePredicted(BloodType.A_POS, LocalDate.parse("2027-01-18"), true);
+        Campaign fromStock = born(automation.stockCritical(BloodType.O_NEG, BANK, true));
+        Campaign fromForecast = born(automation.shortagePredicted(BloodType.A_POS, LocalDate.parse("2027-01-18"), true));
 
-        automation.counted(store.all().get(0).audience().requestId(), 5);
-        automation.counted(store.all().get(1).audience().requestId(), 5);
+        automation.counted(fromStock.audience().requestId(), 5);
+        automation.counted(fromForecast.audience().requestId(), 5);
 
         assertThat(store.all()).extracting(Campaign::status)
                 .containsExactly(CampaignStatus.READY, CampaignStatus.READY);
@@ -284,9 +279,9 @@ class CampaignAutomationTest {
     @Test
     void withNobodyToInviteNothingIsLaunched() {
         CampaignAutomation automation = automation(ON);
-        automation.stockCritical(BloodType.O_NEG, BANK, false);
+        Campaign draft = born(automation.stockCritical(BloodType.O_NEG, BANK, false));
 
-        automation.counted(store.all().get(0).audience().requestId(), 0);
+        automation.counted(draft.audience().requestId(), 0);
 
         assertThat(store.all().get(0).status()).isEqualTo(CampaignStatus.READY);
         assertThat(written).hasSize(1);
@@ -305,6 +300,13 @@ class CampaignAutomationTest {
     }
 
     // --- helpers ---------------------------------------------------------------------------------------------------
+
+    /** The draft an alert has just created. */
+    private Campaign born(Draft outcome) {
+        assertThat(outcome).isEqualTo(Draft.CREATED);
+        assertThat(store.all()).isNotEmpty();
+        return store.all().get(store.all().size() - 1);
+    }
 
     private CampaignAutomation automation(CampaignSettings settings) {
         Outbox outbox = message -> {
