@@ -109,6 +109,9 @@ yawar:
     auto-draft-wait: P7D
     # When the ACTIVE campaigns whose last day has passed are closed (Spring cron; - turns it off).
     expiry-cron: "0 */5 * * * *"
+    # When what a launch or a cancellation left half done is finished: a campaign that stayed ACTIVE with nobody to
+    # invite is closed, and the invitations of a cancelled campaign that still wait are stopped (- turns it off).
+    sweep-cron: "0 */5 * * * *"
     invitations:
       # The least time between two invitations to the same donor, whatever the campaign.
       interval: P30D
