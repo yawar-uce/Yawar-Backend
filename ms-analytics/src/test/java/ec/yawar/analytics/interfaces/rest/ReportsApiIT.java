@@ -96,7 +96,7 @@ class ReportsApiIT extends AbstractAnalyticsIT {
         Map<String, String> inTheCsv = new LinkedHashMap<>();
         for (int i = 1; i < lines.length; i++) {
             int lastComma = lines[i].lastIndexOf(',');
-            inTheCsv.put(lines[i].substring(0, lastComma + 1), lines[i].substring(lastComma + 1));
+            inTheCsv.put(lines[i].substring(0, lastComma), lines[i].substring(lastComma + 1));
         }
         assertThat(inTheCsv).as("the CSV and the dashboard").isEqualTo(onTheDashboard);
         assertThat(lines).as("no figure twice").hasSize(1 + onTheDashboard.size());
