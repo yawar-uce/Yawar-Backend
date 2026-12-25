@@ -1,5 +1,6 @@
 package ec.yawar.analytics.domain.publication;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -29,6 +30,7 @@ public record Publication(UUID eventId, String eventType, String aggregateId, in
 
     /** The same for the same type, aggregate and version, here and in any other replica, now and after a restart. */
     public static UUID idOf(String eventType, String aggregateId, int aggregateVersion) {
-        return UUID.randomUUID();
+        return UUID.nameUUIDFromBytes(("ms-analytics:" + eventType + ":" + aggregateId + ":" + aggregateVersion)
+                .getBytes(StandardCharsets.UTF_8));
     }
 }
