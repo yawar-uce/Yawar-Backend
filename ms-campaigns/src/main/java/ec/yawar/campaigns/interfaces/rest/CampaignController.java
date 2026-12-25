@@ -11,9 +11,12 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.net.URI;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/campaigns")
 class CampaignController {
 
+    private static final Set<String> RUN_CAMPAIGNS = Set.of("ROLE_recruitment", "ROLE_administrator");
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9._:-]{8,64}");
 
     private final CampaignService campaigns;
@@ -75,6 +79,17 @@ class CampaignController {
     @GetMapping("/{id}")
     ResponseEntity<CampaignResponse> get(@PathVariable UUID id) {
         return one(campaigns.get(id));
+    }
+
+    /**
+     * Totals only. Who runs campaigns gets the numbers; who only audits gets none between 1 and 4, which could
+     * point at one person.
+     */
+    @GetMapping("/{id}/results")
+    CampaignResultsResponse results(@PathVariable UUID id, Authentication caller) {
+        boolean runsCampaigns = caller.getAuthorities().stream().map(GrantedAuthority::getAuthority)
+                .anyMatch(RUN_CAMPAIGNS::contains);
+        return CampaignResultsResponse.of(campaigns.results(id), runsCampaigns);
     }
 
     /** The ETag of this API: the strong single form {@code "<version>"} and nothing else. */

@@ -3,6 +3,7 @@ package ec.yawar.campaigns.application;
 import ec.yawar.campaigns.application.port.CampaignResults;
 import ec.yawar.campaigns.domain.Campaign;
 import ec.yawar.campaigns.domain.CampaignTemplate;
+import ec.yawar.campaigns.domain.Total;
 import ec.yawar.platform.outbox.OutboxMessage;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,9 +49,10 @@ final class CampaignMessages {
         payload.put("closedAt", campaign.closedAt().toString());
         payload.put("closeReason", campaign.closeReason().name());
         Map<String, Object> published = new LinkedHashMap<>();
-        published.put("invited", total(totals.invited()));
-        published.put("appointments", total(totals.appointments()));
-        published.put("donations", total(totals.donations()));
+        // The event leaves this service: nobody who reads it learns a number between 1 and 4.
+        published.put("invited", total(Total.safe(totals.invited())));
+        published.put("appointments", total(Total.safe(totals.appointments())));
+        published.put("donations", total(Total.safe(totals.donations())));
         payload.put("totals", published);
         return OutboxMessage.event(CAMPAIGN_CLOSED, "campaign", campaign.id().toString(), campaign.version(), payload);
     }
@@ -78,10 +80,10 @@ final class CampaignMessages {
         return payload;
     }
 
-    private static Map<String, Object> total(int value) {
+    private static Map<String, Object> total(Total shown) {
         Map<String, Object> total = new LinkedHashMap<>();
-        total.put("value", value);
-        total.put("masked", false);
+        total.put("value", shown.value());
+        total.put("masked", shown.masked());
         return total;
     }
 

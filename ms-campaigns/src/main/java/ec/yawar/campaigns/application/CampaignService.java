@@ -187,6 +187,19 @@ public class CampaignService {
         return store.find(id).orElseThrow(CampaignNotFoundException::new);
     }
 
+    /** @param readAt when the totals were read */
+    public record Results(Campaign campaign, CampaignResults.Totals totals, Instant readAt) {
+    }
+
+    /**
+     * What a campaign achieved, as it is now.
+     *
+     * @throws CampaignNotFoundException no campaign has that id
+     */
+    public Results results(UUID id) {
+        return new Results(get(id), results.totals(id), clock.instant());
+    }
+
     public CampaignStore.Page list(CampaignStore.Filter filter, int page, int size) {
         return store.search(filter, page, size);
     }
