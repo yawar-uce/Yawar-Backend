@@ -34,7 +34,8 @@ class DashboardServiceTest {
         Dashboard dashboard = service.dashboard(Dataset.REAL, null, null, null);
 
         assertThat(dashboard.period()).isEqualTo(new Period(LocalDate.parse("2090-02-03"), LocalDate.parse("2090-03-04")));
-        assertThat(reader.calls).allSatisfy(call -> assertThat(call).doesNotContain("2090-03-05"));
+        assertThat(reader.calls).contains("donations REAL " + dashboard.period() + " null")
+                .noneMatch(call -> call.contains("to=2090-03-05"));
     }
 
     @Test
