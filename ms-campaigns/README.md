@@ -122,6 +122,43 @@ of at most 200 ids (queue `campaigns.commands`), at least once and in any order.
   stay, so the totals do not change, and a donation that comes later still counts. A booking that arrives after
   that, for a day before the end, can no longer be counted.
 
+## Routes and deployment
+
+Design: [ADR-057](../docs/adr/ADR-057-ms-campaigns.md).
+
+Routes of the API Gateway (own circuit breaker, fallback 503 problem+json, no retry). The same rows are what
+`edge/routes.yaml` needs when the Edge API is the way in (YAW-261):
+
+| Path | Methods | Roles | Service |
+|---|---|---|---|
+| `/api/v1/campaigns` | GET | recruitment, administrator, auditor | ms-campaigns |
+| `/api/v1/campaigns` | POST (`Idempotency-Key`) | recruitment, administrator | ms-campaigns |
+| `/api/v1/campaigns/templates` | GET | recruitment, administrator, auditor | ms-campaigns |
+| `/api/v1/campaigns/{id}` | GET | recruitment, administrator, auditor | ms-campaigns |
+| `/api/v1/campaigns/{id}` | PUT (`If-Match`) | recruitment, administrator | ms-campaigns |
+| `/api/v1/campaigns/{id}/audience` | POST | recruitment, administrator | ms-campaigns |
+| `/api/v1/campaigns/{id}/launch`, `/cancel`, `/close` | POST (`If-Match`) | recruitment, administrator | ms-campaigns |
+| `/api/v1/campaigns/{id}/results` | GET | recruitment, administrator, auditor | ms-campaigns |
+| `/api/v1/notifications/campaigns/unsubscribe` | POST | none: public, throttled | ms-notifications |
+
+The public route is limited per address by ms-notifications, so whatever stands in front must pass the address of the
+client in `X-Forwarded-For`.
+
+Helm: `ms-campaigns.enabled` is `false` in every values file, and MongoDB (a StatefulSet, replica set of one node) is
+rendered only with the service (`deploy/helm/yawar/README.md`). Never installed in a cluster.
+
+What turning it on in AWS will need (nothing of this was applied or planned):
+
+- A repository for the image `ms-campaigns` in ECR, like the other services.
+- Room on a node for the requests of the two pods: 896 Mi of memory and 150m of CPU (limits 1280 Mi), and a volume of
+  2 Gi for MongoDB with the storage class the cluster already uses.
+- The Secrets `mongodb-secrets` and `ms-campaigns-secrets`, which `create-secrets.sh` creates and keeps.
+  `CAMPAIGNS_CONTACT_KEY` must never change: with another key the donors invited before are not recognized.
+- No managed database: MongoDB runs in the cluster, as TimescaleDB does. A backup of its volume is not defined yet.
+- With the Edge API: the rows above in `edge/routes.yaml`, and the address of the client forwarded to the cluster.
+- ms-notifications and ms-traceability on, in that environment: the first sends the invitations, the second records
+  `campaigns.#`.
+
 ## Local
 
 ```bash
@@ -140,6 +177,9 @@ the other profiles work as before and MongoDB refuses to start.
 ```bash
 ./mvnw -B -pl ms-campaigns -am verify      # unit + integration (Docker: MongoDB 8.0 and RabbitMQ 4.2) + coverage gate
 .github/scripts/test-local-stack.sh        # the compose profile and the MongoDB entrypoint, without starting anything
+.github/scripts/test-campaigns-chart.sh    # the chart: off in qa and production, MongoDB only with the service
+make e2e E2E_TESTS='Campaigns*E2E'         # through the gateway, on a running stack; skipped without the service
+make load-campaigns SHORT=true             # k6, reads only
 ```
 
 Time is a test clock (`AbstractCampaignsIT`); no test waits for a date to come.
