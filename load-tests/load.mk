@@ -97,6 +97,14 @@ load-traceability: $(ENV_FILE) ## k6 load test of the ms-traceability read API: 
 load-notifications: $(ENV_FILE) ## k6 load test of the ms-notifications API: 50 people read the bell and the inbox (SHORT=true, VUS, DURATION)
 	$(call k6_appointments,notifications-load.js)
 
+##@ Load tests of ms-campaigns (need the stack with the compose profile campaigns and the realm)
+
+# Reads only, as recruitment users: no campaign is created or launched, so no invitation goes out. It shares the temporary
+# client and users of the cold-chain scripts, like load-inventory. Report: load-tests/results/campaigns-load.md and .json.
+.PHONY: load-campaigns
+load-campaigns: $(ENV_FILE) ## k6 load test of the ms-campaigns read API: 50 people read the campaigns and the templates (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,campaigns-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go

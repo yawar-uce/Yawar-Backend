@@ -176,9 +176,27 @@ leaves that check out) and there is no Telegram bot, so nobody is written to.
 
 Leftovers: the messages and deliveries of the donors of the run stay in `notifications_db`, and their mails in Mailpit.
 
+## Campaigns (YAW-412)
+ms-campaigns is an optional compose profile (`make up PROFILE="platform notifications traceability campaigns"`).
+`CampaignsLaunchE2E` is skipped or fails like the ones above, with `E2E_REQUIRE_CAMPAIGNS=true`. The invitation is a mail
+in Mailpit (`MAILPIT_URL=none` leaves that check out): nobody is written to.
+
+| Test | Flow |
+|---|---|
+| `..._withoutTokenIs401_andOnlyTheStaffOfCampaignsGetsIn` | no token 401; donor, logistics and no role 403; an auditor reads and cannot create; recruitment reads |
+| `..._theLinkOfTheMailNeedsNoToken_andAnswersTheSameToAMadeUpCode` | `POST /api/v1/notifications/campaigns/unsubscribe` without a token and with a made-up code -> 204, `no-store` (skipped without ms-notifications) |
+| `..._aLaunchInvitesTheDonor_andTheLedgerCannotJoinThemWithTheCampaign` | a donor accepts communications and the staff confirms AB- -> a campaign for AB- counts its audience, is launched and one mail reaches the donor; the results name nobody and an auditor reads a small number as masked; in the ledger the events of the campaign and those of the donor share no id and no `correlationId` (that part is skipped without ms-traceability, unless `E2E_REQUIRE_TRACEABILITY=true`) |
+
+The class compiles and has not been run yet: it needs the platform, ms-notifications, ms-traceability, ms-campaigns and
+MongoDB at once. The same rule is proved without the stack by `CampaignLedgerJoinIT` of ms-traceability.
+
+Leftovers: the campaign is closed at the end (one may be open per blood type; a run that was killed leaves one, which the
+next run ends first). The donor of the run was invited, so for 30 days no campaign invites them again.
+
 ## CI
-Job `records` of `.github/workflows/ci.yml` tests ms-traceability and ms-notifications on a stack of its own: the platform
-and their compose profiles, `make e2e E2E_TESTS='Traceability*E2E,Notifications*E2E'` and their k6 scripts in SHORT size. Like `e2e`, it is not part of the `ci` gate.
+Job `records` of `.github/workflows/ci.yml` tests ms-traceability, ms-notifications and ms-campaigns on a stack of its own:
+the platform and their compose profiles, `make e2e E2E_TESTS='Traceability*E2E,Notifications*E2E,Campaigns*E2E'` and their
+k6 scripts in SHORT size. Like `e2e`, it is not part of the `ci` gate.
 
 Job `e2e` of `.github/workflows/ci.yml` starts the compose profile `platform` (without Mailpit and Grafana) with a
 `deploy/local/.env` of random secrets (`.github/scripts/e2e-env.sh`), imports the realm and runs `make e2e`.

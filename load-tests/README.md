@@ -257,6 +257,12 @@ run. Report: `load-tests/results/traceability-load.md` and `.json`.
 (35 %) and the unread messages (10 %) and mark all as read (5 %). It creates no event, so nobody is written to. Limits,
 `SHORT=true`, users and clean-up as `load-traceability`. Report: `load-tests/results/notifications-load.md` and `.json`.
 
+## ms-campaigns (YAW-412)
+`make load-campaigns` (compose profile `campaigns`): 50 recruitment users read the list of campaigns (50 %), the active
+ones (25 %) and the templates (25 %). It creates and launches no campaign, so no invitation goes out. Limits,
+`SHORT=true`, users and clean-up as `load-traceability`. Report: `load-tests/results/campaigns-load.md` and `.json`.
+Written and checked with `k6 inspect`; not run yet against a stack.
+
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
 the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
@@ -269,5 +275,5 @@ the platform without ms-appointments, the profile `coldchain`, Mailpit and n8n, 
 their reports go to the job summary and the artifact `coldchain-load-test-reports`. Estimate, not measured on a runner: 20 to
 30 minutes (image builds 5 to 8 with a cold cache, e2e 3, k6 about 8). The 14 containers used about 4 GB when measured locally.
 
-`make load-traceability SHORT=true` and `make load-notifications SHORT=true` run in the job `records`, after the end-to-end
-tests of the two services and on the same stack; their reports are in the summary of the job and in the artifact `records-load-test-reports`.
+`make load-traceability SHORT=true`, `make load-notifications SHORT=true` and `make load-campaigns SHORT=true` run in the
+job `records`, after the end-to-end tests of the three services and on the same stack; their reports are in the summary of the job and in the artifact `records-load-test-reports`.
