@@ -27,6 +27,13 @@ class MessagingConfig {
                 AlertsConsumer.SHORTAGE_PREDICTED);
     }
 
+    /** The appointments and donations that count as results of a campaign, on {@code yawar.events}. */
+    @Bean
+    Declarables campaignsAppointmentsQueues() {
+        return ConsumerTopology.events(AppointmentEventsConsumer.QUEUE_NAME, AppointmentEventsConsumer.BOOKED,
+                AppointmentEventsConsumer.CANCELLED, AppointmentEventsConsumer.DONATION);
+    }
+
     /** What ms-donors tells about a donor this service may have invited, on {@code yawar.events}. */
     @Bean
     Declarables campaignsDonorsQueues() {
