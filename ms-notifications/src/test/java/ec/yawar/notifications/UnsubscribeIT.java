@@ -8,6 +8,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import ec.yawar.notifications.application.contact.InvitationStop;
 import ec.yawar.notifications.application.message.Messages;
 import ec.yawar.notifications.domain.message.Texts;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,6 +24,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
@@ -35,6 +40,7 @@ class UnsubscribeIT extends InvitationTests {
     private static final Pattern LINK = Pattern.compile("\n\nSi no quieres recibir más invitaciones a donar, puedes "
             + "pedirlo aquí: http://localhost:5173/unsubscribe#([A-Za-z0-9_-]{43})$");
 
+    @LocalServerPort int port;
     @Autowired InvitationStop stop;
     @Autowired Messages messages;
 
@@ -203,6 +209,23 @@ class UnsubscribeIT extends InvitationTests {
         assertThat(invitations(donor)).isTrue();
     }
 
+    /**
+     * Behind the API Gateway every request comes from the same proxy. The address that counts is the one the proxy
+     * adds at the end of X-Forwarded-For; what the caller wrote before it is not believed.
+     */
+    @Test
+    void behindTheGatewayTheAddressIsTheOneOfThePerson() throws Exception {
+        CLOCK.stopAt(someMinuteSoon());
+        String person = "203.0.113." + ThreadLocalRandom.current().nextInt(1, 255);
+        for (int i = 0; i < 10; i++) {
+            assertThat(throughTheGateway(person)).as("request %d", i + 1).isEqualTo(204);
+        }
+
+        assertThat(throughTheGateway(person)).isEqualTo(429);
+        assertThat(throughTheGateway("192.0.2.77, " + person)).as("with a first address made up").isEqualTo(429);
+        assertThat(throughTheGateway(address)).as("another person through the same gateway").isEqualTo(204);
+    }
+
     @Test
     void theDeletedAccountLeavesNoCodes() throws Exception {
         Donor donor = withEmail();
@@ -261,6 +284,16 @@ class UnsubscribeIT extends InvitationTests {
         assertThat(call(body(put(SETTINGS)
                 .header("If-Match", etag), "{\"channel\":\"EMAIL\",\"campaignInvitations\":true}"), donor.token())
                 .getStatus()).isEqualTo(200);
+    }
+
+    /** A real request to the port of the service, as the gateway makes it: from a private address, with the header. */
+    private int throughTheGateway(String forwardedFor) throws Exception {
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + UNSUBSCRIBE))
+                    .header("Content-Type", "application/json").header("X-Forwarded-For", forwardedFor)
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"guess\"}")).build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
     }
 
     private long codes(Donor donor) {
