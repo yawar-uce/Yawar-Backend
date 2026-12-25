@@ -136,3 +136,65 @@ print("hw Y52 best:", (alpha, beta, gamma, level, trend, deviation))
 print("hw Y52 forecasts 1..8:", [hw_forecast(len(Y52), 52, level, trend, season, h) for h in range(1, 9)])
 print("hw Y52 truth 1..8:", [100 + t // 2 + ((t % 52) * 7) % 13 - 6 for t in range(110, 118)])
 print("holt Y52 forecasts 1..8:", (lambda b: [b[3] + h * b[4] for h in range(1, 9)])(holt_best(Y52)))
+
+
+# The whole choice for one series: which method, its errors over the same backtest weeks and the next four weeks.
+def hw_fit(y):
+    sse, alpha, beta, gamma, level, trend, season, deviation = holt_winters_best(y, 52)
+    return hw_forecast(len(y), 52, level, trend, season, 1), deviation
+
+
+def forecaster(y):
+    n = len(y)
+    if n < 4:
+        return "INSUFFICIENT_DATA"
+    weeks = min(8, n - 4)
+    results = {}
+    if weeks > 0:
+        results["MOVING_AVERAGE"] = backtest(y, ma_fit, weeks)
+        if n >= 12:
+            results["HOLT"] = backtest(y, holt_fit, weeks)
+            if n - 8 >= 104:
+                results["HOLT_WINTERS"] = backtest(y, hw_fit, weeks)
+    best = "MOVING_AVERAGE"
+    for name in ("HOLT", "HOLT_WINTERS"):
+        if name in results:
+            error = sum(abs(actual - demand) for (_, demand, _, _, actual) in results[name][0])
+            best_error = sum(abs(actual - demand) for (_, demand, _, _, actual) in results[best][0])
+            if error < best_error:
+                best = name
+    if best == "MOVING_AVERAGE":
+        forecast, deviation = moving_average(y)
+        ahead = [interval(forecast, deviation, h) for h in range(1, 5)]
+    elif best == "HOLT":
+        sse, alpha, beta, level, trend, deviation = holt_best(y)
+        ahead = [interval(level + h * trend, deviation, h) for h in range(1, 5)]
+    else:
+        sse, alpha, beta, gamma, level, trend, season, deviation = holt_winters_best(y, 52)
+        ahead = [interval(hw_forecast(n, 52, level, trend, season, h), deviation, h) for h in range(1, 5)]
+    return best, weeks, {name: result[1:] for name, result in results.items()}, ahead
+
+
+def yearly(t):
+    return 100 + t // 2 + ((t % 52) * 7) % 13 - 6
+
+
+print("forecaster B1:", forecaster(B1))
+print("forecaster 4 weeks:", forecaster([4, 0, 5, 3]))
+print("forecaster 11 linear:", forecaster([3 * t + 5 for t in range(11)]))
+print("forecaster 12 linear:", forecaster([3 * t + 5 for t in range(12)]))
+print("forecaster 111 yearly:", forecaster([yearly(t) for t in range(111)]))
+print("forecaster 112 yearly:", forecaster([yearly(t) for t in range(112)]))
+print("forecaster falling:", forecaster([9, 7, 6, 4, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0]))
+ZEROS = [5, 6, 4, 7, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0]
+print("backtest zeros:", backtest(ZEROS, ma_fit)[1:])
+
+
+# The same with a season five times as strong: only now the seasonal method is worth its two years of history.
+def strong(t):
+    return 200 + t // 2 + 5 * (((t % 52) * 7) % 13 - 6)
+
+
+print("forecaster 111 strong:", forecaster([strong(t) for t in range(111)]))
+print("forecaster 112 strong:", forecaster([strong(t) for t in range(112)]))
+print("forecaster 164 strong:", forecaster([strong(t) for t in range(164)]))
