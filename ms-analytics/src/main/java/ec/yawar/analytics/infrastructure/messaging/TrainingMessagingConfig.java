@@ -2,6 +2,7 @@ package ec.yawar.analytics.infrastructure.messaging;
 
 import ec.yawar.analytics.application.model.TrainingQueue;
 import ec.yawar.analytics.application.model.TrainingService;
+import ec.yawar.analytics.application.publication.PublicationRelay;
 import ec.yawar.analytics.infrastructure.config.TrainingProperties;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import ec.yawar.platform.inbox.ConsumerTopology;
@@ -41,8 +42,8 @@ class TrainingMessagingConfig {
 
     @Bean
     TrainingConsumer trainingConsumer(TrainingService training, EnvelopeCodec codec,
-            ConnectionFactory connectionFactory, TrainingProperties properties) {
+            ConnectionFactory connectionFactory, TrainingProperties properties, PublicationRelay relay) {
         return new TrainingConsumer(training, codec, new ConfirmedDeadLetters(connectionFactory,
-                properties.confirmTimeout(), RabbitTrainingQueue.QUEUE));
+                properties.confirmTimeout(), RabbitTrainingQueue.QUEUE), relay);
     }
 }

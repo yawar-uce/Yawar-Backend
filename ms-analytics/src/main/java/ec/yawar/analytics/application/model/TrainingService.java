@@ -34,12 +34,15 @@ public class TrainingService {
     private final RunStore runs;
     private final ModelStore models;
     private final DemandHistory history;
+    private final Announcer announcer;
     private final Clock clock;
 
-    public TrainingService(RunStore runs, ModelStore models, DemandHistory history, Clock clock) {
+    public TrainingService(RunStore runs, ModelStore models, DemandHistory history, Announcer announcer,
+            Clock clock) {
         this.runs = runs;
         this.models = models;
         this.history = history;
+        this.announcer = announcer;
         this.clock = clock;
     }
 

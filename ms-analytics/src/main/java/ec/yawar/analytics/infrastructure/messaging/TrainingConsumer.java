@@ -1,6 +1,7 @@
 package ec.yawar.analytics.infrastructure.messaging;
 
 import ec.yawar.analytics.application.model.TrainingService;
+import ec.yawar.analytics.application.publication.PublicationRelay;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import java.util.UUID;
@@ -25,9 +26,12 @@ public class TrainingConsumer {
     private final TrainingService training;
     private final EnvelopeCodec codec;
     private final DeadLetters deadLetters;
+    private final PublicationRelay relay;
 
-    TrainingConsumer(TrainingService training, EnvelopeCodec codec, DeadLetters deadLetters) {
+    TrainingConsumer(TrainingService training, EnvelopeCodec codec, DeadLetters deadLetters,
+            PublicationRelay relay) {
         this.training = training;
+        this.relay = relay;
         this.codec = codec;
         this.deadLetters = deadLetters;
     }

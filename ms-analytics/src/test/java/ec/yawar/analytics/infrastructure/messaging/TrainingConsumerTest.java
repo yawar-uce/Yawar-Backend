@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ec.yawar.analytics.application.model.TrainingService;
+import ec.yawar.analytics.application.publication.PublicationRelay;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import java.nio.charset.StandardCharsets;
@@ -36,7 +37,8 @@ class TrainingConsumerTest {
         putAside.add(why);
         return deadLettersWork;
     };
-    private final TrainingConsumer consumer = new TrainingConsumer(training, codec, deadLetters);
+    private final PublicationRelay relay = mock(PublicationRelay.class);
+    private final TrainingConsumer consumer = new TrainingConsumer(training, codec, deadLetters, relay);
 
     private Message command(String runId) {
         ObjectNode payload = codec.mapper().createObjectNode();

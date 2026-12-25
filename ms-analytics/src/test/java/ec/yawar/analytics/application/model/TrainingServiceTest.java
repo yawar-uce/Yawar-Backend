@@ -2,9 +2,12 @@ package ec.yawar.analytics.application.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.mock;
 
 import ec.yawar.analytics.application.forecast.DemandHistory;
 import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
+import ec.yawar.analytics.application.indicators.IndicatorsReader;
+import ec.yawar.analytics.application.publication.InMemoryPublications;
 import ec.yawar.analytics.domain.forecast.ForecastMethod;
 import ec.yawar.analytics.domain.forecast.WeeklyDemand;
 import ec.yawar.analytics.domain.indicators.Dataset;
@@ -72,7 +75,11 @@ class TrainingServiceTest {
         }
     };
 
-    private final TrainingService service = new TrainingService(store, store, history, clock);
+    private final InMemoryPublications publications = new InMemoryPublications();
+    private final IndicatorsReader reader = mock(IndicatorsReader.class);
+    private boolean publishDemoShortages;
+    private final Announcer announcer = new Announcer(reader, publications, () -> publishDemoShortages, clock);
+    private final TrainingService service = new TrainingService(store, store, history, announcer, clock);
 
     private UUID queued(Dataset dataset) {
         UUID id = UUID.randomUUID();
