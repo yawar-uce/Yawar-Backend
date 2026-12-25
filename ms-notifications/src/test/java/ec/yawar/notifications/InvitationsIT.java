@@ -200,15 +200,17 @@ class InvitationsIT extends ApiIT {
         Command command = invite(donor);
         TELEGRAM.answerTo(chat, 500, "{}");
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             sender.run();
+            assertThat(delivery(donor, "TELEGRAM")).containsEntry("status", "PENDING").containsEntry("attempts", i + 1);
             assertThat(mails(donor)).isEmpty();
             assertThat(outcomes(command)).as("after try %d", i + 1).isEmpty();
             CLOCK.advance(Duration.ofHours(1));
         }
-        assertThat(delivery(donor, "TELEGRAM")).containsEntry("status", "FAILED").containsEntry("attempts", 3);
+        // The third try is the last one of Telegram, and what it gives up goes out by email in the same run.
         sender.run();
 
+        assertThat(delivery(donor, "TELEGRAM")).containsEntry("status", "FAILED").containsEntry("attempts", 3);
         onlyMail(donor);
         assertThat(outcomes(command)).containsExactly("SENT");
     }

@@ -4,6 +4,7 @@ import ec.yawar.notifications.application.recipient.DonorData;
 import ec.yawar.notifications.domain.contact.Channel;
 import ec.yawar.notifications.domain.message.Kind;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,4 +31,7 @@ public interface DeliveryStore extends DonorData {
 
     /** The pending ones of the donor that come from that source. */
     void cancelBySource(UUID donorId, String source);
+
+    /** The sources of the pending ones of the donor that are of that kind. */
+    List<String> pendingSources(UUID donorId, Kind kind);
 }

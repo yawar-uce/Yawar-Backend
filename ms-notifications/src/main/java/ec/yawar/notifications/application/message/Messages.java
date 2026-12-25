@@ -41,22 +41,25 @@ public class Messages {
         this.clock = clock;
     }
 
+    /** @return whether it also leaves the app */
     @Transactional
-    public void toDonor(String source, UUID donorId, Message message) {
-        toDonor(source, donorId, message, null);
+    public boolean toDonor(String source, UUID donorId, Message message) {
+        return toDonor(source, donorId, message, null);
     }
 
     /**
      * The lock of the donor keeps this from crossing with the deletion of the account.
      *
      * @param expiresAt it does not leave the app from then on; null when it is always of use
+     * @return whether it also leaves the app: false when it is only in the inbox, or was written before
      */
     @Transactional
-    public void toDonor(String source, UUID donorId, Message message, Instant expiresAt) {
-        if (!recipients.lock(donorId).erased()) {
-            add(source, List.of(Audience.donor(donorId)), message, clock.instant())
-                    .ifPresent(id -> deliveries.add(source, id, donorId, message.kind(), expiresAt));
+    public boolean toDonor(String source, UUID donorId, Message message, Instant expiresAt) {
+        if (recipients.lock(donorId).erased()) {
+            return false;
         }
+        return add(source, List.of(Audience.donor(donorId)), message, clock.instant())
+                .map(id -> deliveries.add(source, id, donorId, message.kind(), expiresAt)).orElse(false);
     }
 
     /** To who deleted the account (ADR-056): there is no inbox to show it in, it only goes out. */

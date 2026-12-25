@@ -31,7 +31,8 @@ class JdbcDeliveryLog implements DeliveryLog {
         StringBuilder where = new StringBuilder(" FROM delivery WHERE true");
         and(where, values, "status = :status", "status", filter.status() == null ? null : filter.status().name());
         and(where, values, "channel = :channel", "channel", filter.channel() == null ? null : filter.channel().name());
-        and(where, values, "donor_id = :donor", "donor", filter.donorId());
+        and(where, values, "donor_id = :donor AND kind <> '" + Kind.CAMPAIGN_INVITATION + "'", "donor",
+                filter.donorId());
         and(where, values, "created_at >= :from", "from", utc(filter.from()));
         and(where, values, "created_at < :before", "before", utc(filter.before()));
         long total = jdbc.sql("SELECT count(*)" + where).params(values).query(Long.class).single();
@@ -49,9 +50,14 @@ class JdbcDeliveryLog implements DeliveryLog {
         }
     }
 
+    /**
+     * A campaign asks for one blood type, so who was invited, and when, would tell the type of a donor to who reads
+     * this log: an invitation is listed without its donor, and is not found by donor.
+     */
     private static Row row(ResultSet rs, int number) throws SQLException {
+        Kind kind = Kind.valueOf(rs.getString("kind"));
         return new Row(rs.getObject("id", UUID.class), rs.getObject("notification_id", UUID.class),
-                rs.getObject("donor_id", UUID.class), Kind.valueOf(rs.getString("kind")),
+                kind == Kind.CAMPAIGN_INVITATION ? null : rs.getObject("donor_id", UUID.class), kind,
                 Channel.valueOf(rs.getString("channel")), DeliveryStatus.valueOf(rs.getString("status")),
                 rs.getInt("attempts"), rs.getString("error_code"), instant(rs, "created_at"),
                 instant(rs, "next_attempt_at"), instant(rs, "sent_at"));

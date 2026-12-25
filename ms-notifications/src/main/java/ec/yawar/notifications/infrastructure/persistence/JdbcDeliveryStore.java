@@ -11,6 +11,7 @@ import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -89,6 +90,13 @@ class JdbcDeliveryStore implements DeliveryStore {
         jdbc.sql("UPDATE delivery SET status = 'CANCELLED', next_attempt_at = NULL "
                         + "WHERE donor_id = :donor AND source = :source AND status = 'PENDING'")
                 .param("donor", donorId).param("source", source).update();
+    }
+
+    @Override
+    public List<String> pendingSources(UUID donorId, Kind kind) {
+        return jdbc.sql("SELECT DISTINCT source FROM delivery WHERE donor_id = :donor AND kind = :kind "
+                        + "AND status = 'PENDING'")
+                .param("donor", donorId).param("kind", kind.name()).query(String.class).list();
     }
 
     @Override
