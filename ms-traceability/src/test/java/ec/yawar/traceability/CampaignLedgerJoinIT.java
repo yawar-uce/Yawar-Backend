@@ -109,7 +109,8 @@ class CampaignLedgerJoinIT extends AbstractTraceabilityIT {
                 "{\"notificationId\":\"%s\",\"donorId\":\"%s\",\"kind\":\"CAMPAIGN_INVITATION\",\"channel\":\"EMAIL\"}"
                         .formatted(UUID.randomUUID(), donors.get(2)));
 
-        assertThat(joins(wholeLedger())).singleElement().satisfies(row ->
+        // That event, and through the donor it names every other event of that donor: nobody else.
+        assertThat(joins(wholeLedger())).hasSize(2).allSatisfy(row ->
                 assertThat(row.event().payload()).contains(donors.get(2).toString()));
     }
 
