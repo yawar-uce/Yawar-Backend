@@ -1,10 +1,12 @@
 package ec.yawar.analytics.infrastructure.clickhouse;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ec.yawar.analytics.AbstractAnalyticsIT;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +40,19 @@ class ClickHouseIT extends AbstractAnalyticsIT {
             assertThat(row.path("text").asString()).isEqualTo(hostile);
         });
         assertThat(written()).as("the table is still there, and empty").isZero();
+    }
+
+    @Test
+    void aBackslashATabAndANewLineArriveAsTheyWereSent() {
+        String text = "a\\b\tc\nd \\n e\\' f\r";
+
+        List<JsonNode> rows = new ArrayList<>();
+        assertThatCode(() -> rows.addAll(clickHouse.query("SELECT {s:String} AS text, length({s:String}) AS size",
+                Map.of("s", text)))).as("a text is never a wrong statement").doesNotThrowAnyException();
+
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).path("text").asString()).isEqualTo(text);
+        assertThat(rows.get(0).path("size").asInt()).isEqualTo(text.length());
     }
 
     @Test
