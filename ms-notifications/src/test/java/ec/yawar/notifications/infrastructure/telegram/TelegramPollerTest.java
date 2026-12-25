@@ -25,7 +25,7 @@ class TelegramPollerTest {
             return Optional.empty();
         });
         TelegramPoller poller = new TelegramPoller(null, new TelegramProperties("token", "bot", "", Duration.ZERO,
-                Duration.ofMinutes(1)), null, lock, null);
+                Duration.ofMinutes(1)), null, null, lock, null);
 
         for (int i = 1; i <= 2000; i++) {
             poller.start();
