@@ -115,6 +115,11 @@ yawar:
       # The secret the donor ids are hashed with before they are stored (32 characters or more). Required: without it
       # the service does not start. Changing it makes the donors invited before unknown.
       contact-key: ${CAMPAIGNS_CONTACT_KEY:}
+      # The commands that carry a donor id to ms-notifications are deleted from the outbox this long after they were
+      # published (PT50M at most, or the service does not start), every purge-cron (- turns it off): no donor id
+      # outlives the hour here.
+      command-retention: PT30M
+      purge-cron: "0 */10 * * * *"
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).

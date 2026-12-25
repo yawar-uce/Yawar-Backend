@@ -108,7 +108,8 @@ class MongoInvitationCommands implements InvitationCommands {
 
     @Override
     public int purgePublished(Instant publishedBefore) {
-        return 0;
+        return Math.toIntExact(mongo.remove(query(where("eventType").is(SEND_INVITATION)
+                .and("publishedAt").lte(Date.from(publishedBefore))), MongoOutbox.COLLECTION).getDeletedCount());
     }
 
     /** Nobody holds the command, or the lease of the relay that held it ended. */
