@@ -19,4 +19,7 @@ public interface Contacts {
      * @return the keys this launch holds, among the ones asked
      */
     Set<String> reserve(Collection<String> donorKeys, UUID launchId, Instant now, Instant freeAt);
+
+    /** Erases what is kept of a donor here. */
+    void forget(String donorKey);
 }

@@ -90,4 +90,8 @@ class MongoContacts implements Contacts, InitializingBean {
             return reserved;
         });
     }
+
+    @Override
+    public void forget(String donorKey) {
+    }
 }

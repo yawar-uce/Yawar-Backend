@@ -25,4 +25,10 @@ class MessagingConfig {
         return ConsumerTopology.events(AlertsConsumer.QUEUE_NAME, AlertsConsumer.STOCK_CRITICAL,
                 AlertsConsumer.SHORTAGE_PREDICTED);
     }
+
+    /** What ms-donors tells about a donor this service may have invited, on {@code yawar.events}. */
+    @Bean
+    Declarables campaignsDonorsQueues() {
+        return ConsumerTopology.events(DonorConsentConsumer.QUEUE_NAME, DonorConsentConsumer.CONSENT_REVOKED);
+    }
 }

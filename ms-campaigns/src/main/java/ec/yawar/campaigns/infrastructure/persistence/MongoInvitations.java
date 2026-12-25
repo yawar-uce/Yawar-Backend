@@ -80,6 +80,10 @@ class MongoInvitations implements Invitations, InitializingBean {
         return new Progress(seen, expected, recipients);
     }
 
+    @Override
+    public void forgetDonor(String donorKey) {
+    }
+
     private static String pageId(UUID launchId, int page) {
         return launchId + ":" + page;
     }
