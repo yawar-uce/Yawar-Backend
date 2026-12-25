@@ -61,6 +61,7 @@ class ReadinessIT extends AbstractCampaignsIT {
                 .satisfies(message -> assertThat(message.get("publishedAt")).isNull());
 
         ctl("start_app");
+        moveClockTo(NOW.plusSeconds(3600));   // the time of its next attempt is over
 
         await().atMost(PATIENCE).until(() -> outboxDocuments("donors.resolve-audience").stream()
                 .map(message -> message.get("publishedAt")).allMatch(java.util.Objects::nonNull));
