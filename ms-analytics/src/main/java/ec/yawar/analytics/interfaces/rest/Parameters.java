@@ -25,6 +25,14 @@ final class Parameters {
 
     private final Set<String> invalid = new TreeSet<>();
 
+    /** The value as it came; a parameter that was not sent is named among those that cannot be read. */
+    String required(String name, String value) {
+        if (value == null) {
+            invalid.add(name);
+        }
+        return value;
+    }
+
     /** A local date {@code YYYY-MM-DD}; null when the parameter was not sent. */
     LocalDate date(String name, String value) {
         if (value == null) {

@@ -28,6 +28,8 @@ class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/analytics/dashboard")
                         .hasAnyRole("recruitment", "logistics", "administrator", "auditor")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/analytics/reports")
+                        .hasAnyRole("recruitment", "logistics", "administrator", "auditor")
                         .requestMatchers(HttpMethod.GET, "/api/v1/analytics/expiry-risk")
                         .hasAnyRole("logistics", "administrator", "auditor")
                         .requestMatchers(HttpMethod.POST, "/api/v1/analytics/models/train").hasRole("administrator")
