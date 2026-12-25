@@ -4,6 +4,8 @@ import ec.yawar.campaigns.domain.BloodType;
 import ec.yawar.platform.inbox.NonRetryableMessageException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import tools.jackson.databind.JsonNode;
 
@@ -79,6 +81,34 @@ final class Payloads {
             throw invalid(member + " is missing or not a number from 0");
         }
         return node.asInt();
+    }
+
+    int positive(String member) {
+        int value = notNegative(member);
+        if (value < 1) {
+            throw invalid(member + " is not a number from 1");
+        }
+        return value;
+    }
+
+    /** An array of UUIDs with at most {@code most} elements. */
+    List<UUID> uuids(String member, int most) {
+        JsonNode node = payload.get(member);
+        if (node == null || !node.isArray() || node.size() > most) {
+            throw invalid(member + " is missing, not an array or longer than " + most);
+        }
+        List<UUID> ids = new ArrayList<>(node.size());
+        for (JsonNode element : node) {
+            if (!element.isString()) {
+                throw invalid(member + " has an element that is not a string");
+            }
+            try {
+                ids.add(UUID.fromString(element.asString()));
+            } catch (IllegalArgumentException e) {
+                throw invalid(member + " has an element that is not a UUID");
+            }
+        }
+        return ids;
     }
 
     String text(String member) {

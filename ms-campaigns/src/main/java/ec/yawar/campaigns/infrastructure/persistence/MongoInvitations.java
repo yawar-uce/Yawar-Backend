@@ -1,32 +1,86 @@
 package ec.yawar.campaigns.infrastructure.persistence;
 
+import static org.springframework.data.mongodb.core.query.Criteria.where;
+import static org.springframework.data.mongodb.core.query.Query.query;
+
 import ec.yawar.campaigns.application.port.Invitations;
+import ec.yawar.campaigns.domain.InvitationState;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import org.bson.Document;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Repository;
 
-/** The collections {@code invitations} and {@code launch_pages}. */
+/**
+ * The collections {@code invitations} (one document per invitation, with the key of the donor and never the id) and
+ * {@code launch_pages} (one per page of a launch that was handled; its id is the launch and the page number, so the
+ * same page cannot be stored twice).
+ */
 @Repository
-class MongoInvitations implements Invitations {
+class MongoInvitations implements Invitations, InitializingBean {
 
     static final String COLLECTION = "invitations";
     static final String PAGES = "launch_pages";
 
+    private final MongoTemplate mongo;
+
     MongoInvitations(MongoTemplate mongo) {
+        this.mongo = mongo;
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        mongo.indexOps(COLLECTION).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
+                .on("state", Sort.Direction.ASC).named("ix_invitation_campaign_state"));
+        mongo.indexOps(COLLECTION).createIndex(new Index().on("donorKey", Sort.Direction.ASC).sparse()
+                .named("ix_invitation_donor"));
+        mongo.indexOps(PAGES).createIndex(new Index().on("launchId", Sort.Direction.ASC)
+                .named("ix_launch_page_launch"));
     }
 
     @Override
     public boolean seen(UUID launchId, int page) {
-        return false;
+        return mongo.exists(query(where("_id").is(pageId(launchId, page))), PAGES);
     }
 
     @Override
     public void add(Page page, List<Invitation> invitations) {
+        mongo.insert(new Document("_id", pageId(page.launchId(), page.number()))
+                .append("launchId", page.launchId().toString())
+                .append("campaignId", page.campaignId().toString())
+                .append("page", page.number())
+                .append("pages", page.pages())
+                .append("recipients", invitations.size()), PAGES);
+        if (!invitations.isEmpty()) {
+            mongo.insert(invitations.stream().map(invitation -> new Document("_id", invitation.id().toString())
+                    .append("campaignId", invitation.campaignId().toString())
+                    .append("donorKey", invitation.donorKey())
+                    .append("state", InvitationState.PENDING.name())
+                    .append("createdAt", Date.from(invitation.createdAt()))).toList(), COLLECTION);
+        }
     }
 
     @Override
     public Progress progress(UUID launchId) {
-        return new Progress(0, 0, 0);
+        Query pages = query(where("launchId").is(launchId.toString()));
+        pages.fields().include("pages", "recipients");
+        int seen = 0;
+        int expected = 0;
+        int recipients = 0;
+        for (Document page : mongo.find(pages, Document.class, PAGES)) {
+            seen++;
+            expected = page.getInteger("pages");
+            recipients += page.getInteger("recipients");
+        }
+        return new Progress(seen, expected, recipients);
+    }
+
+    private static String pageId(UUID launchId, int page) {
+        return launchId + ":" + page;
     }
 }

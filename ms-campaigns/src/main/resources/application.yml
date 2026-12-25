@@ -109,6 +109,12 @@ yawar:
     auto-draft-wait: P7D
     # When the ACTIVE campaigns whose last day has passed are closed (Spring cron; - turns it off).
     expiry-cron: "0 */5 * * * *"
+    invitations:
+      # The least time between two invitations to the same donor, whatever the campaign.
+      interval: P30D
+      # The secret the donor ids are hashed with before they are stored (32 characters or more). Required: without it
+      # the service does not start. Changing it makes the donors invited before unknown.
+      contact-key: ${CAMPAIGNS_CONTACT_KEY:}
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
