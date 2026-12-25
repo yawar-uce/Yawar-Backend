@@ -34,6 +34,13 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `ANALYTICS_TRAINING_CRON` | `0 0 6 * * *` | when the training of the week is asked for (America/Guayaquil); `-` never |
 | `yawar.analytics.training.datasets` | `REAL` | datasets the weekly training covers |
 | `ANALYTICS_PUBLICATIONS_CRON` | `*/15 * * * * *` | when a round of the relay runs; `-` never |
+| `ANALYTICS_ARCHIVE_CRON` | `0 30 6 * * *` | when the month that ended is archived if it is not yet (America/Guayaquil); `-` never |
+| `ANALYTICS_ARCHIVE_STORE` | `folder` | where the archive files are kept: `folder` or `s3` |
+| `ANALYTICS_ARCHIVE_FOLDER` | a folder under the temporary one | the folder of the files when the store is `folder`; give it a volume |
+| `ANALYTICS_ARCHIVE_S3_BUCKET`, `ANALYTICS_ARCHIVE_S3_REGION` | empty | required when the store is `s3`; there is no setting for a key |
+| `ANALYTICS_ARCHIVE_S3_PREFIX` | `analytics/` | put before the name of every file in the bucket |
+| `ANALYTICS_ARCHIVE_S3_ENDPOINT` | empty | only for an S3 that is not the one of AWS (a simulated one) |
+| `yawar.analytics.archive.command`, `yawar.analytics.archive.month` | none | only in the run of the command that archives or restores one month |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
 `yawar.analytics.clickhouse.connect-timeout` (2 s) and `query-timeout` (5 s) bound every call. `yawar-config` has no
@@ -279,6 +286,57 @@ The shortages of the dataset DEMO stay inside unless `yawar.analytics.demo.publi
 are published they say `demo: true`, and ms-campaigns never launches by itself a draft that comes from one. No unit
 is fictitious, so with DEMO every expected demand is a shortage with `availableUnits: 0`. No message says anything of
 a person.
+
+## Reports
+
+`GET /api/v1/analytics/reports?format=csv|pdf&from=…&to=…[&dataset=…]` gives the figures of the dashboard as a file
+(roles: recruitment, logistics, administrator, auditor). `format`, `from` and `to` are required and the period covers
+366 days at most, as in the dashboard. The answer is an attachment named `yawar-indicadores-<from>-<to>.<format>` with
+`Cache-Control: no-store`.
+
+- **The same figures.** The report asks the dashboard itself (same period, same dataset, same short memory) and writes
+  each figure it gets as one row; nothing is computed again. `ReportsApiIT` reads the dashboard, the CSV and the PDF
+  of one period and compares the three, figure by figure.
+- **CSV** (RFC 4180, UTF-8, lines ended by CR LF): the header `section,indicator,bloodType,component,weekStart,value`
+  and one line per figure, in the order of the dashboard. What the dashboard gives as `null` is an empty value, not a
+  zero. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets an apostrophe in front, so that a
+  spreadsheet shows it as text instead of running it as a formula; the blood type and the component come from events.
+- **PDF** (Apache PDFBox, A4): every page has the title, the period, the dataset, when it was generated (time of
+  Ecuador) and its page number; then one line per figure, with its name in Spanish. With the dataset DEMO every page
+  says **DATOS FICTICIOS**. It is written with the standard Helvetica of every PDF reader, whose encoding has the
+  accents and the ñ; a character outside it is written as `?` instead of failing. There is no font file in the image.
+
+The first PDF after a start takes longer: PDFBox looks at the fonts of the system once.
+
+## The monthly archive
+
+Each month that ended is kept as one Parquet file, `events-<year>-<month>.parquet`, with every column of the history
+(the id as text), one row per event and sorted by id.
+
+- **ClickHouse writes and reads the file** (`FORMAT Parquet` over its HTTP interface, streamed to a temporary file):
+  the service never holds the rows and has no Parquet library.
+- **Behind a port.** `ArchiveStore` keeps the files: a folder (`FolderArchiveStore`, the default, for local work) or
+  a bucket (`S3ArchiveStore`). The bucket is **ready but off**: it is used only with `ANALYTICS_ARCHIVE_STORE=s3`, a
+  bucket and a region. No key is configured anywhere: the AWS SDK takes the credentials of the environment (in the
+  cluster, the role of the machine) when it is first used. It was tested only against a simulated S3 inside the test
+  (`FakeS3`), with a made-up key; it has never been run against a real bucket.
+- **Once a month, tried every day.** Every replica looks each day at 06:30: if the file of last month is not there,
+  it writes it. A day on which ClickHouse or the store failed is made up for the next. Two replicas at once write the
+  same file. A month that has not ended in America/Guayaquil is never archived, and a month without events writes
+  nothing, so a file is never replaced by an empty one.
+- **Archiving removes nothing.** Dropping old partitions from ClickHouse is not done by the service.
+- **Restoring** writes the events of the file again. The history keeps one row per event, so restoring a month that
+  is still there, or restoring twice, changes nothing. `EventArchiveIT` archives February, empties the history,
+  restores and compares the count and a hash of every column.
+
+```bash
+# One month by hand: the service does it and stops (like the command of the fictitious data).
+java -jar ms-analytics.jar --yawar.analytics.archive.command=archive --yawar.analytics.archive.month=2026-11
+java -jar ms-analytics.jar --yawar.analytics.archive.command=restore --yawar.analytics.archive.month=2026-11
+```
+
+Known limits: archiving again a month that lost part of its events replaces the file with the smaller one; the
+default folder is under the temporary one, so without a volume the files do not outlive the container.
 
 ## Running it locally
 
