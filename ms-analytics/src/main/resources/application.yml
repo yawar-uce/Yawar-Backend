@@ -68,7 +68,8 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,rabbit,clickHouse
+          # Not rabbit: without the broker the figures are older, not wrong, and the API still answers.
+          include: readinessState,clickHouse
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}

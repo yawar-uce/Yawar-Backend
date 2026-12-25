@@ -59,7 +59,8 @@ An answer of ClickHouse is one of two things for the rest of the service:
 - `ClickHouseQueryException` with the code: the statement itself is wrong. Trying again changes nothing.
 
 `/health/ready` includes ClickHouse (`clickHouse`), so a replica that cannot reach it gets no traffic, and comes back
-alone when ClickHouse does.
+alone when ClickHouse does. It does not include RabbitMQ: with the broker down the reads and the reports answer with the
+figures stored so far, and only asking for a training is a 503 (`ReadinessIT`).
 
 ### Schema migrations
 
