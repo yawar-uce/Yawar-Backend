@@ -44,6 +44,9 @@ public interface CampaignStore {
     /** ACTIVE campaigns whose last day has passed at {@code now}, the oldest first. */
     List<Campaign> expired(Instant now, int limit);
 
+    /** CANCELLED campaigns that had been launched, cancelled at {@code since} or later, the last one first. */
+    List<Campaign> cancelledAfterLaunch(Instant since, int limit);
+
     /**
      * Every member is optional (null: any). {@code pointId} selects the campaigns of that point only, never the ones
      * for every point.

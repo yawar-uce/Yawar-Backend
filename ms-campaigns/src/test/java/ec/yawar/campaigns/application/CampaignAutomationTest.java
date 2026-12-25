@@ -417,5 +417,10 @@ class CampaignAutomationTest {
         public List<Campaign> expired(Instant now, int limit) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<Campaign> cancelledAfterLaunch(Instant since, int limit) {
+            throw new UnsupportedOperationException();
+        }
     }
 }

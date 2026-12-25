@@ -143,6 +143,11 @@ public class MongoCampaignStore implements CampaignStore, InitializingBean {
         return mongo.find(expired, Document.class, COLLECTION).stream().map(MongoCampaignStore::campaign).toList();
     }
 
+    @Override
+    public List<Campaign> cancelledAfterLaunch(Instant since, int limit) {
+        return List.of();
+    }
+
     // --- mapping ----------------------------------------------------------------------------------------------------
 
     private Optional<Campaign> one(Query query) {
