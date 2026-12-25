@@ -1,7 +1,11 @@
 package ec.yawar.analytics.domain.forecast;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The demand of one blood type and component, week after week without gaps: a week in which nothing was asked for is
@@ -32,11 +36,38 @@ public record DemandSeries(String bloodType, String component, LocalDate firstWe
      * @param lastWeek the Monday of the last whole week
      */
     public static List<DemandSeries> of(List<WeeklyDemand> rows, LocalDate lastWeek) {
-        return List.of();
+        LocalDate first = null;
+        Map<String, Double> byKey = new HashMap<>();
+        for (WeeklyDemand row : rows) {
+            if (row.weekStart().isAfter(lastWeek) || !BLOOD_TYPES.contains(row.bloodType())
+                    || !COMPONENTS.contains(row.component())) {
+                continue;
+            }
+            byKey.merge(key(row.bloodType(), row.component(), row.weekStart()), (double) row.units(), Double::sum);
+            if (first == null || row.weekStart().isBefore(first)) {
+                first = row.weekStart();
+            }
+        }
+        int weeks = first == null ? 0 : (int) ChronoUnit.WEEKS.between(first, lastWeek) + 1;
+        List<DemandSeries> series = new ArrayList<>(BLOOD_TYPES.size() * COMPONENTS.size());
+        for (String bloodType : BLOOD_TYPES) {
+            for (String component : COMPONENTS) {
+                List<Double> units = new ArrayList<>(weeks);
+                for (int week = 0; week < weeks; week++) {
+                    units.add(byKey.getOrDefault(key(bloodType, component, first.plusWeeks(week)), 0.0));
+                }
+                series.add(new DemandSeries(bloodType, component, first, units));
+            }
+        }
+        return series;
     }
 
     /** The units as the forecast methods take them. */
     public double[] history() {
-        return new double[0];
+        return units.stream().mapToDouble(Double::doubleValue).toArray();
+    }
+
+    private static String key(String bloodType, String component, LocalDate week) {
+        return bloodType + '|' + component + '|' + week;
     }
 }

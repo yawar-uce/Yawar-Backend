@@ -58,6 +58,21 @@ public class ClickHouseIndicators implements IndicatorsReader {
             FROM events FINAL
             WHERE\s""" + OF_DATASET;
 
+    /** The fictitious demand: its first week, from midnight of its Monday in the network, and its last run. */
+    private static final String DEMO_DEMAND_SPAN = """
+            SELECT count() AS n,
+                   toUnixTimestamp64Milli(toDateTime64(min(week_start), 3, 'America/Guayaquil')) AS since,
+                   toUnixTimestamp64Milli(max(generated_at)) AS updated
+            FROM demo_demand FINAL
+            """;
+
+    private static final String DEMO_DEMAND = """
+            SELECT toString(week_start) AS week, sum(units) AS units
+            FROM demo_demand FINAL
+            WHERE week_start >= toDate({firstWeek:String}) AND week_start <= toDate({lastDay:String})
+            GROUP BY week_start
+            """;
+
     private static final String DONATIONS = "SELECT " + WEEK + """
              AS week, count() AS n
             FROM events FINAL
@@ -194,7 +209,21 @@ public class ClickHouseIndicators implements IndicatorsReader {
 
     @Override
     public DataSpan span(Dataset dataset) {
-        JsonNode row = ask(SPAN, Map.of("demo", demo(dataset))).getFirst();
+        DataSpan events = spanOf(ask(SPAN, Map.of("demo", demo(dataset))).getFirst());
+        if (dataset == Dataset.REAL) {
+            return events;
+        }
+        // The dataset DEMO is the events that say they are demo and the fictitious demand.
+        DataSpan demand = spanOf(ask(DEMO_DEMAND_SPAN, Map.of()).getFirst());
+        if (events.dataSince() == null || demand.dataSince() == null) {
+            return events.dataSince() == null ? demand : events;
+        }
+        return new DataSpan(
+                events.dataSince().isBefore(demand.dataSince()) ? events.dataSince() : demand.dataSince(),
+                events.updatedAt().isAfter(demand.updatedAt()) ? events.updatedAt() : demand.updatedAt());
+    }
+
+    private static DataSpan spanOf(JsonNode row) {
         if (row.get("n").asLong() == 0) {
             return DataSpan.nothing();
         }
@@ -225,7 +254,14 @@ public class ClickHouseIndicators implements IndicatorsReader {
     @Override
     public Dashboard.Demand demand(Dataset dataset, Period period) {
         if (dataset == Dataset.DEMO) {
-            return Dashboard.Demand.of(period, 0, Map.of(), 0, null, null);
+            // The fictitious demand is weekly and has no requests behind it: every week that touches the period
+            // counts whole.
+            Map<LocalDate, Long> demoByWeek = new LinkedHashMap<>();
+            for (JsonNode row : ask(DEMO_DEMAND, Map.of("firstWeek", Period.weekOf(period.from()).toString(),
+                    "lastDay", period.to().toString()))) {
+                demoByWeek.put(LocalDate.parse(row.get("week").asString()), row.get("units").asLong());
+            }
+            return Dashboard.Demand.of(period, 0, demoByWeek, 0, null, null);
         }
         Map<String, String> parameters = parameters(dataset, period, null);
         Map<LocalDate, Long> unitsByWeek = new LinkedHashMap<>();
