@@ -131,7 +131,7 @@ src/main/resources/db/migration/V1__init.sql   (outbox/inbox: yawar-platform V0_
   `/api/v1/donors/**` needs the `donor` role, everything else except probes and OpenAPI is denied.
 - **Database:** HikariCP 10 connections, `statement_timeout` 5 s, `lock_timeout` 2 s; schema only through Flyway
   (`ddl-auto: validate`).
-- **Probes:** `/health/live`, `/health/ready` (PostgreSQL + RabbitMQ). **OpenAPI:** `/v3/api-docs`,
+- **Probes:** `/health/live`, `/health/ready` (PostgreSQL; not RabbitMQ, the outbox keeps the events, ADR-048). **OpenAPI:** `/v3/api-docs`,
   Swagger UI at `/swagger-ui/index.html` (disabled in Kubernetes).
 - **Observability:** OTLP traces and metrics to `OTEL_EXPORTER_OTLP_ENDPOINT` (Grafana otel-lgtm locally); logs are
   ECS JSON on stdout; `X-Correlation-Id` in every response.

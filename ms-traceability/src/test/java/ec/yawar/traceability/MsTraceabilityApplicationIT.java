@@ -9,12 +9,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 import org.springframework.core.env.Environment;
 
 /** The service starts against a real PostgreSQL and RabbitMQ: migrations, probes and the closed door. */
 class MsTraceabilityApplicationIT extends AbstractTraceabilityIT {
 
     @Autowired Environment environment;
+    @Autowired HealthEndpoint health;
+    @Autowired HealthEndpointGroups healthGroups;
 
     @Test
     void flywayCreatedTheTablesOfThePlatform() {
@@ -32,6 +36,14 @@ class MsTraceabilityApplicationIT extends AbstractTraceabilityIT {
     @Test
     void itRegistersWithItsOwnName() {
         assertThat(environment.getProperty("spring.application.name")).isEqualTo("ms-traceability");
+    }
+
+    /** RabbitMQ down delays the events, it does not stop the API (ADR-048); the general health still reports it. */
+    @Test
+    void theDatabaseDecidesWhetherItIsReadyAndTheBrokerDoesNot() {
+        assertThat(healthGroups.get("ready").isMember("db")).as("db in the group ready").isTrue();
+        assertThat(healthGroups.get("ready").isMember("rabbit")).as("rabbit in the group ready").isFalse();
+        assertThat(health.healthForPath("rabbit")).as("rabbit in the general health").isNotNull();
     }
 
     @Test

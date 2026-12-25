@@ -337,7 +337,8 @@ thresholds are data, not configuration**: an administrator changes them with `PU
 minimum 5 until then).
 
 Observability: JSON logs with `traceId` and `spanId`, traces and metrics over OTLP, `traceparent` propagated in HTTP
-and in the message envelope. Probes: `/health/live`, `/health/ready` (database and broker).
+and in the message envelope. Probes: `/health/live`, `/health/ready` (the database; not
+RabbitMQ: the outbox keeps the events while it is down, ADR-048).
 
 ## Database
 
