@@ -122,6 +122,61 @@ public final class History {
                 "requestId", "request-of-" + reservation, "unitIds", List.of(units)));
     }
 
+    // --- the other services ----------------------------------------------------------------------------------------
+
+    public static Event donation(String donation, Instant at, String point) {
+        return new Event("appointments.donation.recorded", "appointment-of-" + donation, 3, at,
+                members("donationId", donation, "pointId", point, "donatedAt", at.toString()));
+    }
+
+    public static Event requestCreated(String request, Instant at, String bloodType, String component, int quantity) {
+        return new Event("distribution.request.created", request, 1, at, request(request, bloodType, component,
+                quantity));
+    }
+
+    public static Event requestDelivered(String request, Instant at, String bloodType, String component,
+            int quantity) {
+        return new Event("distribution.request.delivered", request, 4, at, request(request, bloodType, component,
+                quantity));
+    }
+
+    private static Map<String, Object> request(String request, String bloodType, String component, int quantity) {
+        return members("requestId", request, "hospitalCode", "H-01", "bloodType", bloodType, "component", component,
+                "quantity", quantity, "priority", "NORMAL");
+    }
+
+    public static Event stockCritical(String bank, Instant at, String bloodType, String component) {
+        return new Event("inventory.stock.critical", bank + ":" + bloodType + ":" + component, 1, at,
+                members("bankId", bank, "bloodType", bloodType, "component", component, "available", 1, "minimum", 5));
+    }
+
+    /** {@code demo} null is a fridge that does not say it: a real one. */
+    public static Event excursion(String excursion, Instant at, Boolean demo) {
+        return new Event("coldchain.excursion.detected", excursion, 2, at,
+                members("demo", demo, "excursionId", excursion, "fridgeId", "fridge-1", "temperature", 9.5));
+    }
+
+    public static Event campaignLaunched(String campaign, Instant at, boolean demo) {
+        return new Event("campaigns.campaign.launched", campaign, 2, at,
+                members("campaignId", campaign, "origin", "MANUAL", "demo", demo, "bloodType", "O_NEG"));
+    }
+
+    /** A total that is null was published as "fewer than 5". */
+    public static Event campaignClosed(String campaign, Instant at, boolean demo, Integer invited,
+            Integer appointments, Integer donations) {
+        return new Event("campaigns.campaign.closed", campaign, 3, at, members("campaignId", campaign,
+                "origin", "MANUAL", "demo", demo, "bloodType", "O_NEG", "closeReason", "EXPIRED",
+                "totals", members("invited", total(invited), "appointments", total(appointments),
+                        "donations", total(donations))));
+    }
+
+    private static Map<String, Object> total(Integer value) {
+        Map<String, Object> total = new LinkedHashMap<>();
+        total.put("value", value);
+        total.put("masked", value == null);
+        return total;
+    }
+
     /** A payload from names and values; a null value leaves the member out. */
     public static Map<String, Object> members(Object... namesAndValues) {
         Map<String, Object> members = new LinkedHashMap<>();
