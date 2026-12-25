@@ -20,6 +20,15 @@ public interface Contacts {
      */
     Set<String> reserve(Collection<String> donorKeys, UUID launchId, Instant now, Instant freeAt);
 
+    /**
+     * The invitation of that launch went out at {@code at}: the donor waits until {@code freeAt}, also when the
+     * launch had let go of them. A donor another launch holds meanwhile is left as that launch has them.
+     */
+    void invited(String donorKey, UUID launchId, Instant at, Instant freeAt);
+
+    /** The invitation of that launch did not go out: the donor is free at once, unless another launch holds them. */
+    void release(String donorKey, UUID launchId);
+
     /** Erases what is kept of a donor here. */
     void forget(String donorKey);
 }

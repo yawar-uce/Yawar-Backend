@@ -5,8 +5,10 @@ import static org.springframework.data.mongodb.core.query.Query.query;
 
 import ec.yawar.campaigns.application.port.Invitations;
 import ec.yawar.campaigns.domain.InvitationState;
+import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.bson.Document;
 import org.springframework.beans.factory.InitializingBean;
@@ -42,6 +44,8 @@ class MongoInvitations implements Invitations, InitializingBean {
                 .named("ix_invitation_donor"));
         mongo.indexOps(PAGES).createIndex(new Index().on("launchId", Sort.Direction.ASC)
                 .named("ix_launch_page_launch"));
+        mongo.indexOps(PAGES).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
+                .named("ix_launch_page_campaign"));
     }
 
     @Override
@@ -79,6 +83,22 @@ class MongoInvitations implements Invitations, InitializingBean {
             recipients += page.getInteger("recipients");
         }
         return new Progress(seen, expected, recipients);
+    }
+
+    @Override
+    public Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at) {
+        Document ended = mongo.findAndModify(query(where("_id").is(invitationId.toString()).and("state")
+                        .in(InvitationState.PENDING.name(), InvitationState.CANCELLED.name())),
+                new Update().set("state", outcome.name()).set("endedAt", Date.from(at)), Document.class, COLLECTION);
+        if (ended == null) {
+            return Optional.empty();
+        }
+        String campaignId = ended.getString("campaignId");
+        Query launch = query(where("campaignId").is(campaignId)).limit(1);
+        launch.fields().include("launchId");
+        Document page = mongo.findOne(launch, Document.class, PAGES);
+        return Optional.of(new Ended(UUID.fromString(campaignId), ended.getString("donorKey"),
+                page == null ? null : UUID.fromString(page.getString("launchId"))));
     }
 
     @Override

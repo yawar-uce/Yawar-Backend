@@ -91,6 +91,25 @@ class MongoContacts implements Contacts, InitializingBean {
         });
     }
 
+    /** Inside the transaction of the caller: a read and then a write of one document, with no key that can clash. */
+    @Override
+    public void invited(String donorKey, UUID launchId, Instant at, Instant freeAt) {
+        String launch = launchId.toString();
+        Document held = mongo.findOne(query(where("_id").is(donorKey)), Document.class, COLLECTION);
+        if (held == null) {
+            mongo.insert(new Document("_id", donorKey).append("launchId", launch)
+                    .append("reservedAt", Date.from(at)).append("freeAt", Date.from(freeAt)), COLLECTION);
+        } else if (launch.equals(held.getString("launchId"))) {
+            mongo.updateFirst(query(where("_id").is(donorKey).and("launchId").is(launch)),
+                    new Update().set("freeAt", Date.from(freeAt)), COLLECTION);
+        }
+    }
+
+    @Override
+    public void release(String donorKey, UUID launchId) {
+        mongo.remove(query(where("_id").is(donorKey).and("launchId").is(launchId.toString())), COLLECTION);
+    }
+
     @Override
     public void forget(String donorKey) {
         mongo.remove(query(where("_id").is(donorKey)), COLLECTION);

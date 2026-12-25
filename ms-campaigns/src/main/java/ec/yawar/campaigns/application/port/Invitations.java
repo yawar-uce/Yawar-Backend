@@ -1,7 +1,9 @@
 package ec.yawar.campaigns.application.port;
 
+import ec.yawar.campaigns.domain.InvitationState;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /** The invitations of the campaigns and the pages of a launch that were already handled. */
@@ -23,12 +25,29 @@ public interface Invitations {
         }
     }
 
+    /**
+     * An invitation that just ended.
+     *
+     * @param donorKey null when the donor was forgotten meanwhile
+     * @param launchId the launch that reserved the donor; null when nothing is known of it any more
+     */
+    record Ended(UUID campaignId, String donorKey, UUID launchId) {
+    }
+
     boolean seen(UUID launchId, int page);
 
     /** Stores the invitations of a page and marks the page as handled; the same page twice is a duplicate key. */
     void add(Page page, List<Invitation> invitations);
 
     Progress progress(UUID launchId);
+
+    /**
+     * Ends an invitation that is PENDING, or that was CANCELLED when its command had already left. One that ended
+     * before stays as it is.
+     *
+     * @return the invitation, when this call ended it
+     */
+    Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at);
 
     /** Takes the key of a donor out of every invitation: they still count, and belong to nobody. */
     void forgetDonor(String donorKey);

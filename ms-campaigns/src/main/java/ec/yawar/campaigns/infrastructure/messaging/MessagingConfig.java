@@ -16,7 +16,8 @@ class MessagingConfig {
     /** The answers other services send to this one, on {@code yawar.commands}. */
     @Bean
     Declarables campaignsCommandsQueues() {
-        return ConsumerTopology.commands(AudienceResolvedConsumer.QUEUE_NAME, AudienceResolvedConsumer.EVENT_TYPE);
+        return ConsumerTopology.commands(AudienceResolvedConsumer.QUEUE_NAME, AudienceResolvedConsumer.EVENT_TYPE,
+                AudienceResolvedConsumer.INVITATION_OUTCOME);
     }
 
     /** The alerts that create a draft, on {@code yawar.events}. */
