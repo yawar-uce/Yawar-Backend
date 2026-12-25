@@ -27,7 +27,11 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | `GET`, `POST /api/v1/notifications/contact-requests` | role `administrator` | `lb://ms-notifications` (YAW-397) |
 | `GET /ws` | public: the token goes in the first frame and the service checks it | `lb:ws://ms-notifications` (YAW-378) |
 | `GET /api/v1/notifications/deliveries` | roles `auditor`, `administrator` | `lb://ms-notifications` |
+| `POST /api/v1/notifications/campaigns/unsubscribe` | public: the code of the link is the proof, and the service limits the attempts per address (it needs `X-Forwarded-For`, which the gateway forwards) | `lb://ms-notifications` (YAW-410, YAW-412) |
+| `GET /api/v1/campaigns`, `GET /api/v1/campaigns/templates`, `GET /api/v1/campaigns/{id}`, `GET /api/v1/campaigns/{id}/results` | roles `recruitment`, `administrator`, `auditor` (the service masks the small totals for the auditor) | `lb://ms-campaigns` (YAW-412) |
+| `POST /api/v1/campaigns`, `PUT /api/v1/campaigns/{id}`, `POST /api/v1/campaigns/{id}/audience`, `/launch`, `/cancel`, `/close` | roles `recruitment`, `administrator` | `lb://ms-campaigns` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
+| every route | `X-Forwarded-For` reaches the service with one address: the caller as the gateway sees it (the last entry the proxy in front appended), never what the caller wrote | - |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |
 | anything else | denied (401 without a token, 403 with one) | - |
 

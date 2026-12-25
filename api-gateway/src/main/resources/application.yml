@@ -117,6 +117,19 @@ spring:
                     name: ms-notifications
                     fallbackUri: forward:/fallback/ms-notifications
                     statusCodes: 502,503,504
+            # ms-campaigns (YAW-412): the campaigns and their results, path unchanged like the other services. Own
+            # circuit; the default bulkhead. The fallback is a plain 503, never an old total. No retry: a launch is
+            # not sent twice by the gateway.
+            - id: ms-campaigns
+              uri: lb://ms-campaigns
+              predicates:
+                - Path=/api/v1/campaigns,/api/v1/campaigns/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-campaigns
+                    fallbackUri: forward:/fallback/ms-campaigns
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain

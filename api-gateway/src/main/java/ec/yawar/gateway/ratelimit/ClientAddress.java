@@ -14,13 +14,15 @@ final class ClientAddress {
 
     private static final XForwardedRemoteAddressResolver RESOLVER = XForwardedRemoteAddressResolver.maxTrustedIndex(1);
 
+    static final String UNKNOWN = "unknown";
+
     private ClientAddress() {
     }
 
     static String of(ServerWebExchange exchange) {
         InetSocketAddress address = RESOLVER.resolve(exchange);
         if (address == null) {
-            return "unknown";
+            return UNKNOWN;
         }
         return address.getAddress() != null ? address.getAddress().getHostAddress() : address.getHostString();
     }

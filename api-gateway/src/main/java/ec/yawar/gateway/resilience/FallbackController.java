@@ -63,6 +63,12 @@ class FallbackController {
         return unavailable(exchange, "The notifications service is temporarily unavailable. Try again shortly.");
     }
 
+    /** No stale data: an old total would be read as what the campaign has achieved by now. */
+    @RequestMapping("/fallback/ms-campaigns")
+    Mono<Void> msCampaigns(ServerWebExchange exchange) {
+        return unavailable(exchange, "The campaigns service is temporarily unavailable. Try again shortly.");
+    }
+
     /** No stale data: an old temperature shown as the current one could hide an excursion (ADR-049). */
     @RequestMapping("/fallback/ms-cold-chain")
     Mono<Void> msColdChain(ServerWebExchange exchange) {
