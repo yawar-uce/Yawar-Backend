@@ -1,5 +1,7 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.Map;
+
 /**
  * Holt's linear method: a level and a trend, each smoothed exponentially. The two smoothing factors are the pair of
  * the grid 0.1 … 0.9 that forecast the history best one week ahead (least sum of squared errors; on a tie, the first
@@ -61,6 +63,11 @@ public final class Holt implements ForecastStrategy {
         @Override
         public double forecast(int weeksAhead) {
             return level + weeksAhead * trend;
+        }
+
+        @Override
+        public Map<String, Double> parameters() {
+            return Map.of("alpha", alpha, "beta", beta);
         }
     }
 }

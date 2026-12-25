@@ -74,12 +74,30 @@ public final class Forecaster {
      * method, or with fewer weeks than it needs, there is no forecast.
      */
     public SeriesForecast forecast(double[] history, ForecastMethod method) {
-        return SeriesForecast.insufficient(history.length);
+        int weeks = history.length;
+        if (method == null || weeks < MINIMUM_WEEKS) {
+            return SeriesForecast.insufficient(weeks);
+        }
+        int backtestWeeks = Math.min(BACKTEST_WEEKS, weeks - MINIMUM_WEEKS);
+        ForecastStrategy strategy = strategy(method);
+        if (weeks - backtestWeeks < strategy.minimumWeeks()) {
+            return SeriesForecast.insufficient(weeks);
+        }
+        Accuracy ofBaseline = backtestWeeks > 0 ? Backtest.run(baseline, history, backtestWeeks).accuracy() : null;
+        boolean isBaseline = method == baseline.method();
+        Accuracy ofMethod = isBaseline || backtestWeeks == 0 ? ofBaseline
+                : Backtest.run(strategy, history, backtestWeeks).accuracy();
+        return answer(history, isBaseline ? baseline : strategy, weeks < SHORT_HISTORY, backtestWeeks, ofMethod,
+                isBaseline ? null : ofBaseline);
     }
 
     /** The strategy of a method, as this forecaster uses it. */
     public static ForecastStrategy strategy(ForecastMethod method) {
-        return new MovingAverage();
+        return switch (method) {
+            case MOVING_AVERAGE -> new MovingAverage();
+            case HOLT -> new Holt();
+            case HOLT_WINTERS -> new HoltWinters();
+        };
     }
 
     private SeriesForecast answer(double[] history, ForecastStrategy chosen, boolean shortHistory, int backtestWeeks,

@@ -1,5 +1,7 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.Map;
+
 /** The baseline: every future week is the mean of the last {@link #WINDOW} weeks (of all of them, when fewer). */
 public final class MovingAverage implements ForecastStrategy {
 
@@ -36,6 +38,11 @@ public final class MovingAverage implements ForecastStrategy {
             @Override
             public double deviation() {
                 return deviation;
+            }
+
+            @Override
+            public Map<String, Double> parameters() {
+                return Map.of("window", (double) WINDOW);
             }
         };
     }
