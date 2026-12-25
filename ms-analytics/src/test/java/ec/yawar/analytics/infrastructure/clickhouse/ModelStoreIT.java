@@ -123,6 +123,27 @@ class ModelStoreIT extends AbstractAnalyticsIT {
     }
 
     @Test
+    void theVersionsOfADatasetComeTheNewestFirstInPagesAndEachCountsOnce() {
+        models.save(version(Dataset.DEMO, 1, ModelStatus.CURRENT, RUN_1));
+        models.save(version(Dataset.DEMO, 2, ModelStatus.REJECTED, RUN_2));
+        ModelVersion third = version(Dataset.DEMO, 3, ModelStatus.CURRENT, RUN_3);
+        models.save(third);
+        models.retireBefore(third);
+        models.save(version(Dataset.REAL, 1, ModelStatus.CURRENT, RUN_1));
+
+        assertThat(models.count(Dataset.DEMO)).as("the replaced one is one version, not two").isEqualTo(3);
+        assertThat(models.count(Dataset.REAL)).isEqualTo(1);
+        assertThat(models.versions(Dataset.DEMO, 0, 50)).extracting(v -> v.version() + " " + v.status())
+                .containsExactly("3 CURRENT", "2 REJECTED", "1 REPLACED");
+        assertThat(models.versions(Dataset.DEMO, 0, 2)).extracting(ModelVersion::version).containsExactly(3, 2);
+        assertThat(models.versions(Dataset.DEMO, 2, 2)).extracting(ModelVersion::version).containsExactly(1);
+        assertThat(models.versions(Dataset.DEMO, 4, 2)).isEmpty();
+        assertThat(models.versions(Dataset.DEMO, 0, 1)).containsExactly(third);
+        assertThat(models.versions(Dataset.REAL, 0, 50)).extracting(ModelVersion::dataset)
+                .containsExactly(Dataset.REAL);
+    }
+
+    @Test
     void aReplacedVersionNeverComesBackAsCurrent() {
         ModelVersion first = version(Dataset.REAL, 1, ModelStatus.CURRENT, RUN_1);
         models.save(first.replaced());
