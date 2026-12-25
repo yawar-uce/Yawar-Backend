@@ -114,7 +114,8 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,db,rabbit
+          # RabbitMQ is deliberately not here (ADR-048): the outbox keeps the events while it is down and the API answers.
+          include: readinessState,db
   health:
     mail:
       enabled: false          # a mail server that is down delays the messages, it does not stop the service

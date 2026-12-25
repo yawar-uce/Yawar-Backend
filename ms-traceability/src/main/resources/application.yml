@@ -91,7 +91,8 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,db,rabbit
+          # RabbitMQ is deliberately not here (ADR-048): the ledger catches up when it is back and the API answers.
+          include: readinessState,db
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}
