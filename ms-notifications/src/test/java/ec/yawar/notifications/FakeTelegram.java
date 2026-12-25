@@ -49,6 +49,9 @@ public final class FakeTelegram {
     private int polls;
     private int failingPolls;
     private volatile Duration slowness = Duration.ZERO;
+    private int burst = -1;
+    private int leftOfTheBurst;
+    private long waitAfterTheBurst;
 
     public FakeTelegram() {
         try {
@@ -103,6 +106,29 @@ public final class FakeTelegram {
     /** The kinds of update the bot asked for the last time: Telegram gives no other. */
     public synchronized List<String> allowedUpdates() {
         return allowedUpdates;
+    }
+
+    /** Everything the bot sent, the oldest first. */
+    public synchronized List<Sent> sent() {
+        return List.copyOf(sent);
+    }
+
+    /**
+     * Like the real one under load: it takes that many messages and answers 429 to the rest, with that wait, until
+     * {@link #refill()}. The test says when the wait is over: this Telegram has no clock.
+     */
+    public synchronized void limitSends(int messages, Duration wait) {
+        burst = messages;
+        leftOfTheBurst = messages;
+        waitAfterTheBurst = wait.toSeconds();
+    }
+
+    public synchronized void refill() {
+        leftOfTheBurst = burst;
+    }
+
+    public synchronized void noLimit() {
+        burst = -1;
     }
 
     public synchronized List<Sent> sentTo(String chat) {
@@ -204,6 +230,10 @@ public final class FakeTelegram {
         Answer refusal = refusals.get(body.path("chat_id").asString());
         if (refusal != null) {
             return refusal;
+        }
+        if (burst >= 0 && leftOfTheBurst-- <= 0) {
+            return new Answer(429, "{\"ok\":false,\"error_code\":429,\"parameters\":{\"retry_after\":"
+                    + waitAfterTheBurst + "}}");
         }
         sent.add(new Sent(body.path("chat_id").asString(), body.path("text").asString()));
         body.at("/reply_markup/inline_keyboard").valueStream().flatMap(JsonNode::valueStream)
