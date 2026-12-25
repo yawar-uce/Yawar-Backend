@@ -102,6 +102,16 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
+    public Optional<Invitation> latest(String donorKey, Instant notAfter) {
+        Query last = query(where("donorKey").is(donorKey).and("createdAt").lte(Date.from(notAfter)))
+                .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);
+        return Optional.ofNullable(mongo.findOne(last, Document.class, COLLECTION))
+                .map(found -> new Invitation(UUID.fromString(found.getString("_id")),
+                        UUID.fromString(found.getString("campaignId")), donorKey,
+                        found.getDate("createdAt").toInstant()));
+    }
+
+    @Override
     public void forgetDonor(String donorKey) {
         mongo.updateMulti(query(where("donorKey").is(donorKey)), new Update().unset("donorKey"), COLLECTION);
     }

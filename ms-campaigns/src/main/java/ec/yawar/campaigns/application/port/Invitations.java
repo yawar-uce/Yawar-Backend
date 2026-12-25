@@ -49,6 +49,9 @@ public interface Invitations {
      */
     Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at);
 
+    /** The last invitation that donor had at that instant, whatever became of it. */
+    Optional<Invitation> latest(String donorKey, Instant notAfter);
+
     /** Takes the key of a donor out of every invitation: they still count, and belong to nobody. */
     void forgetDonor(String donorKey);
 }
