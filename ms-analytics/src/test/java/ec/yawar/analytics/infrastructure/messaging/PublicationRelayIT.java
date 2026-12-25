@@ -54,7 +54,8 @@ class PublicationRelayIT extends AbstractAnalyticsIT {
         History.clear(clickHouse);
         listener = "it.analytics.listener." + UUID.randomUUID();
         rabbit.execute(channel -> {
-            channel.queueDeclare(listener, false, true, true, Map.of());
+            // Exclusive: it goes away with the connection. Not auto-delete: it would go away after the first read.
+            channel.queueDeclare(listener, false, true, false, Map.of());
             channel.queueBind(listener, "yawar.events", "analytics.shortage.*");
             channel.queueBind(listener, "yawar.events", "analytics.forecast.*");
             return null;
