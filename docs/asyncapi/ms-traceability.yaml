@@ -130,6 +130,24 @@ channels:
     messages:
       DomainEvent:
         $ref: '#/components/messages/DomainEvent'
+  analytics:
+    address: 'analytics.#'
+    description: >-
+      Every event of ms-analytics (`analytics.<entity>.<fact>`): forecasts, predicted shortages and trained models.
+      They carry figures per blood type and component, never a person, and say `demo: true` when they come from
+      fictitious data.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
 operations:
   recordDonors:
     action: receive
@@ -180,6 +198,13 @@ operations:
       $ref: '#/channels/campaigns'
     messages:
     - $ref: '#/channels/campaigns/messages/DomainEvent'
+  recordAnalytics:
+    action: receive
+    summary: Record the events of ms-analytics (queue traceability.events)
+    channel:
+      $ref: '#/channels/analytics'
+    messages:
+    - $ref: '#/channels/analytics/messages/DomainEvent'
 components:
   messages:
     DomainEvent:
