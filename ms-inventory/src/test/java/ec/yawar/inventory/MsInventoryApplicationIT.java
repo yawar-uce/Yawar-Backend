@@ -9,11 +9,15 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 
 /** The service starts against a real PostgreSQL and RabbitMQ: migrations, topology, probes and the contract. */
 class MsInventoryApplicationIT extends AbstractInventoryIT {
 
     @Autowired AmqpAdmin admin;
+    @Autowired HealthEndpoint health;
+    @Autowired HealthEndpointGroups healthGroups;
 
     @Test
     void flywayCreatedTheTablesOfTheServiceAndOfThePlatform() {
@@ -31,6 +35,14 @@ class MsInventoryApplicationIT extends AbstractInventoryIT {
             assertThat(admin.getQueueInfo(queue + ".retry")).as(queue + ".retry").isNotNull();
             assertThat(admin.getQueueInfo(queue + ".dlq")).as(queue + ".dlq").isNotNull();
         }
+    }
+
+    /** RabbitMQ down delays the events, it does not stop the API (ADR-048); the general health still reports it. */
+    @Test
+    void theDatabaseDecidesWhetherItIsReadyAndTheBrokerDoesNot() {
+        assertThat(healthGroups.get("ready").isMember("db")).as("db in the group ready").isTrue();
+        assertThat(healthGroups.get("ready").isMember("rabbit")).as("rabbit in the group ready").isFalse();
+        assertThat(health.healthForPath("rabbit")).as("rabbit in the general health").isNotNull();
     }
 
     @Test

@@ -10,6 +10,8 @@ import ec.yawar.platform.outbox.OutboxRelay;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
 
@@ -18,6 +20,8 @@ class MsNotificationsApplicationIT extends AbstractNotificationsIT {
 
     @Autowired Environment environment;
     @Autowired ApplicationContext context;
+    @Autowired HealthEndpoint health;
+    @Autowired HealthEndpointGroups healthGroups;
 
     @Test
     void flywayCreatedTheTablesOfThePlatform() {
@@ -34,11 +38,19 @@ class MsNotificationsApplicationIT extends AbstractNotificationsIT {
         assertThat(context.getBeanProvider(OutboxRelay.class).getIfAvailable()).isNotNull();
     }
 
-    /** The inbox works without Redis and without the mail server, so neither takes the service out of the balancer. */
+    /** RabbitMQ down delays the events, it does not stop the API (ADR-048); the general health still reports it. */
     @Test
-    void onlyTheDatabaseAndTheBrokerDecideWhetherItIsReady() {
+    void theDatabaseDecidesWhetherItIsReadyAndTheBrokerDoesNot() {
+        assertThat(healthGroups.get("ready").isMember("db")).as("db in the group ready").isTrue();
+        assertThat(healthGroups.get("ready").isMember("rabbit")).as("rabbit in the group ready").isFalse();
+        assertThat(health.healthForPath("rabbit")).as("rabbit in the general health").isNotNull();
+    }
+
+    /** Nor do Redis and the mail server: the inbox works without them. */
+    @Test
+    void onlyTheDatabaseIsInTheGroupReady() {
         assertThat(environment.getProperty("management.endpoint.health.group.ready.include"))
-                .isEqualTo("readinessState,db,rabbit");
+                .isEqualTo("readinessState,db");
         assertThat(environment.getProperty("management.health.mail.enabled")).isEqualTo("false");
     }
 
