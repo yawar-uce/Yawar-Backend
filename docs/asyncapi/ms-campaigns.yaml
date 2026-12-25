@@ -547,7 +547,7 @@ components:
       name: SendInvitation
       title: Send invitation
       summary: One invitation for one donor. No campaign, no blood type.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:

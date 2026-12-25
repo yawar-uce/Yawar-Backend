@@ -25,6 +25,7 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `CAMPAIGNS_DB_HOST`, `CAMPAIGNS_DB_PORT`, `CAMPAIGNS_DB_NAME`, `CAMPAIGNS_DB_USER` | `localhost`, `27017`, `campaigns_db`, `campaigns_app` | parts of the connection string |
 | `CAMPAIGNS_DB_PASSWORD` | none: required | password of the account; letters, digits and `- . _ ~` only (it goes inside the string) |
 | `CAMPAIGNS_DB_OPTIONS` | `directConnection=true`, timeouts of 2 s and 5 s, 20 connections | options of the connection string |
+| `CAMPAIGNS_CONTACT_KEY` | none: required | secret the donor ids are hashed with before they are stored; 32 characters or more, and the service does not start without it. With another key the donors invited before are not recognized |
 | `CAMPAIGNS_AUTO_LAUNCH` | `false` | launch an automatic campaign alone when its number of donors arrives (see below) |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
@@ -59,6 +60,41 @@ answers 409 `invalid-campaign-transition`. The API is in `docs/openapi/ms-campai
 | `auto-launch-max` | `200` | the most donors a campaign may have to be launched alone |
 | `auto-draft-wait` | `P7D` | wait after a campaign ended before an alert creates the next draft for that blood type and point |
 | `expiry-cron` | `0 */5 * * * *` | when the expired campaigns are closed; `-` turns it off |
+| `sweep-cron` | `0 */5 * * * *` | when what a launch or a cancellation left half done is finished (see below); `-` turns it off |
+| `invitations.interval` | `P30D` | the least time between two invitations to the same donor, whatever the campaign |
+| `invitations.contact-key` | `CAMPAIGNS_CONTACT_KEY` | the secret of the keyed hash of the donor ids |
+| `invitations.command-retention` | `PT30M` | how long a published command with a donor id stays in the outbox; over `PT50M` the service does not start |
+| `invitations.purge-cron` | `0 */10 * * * *` | when those commands are deleted; `-` turns it off |
+
+## Invitations
+
+Launching a campaign asks ms-donors again who may be invited (`donors.resolve-audience`, mode `LAUNCH`): since the
+count a donor may have withdrawn the permission. The request answers 202 at once; the donors arrive later, in pages
+of at most 200 ids (queue `campaigns.commands`), at least once and in any order.
+
+- **One invitation per donor every 30 days**, whatever the campaign. The collection `contacts` has one document per
+  donor invited lately, and its `_id` is the key of the donor: a reservation is one upsert that only matches a donor
+  who is free or held by the same launch, so of two campaigns launched at once the unique index of `_id` gives each
+  donor to one of them. MongoDB deletes the document when the 30 days pass (TTL index).
+- **No donor id is stored.** The key is `HMAC-SHA256(donorId)` with `CAMPAIGNS_CONTACT_KEY`. The id only travels in the
+  command `notifications.send-invitation`, which names the invitation and the donor and nothing of the campaign, in a
+  conversation of its own (a new `correlationId`, no `causationId`). Those commands are deleted from the outbox 30
+  minutes after they were published, by a job that runs every 10 minutes: no id outlives the hour. `InvitationPurgeIT`
+  and `LaunchAtScaleIT` search every document of every collection after the purge.
+- **A page is all or nothing**: its invitations, their commands and the mark of the page are one transaction. Only
+  the reservations are written apart, and the page that comes back after a failure finds them as its own
+  (`LaunchCrashIT`). A page delivered or answered twice invites nobody twice.
+- **Nobody to invite**: with a count of zero the launch answers 409 `campaign-without-recipients`. If the pages of the
+  launch leave nobody (permissions withdrawn, or everybody invited lately) the campaign closes itself with
+  `NO_RECIPIENTS`: it never stays active and empty.
+- **Cancelling an active campaign** stops what has not left: the commands that still wait in the outbox are deleted,
+  their invitations become `CANCELLED` and their donors are free at once. What already left is not taken back.
+- **`donors.consent.revoked`** (queue `campaigns.donors`) with `COMMUNICATIONS` or `DATA_PROCESSING` erases the
+  contact of that donor and takes the key out of the invitations, which still count. A command that still waits is
+  stopped by ms-notifications, which checks the consent just before sending.
+- **A sweep** finishes what was left half done: an ACTIVE campaign whose pages all arrived with nobody to invite (its
+  last two pages were handled at the same moment and neither saw the other) is closed, and the waiting invitations of
+  a campaign cancelled in the last day are stopped again.
 
 ## Local
 
