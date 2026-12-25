@@ -3,6 +3,7 @@ package ec.yawar.analytics.application.model;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -154,7 +155,7 @@ class AnnouncerTest {
         assertThatThrownBy(() -> announcer.announce(run(Dataset.REAL), version(Dataset.REAL, 1),
                 forecast(Dataset.REAL, 1))).isInstanceOf(AnalyticsUnavailableException.class);
 
-        when(reader.availableUnits(any(), any())).thenReturn(List.of());
+        doReturn(List.of()).when(reader).availableUnits(any(), any());
         publications.failure = new AnalyticsUnavailableException("down", null);
         assertThatThrownBy(() -> announcer.announce(run(Dataset.DEMO), version(Dataset.DEMO, 1),
                 forecast(Dataset.DEMO, 1))).isInstanceOf(AnalyticsUnavailableException.class);
