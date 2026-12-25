@@ -25,6 +25,19 @@ ms-cold-chain:            # one replica (one MQTT session), with its database an
     TRACING_SAMPLING: "0.2"
   nodeSelector: { yawar.io/service: ms-cold-chain }
   tolerations: [{ key: yawar.io/service, value: ms-cold-chain, effect: NoSchedule }]
+# Off in production: they get their nodes first. The sampling is ready for that day (the default of a service is 1.0).
+ms-inventory:
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-distribution:
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-traceability:
+  env:
+    TRACING_SAMPLING: "0.2"
+ms-notifications:
+  env:
+    TRACING_SAMPLING: "0.2"
 timescaledb:
   enabled: true
   nodeSelector: { yawar.io/service: ms-cold-chain }
