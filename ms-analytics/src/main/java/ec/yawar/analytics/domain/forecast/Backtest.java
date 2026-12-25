@@ -1,5 +1,7 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -16,7 +18,16 @@ public final class Backtest {
      * @param weeks   how many of its last weeks to forecast
      */
     public static Result run(ForecastStrategy strategy, double[] history, int weeks) {
-        return new Result(List.of(), Accuracy.of(List.of()));
+        if (weeks < 1 || history.length - weeks < strategy.minimumWeeks()) {
+            throw new IllegalArgumentException("not enough history before the weeks of the backtest");
+        }
+        List<Week> compared = new ArrayList<>(weeks);
+        for (int origin = history.length - weeks; origin < history.length; origin++) {
+            // The method is handed a copy that ends where the week to forecast begins: the future is not there to see.
+            ForecastStrategy.Fit fit = strategy.fit(Arrays.copyOf(history, origin));
+            compared.add(new Week(origin, Interval.of(fit, 1), history[origin]));
+        }
+        return new Result(List.copyOf(compared), Accuracy.of(compared));
     }
 
     /**

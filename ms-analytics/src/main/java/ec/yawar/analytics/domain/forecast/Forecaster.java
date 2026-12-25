@@ -1,5 +1,6 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -43,7 +44,34 @@ public final class Forecaster {
 
     /** @param history units of each week, the oldest first, with its weeks of zero */
     public SeriesForecast forecast(double[] history) {
-        return new SeriesForecast(null, null, false, 0, 0, List.of(), Accuracy.of(List.of()),
-                Accuracy.of(List.of()));
+        int weeks = history.length;
+        if (weeks < MINIMUM_WEEKS) {
+            return SeriesForecast.insufficient(weeks);
+        }
+        boolean shortHistory = weeks < SHORT_HISTORY;
+        // Every week of the backtest is forecast from MINIMUM_WEEKS weeks at least.
+        int backtestWeeks = Math.min(BACKTEST_WEEKS, weeks - MINIMUM_WEEKS);
+        ForecastStrategy chosen = baseline;
+        Accuracy ofBaseline = backtestWeeks > 0 ? Backtest.run(baseline, history, backtestWeeks).accuracy() : null;
+        Accuracy ofChosen = ofBaseline;
+        if (!shortHistory) {
+            for (ForecastStrategy challenger : challengers) {
+                if (weeks - backtestWeeks < challenger.minimumWeeks()) {
+                    continue;
+                }
+                Accuracy accuracy = Backtest.run(challenger, history, backtestWeeks).accuracy();
+                if (accuracy.absoluteError() < ofChosen.absoluteError()) {
+                    chosen = challenger;
+                    ofChosen = accuracy;
+                }
+            }
+        }
+        ForecastStrategy.Fit fit = chosen.fit(history.clone());
+        List<Interval> ahead = new ArrayList<>(HORIZON);
+        for (int week = 1; week <= HORIZON; week++) {
+            ahead.add(Interval.of(fit, week));
+        }
+        return new SeriesForecast(ForecastStatus.OK, chosen.method(), shortHistory, weeks, backtestWeeks, ahead,
+                ofChosen, chosen == baseline ? null : ofBaseline);
     }
 }

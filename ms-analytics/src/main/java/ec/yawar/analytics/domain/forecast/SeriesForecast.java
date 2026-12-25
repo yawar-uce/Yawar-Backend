@@ -23,6 +23,7 @@ public record SeriesForecast(ForecastStatus status, ForecastMethod method, boole
 
     /** Too little history to say a number. */
     public static SeriesForecast insufficient(int weeksOfHistory) {
-        return new SeriesForecast(null, null, false, 0, 0, List.of(), null, null);
+        return new SeriesForecast(ForecastStatus.INSUFFICIENT_DATA, null, weeksOfHistory < Forecaster.SHORT_HISTORY,
+                weeksOfHistory, 0, List.of(), null, null);
     }
 }

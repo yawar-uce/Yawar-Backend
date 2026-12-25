@@ -19,6 +19,28 @@ public record Accuracy(int weeks, Double mape, int mapeSkippedWeeks, Double wape
         double absoluteError, double demand) {
 
     public static Accuracy of(List<Backtest.Week> weeks) {
-        return new Accuracy(0, null, 0, null, null, 0, 0);
+        double absolute = 0;
+        double demand = 0;
+        double percentages = 0;
+        int skipped = 0;
+        int inside = 0;
+        for (Backtest.Week week : weeks) {
+            double error = Math.abs(week.actual() - week.forecast().demand());
+            absolute += error;
+            demand += week.actual();
+            if (week.actual() > 0) {
+                percentages += error / week.actual();
+            } else {
+                skipped++;
+            }
+            inside += week.forecast().holds(week.actual()) ? 1 : 0;
+        }
+        int withDemand = weeks.size() - skipped;
+        return new Accuracy(weeks.size(),
+                withDemand > 0 ? percentages / withDemand : null,
+                skipped,
+                demand > 0 ? absolute / demand : null,
+                weeks.isEmpty() ? null : (double) inside / weeks.size(),
+                absolute, demand);
     }
 }
