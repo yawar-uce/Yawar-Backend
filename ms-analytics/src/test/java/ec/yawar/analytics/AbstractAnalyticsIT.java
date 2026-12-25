@@ -2,6 +2,7 @@ package ec.yawar.analytics;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
+import ec.yawar.analytics.application.ingest.EventStore;
 import ec.yawar.analytics.infrastructure.clickhouse.ClickHouse;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import java.nio.file.Path;
@@ -11,6 +12,8 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.locks.LockSupport;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +31,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -68,11 +72,15 @@ public abstract class AbstractAnalyticsIT {
             .waitingFor(Wait.forHttp("/ping").forPort(8123).forStatusCode(200));
 
     @ServiceConnection
-    static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.2.9-management-alpine");
+    protected static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.2.9-management-alpine");
+
+    /** Every connection of the service to ClickHouse goes through this line, which a test can cut. */
+    protected static final CutProxy LINE;
 
     static {
         CLICKHOUSE.start();
         RABBIT.start();
+        LINE = new CutProxy(CLICKHOUSE.getHost(), CLICKHOUSE.getMappedPort(8123));
     }
 
     /** The settings of the local stack, from the repository: the tests run on what a developer runs. */
@@ -82,7 +90,7 @@ public abstract class AbstractAnalyticsIT {
     }
 
     protected static String clickHouseUrl() {
-        return "http://" + CLICKHOUSE.getHost() + ":" + CLICKHOUSE.getMappedPort(8123);
+        return "http://127.0.0.1:" + LINE.port();
     }
 
     @DynamicPropertySource
@@ -127,11 +135,34 @@ public abstract class AbstractAnalyticsIT {
     }
 
     @MockitoBean JwtDecoder jwtDecoder;
+    /** The real store, watched: a test can count its writes or make one of them end badly. */
+    @MockitoSpyBean protected EventStore eventStore;
     @Autowired protected MockMvc mvc;
     @Autowired protected ClickHouse clickHouse;
     @Autowired protected RabbitTemplate rabbit;
     @Autowired protected EnvelopeCodec codec;
     @Autowired TestClock clock;
+
+    @AfterEach
+    void reconnectClickHouse() {
+        LINE.restore();
+    }
+
+    /** Tries the assertions until they hold. When the time is over, their last failure is the failure of the test. */
+    protected static void eventually(Duration patience, Runnable assertions) {
+        long deadline = System.nanoTime() + patience.toNanos();
+        while (true) {
+            try {
+                assertions.run();
+                return;
+            } catch (AssertionError notYet) {
+                if (System.nanoTime() > deadline) {
+                    throw notYet;
+                }
+                LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+            }
+        }
+    }
 
     @BeforeEach
     void resetClock() {

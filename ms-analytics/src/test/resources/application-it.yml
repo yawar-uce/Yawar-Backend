@@ -7,3 +7,8 @@ spring:
 eureka:
   client:
     enabled: false
+yawar:
+  analytics:
+    ingestion:
+      # The reader tries again soon when ClickHouse is cut on purpose; the batch is the one of production.
+      retry-delay: 300ms
