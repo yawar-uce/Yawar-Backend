@@ -32,7 +32,7 @@ public record TrainingRun(UUID id, Dataset dataset, Trigger trigger, Status stat
         QUEUED, RUNNING, SUCCEEDED, FAILED;
 
         public boolean finished() {
-            return false;
+            return this == SUCCEEDED || this == FAILED;
         }
     }
 
@@ -47,19 +47,21 @@ public record TrainingRun(UUID id, Dataset dataset, Trigger trigger, Status stat
     }
 
     public static TrainingRun queued(UUID id, Dataset dataset, Trigger trigger, Instant now) {
-        return new TrainingRun(id, dataset, trigger, null, null, null, null, null, null, null);
+        return new TrainingRun(id, dataset, trigger, Status.QUEUED, now, null, null, null, null, null);
     }
 
     /** It began; a run that had already begun (and was cut) keeps the moment it first did. */
     public TrainingRun started(Instant now) {
-        return this;
+        return new TrainingRun(id, dataset, trigger, Status.RUNNING, requestedAt, startedAt == null ? now : startedAt,
+                null, null, null, null);
     }
 
     public TrainingRun succeeded(Outcome how, Integer version, Instant now) {
-        return this;
+        return new TrainingRun(id, dataset, trigger, Status.SUCCEEDED, requestedAt, startedAt, now, how,
+                how == Outcome.NO_DATA ? null : version, null);
     }
 
     public TrainingRun failed(String code, Instant now) {
-        return this;
+        return new TrainingRun(id, dataset, trigger, Status.FAILED, requestedAt, startedAt, now, null, null, code);
     }
 }
