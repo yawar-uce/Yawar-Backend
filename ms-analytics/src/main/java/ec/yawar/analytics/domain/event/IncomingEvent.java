@@ -19,4 +19,9 @@ public record IncomingEvent(
         int schemaVersion,
         String correlationId,
         Map<String, Object> payload) {
+
+    /** Whether the history can hold an event of that instant. */
+    public boolean storable() {
+        return true;
+    }
 }
