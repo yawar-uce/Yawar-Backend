@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- Limits of every query in a container of 1 GB (YAW-417). A query that needs more spills to disk or fails; it never
+     takes the server down. Sizes in bytes. -->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>2</max_threads>
+            <max_insert_threads>1</max_insert_threads>
+            <max_memory_usage>402653184</max_memory_usage>
+            <max_bytes_before_external_group_by>134217728</max_bytes_before_external_group_by>
+            <max_bytes_before_external_sort>134217728</max_bytes_before_external_sort>
+            <max_block_size>8192</max_block_size>
+            <max_execution_time>30</max_execution_time>
+        </default>
+    </profiles>
+</clickhouse>
