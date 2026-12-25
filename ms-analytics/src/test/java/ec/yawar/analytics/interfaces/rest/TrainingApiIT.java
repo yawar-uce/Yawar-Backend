@@ -9,6 +9,7 @@ import ec.yawar.analytics.History;
 import ec.yawar.analytics.application.demo.DemoDataService;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +34,17 @@ class TrainingApiIT extends AbstractAnalyticsIT {
     @BeforeEach
     void nothingYet() {
         History.clear(clickHouse);
+    }
+
+    /**
+     * A run that is still in the queue, or half done, would be written after the next test empties the tables: every
+     * test ends when its trainings have ended.
+     */
+    @AfterEach
+    void theTrainingsEnd() {
+        eventually(PATIENCE, () -> assertThat(clickHouse.query(
+                "SELECT count() AS pending FROM training_runs FINAL WHERE status IN ('QUEUED', 'RUNNING')", Map.of())
+                .getFirst().path("pending").asLong()).as("trainings that have not ended").isZero());
     }
 
     private MockHttpServletResponse ask(MockHttpServletRequestBuilder request, String role) throws Exception {
@@ -215,6 +227,13 @@ class TrainingApiIT extends AbstractAnalyticsIT {
     @Test
     void withoutClickHouseNothingIsAcceptedAndItSaysWhenToComeBack() throws Exception {
         String id = accepted("cut-key-0001", "{}").path("id").asString();
+        eventually(PATIENCE, () -> {
+            try {
+                assertThat(run(id).path("status").asString()).isEqualTo("SUCCEEDED");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
         LINE.cut();
 
         MockHttpServletResponse refused = ask(train("cut-key-0002", "{}"), "administrator");
