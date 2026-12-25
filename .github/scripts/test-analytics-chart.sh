@@ -53,7 +53,8 @@ lacks() { # <description> <text> <fixed text>
 # --- no environment runs it yet ---
 render "$work/qa" values-qa.yaml
 render "$work/prod" values-prod.yaml
-ours='ms-analytics|analytics_|ANALYTICS_|clickhouse'
+# Not the bare word: Grafana has settings named GF_ANALYTICS_*.
+ours='ms-analytics|(^|[^_a-z])analytics_|clickhouse'
 for environment in qa prod; do
   if grep -Eiq "$ours" "$work/$environment"; then
     fail "nothing of ms-analytics or ClickHouse is rendered with the values of $environment"
@@ -163,7 +164,7 @@ check "create-secrets.sh runs on an empty cluster" create_secrets
 password=$(value ms-analytics-secrets ANALYTICS_DB_PASSWORD)
 check "the account of ms-analytics is analytics_app" test "$(value ms-analytics-secrets ANALYTICS_DB_USER)" = analytics_app
 check "its password is long" grep -Eqx '[A-Za-z0-9]{20,}' <<<"$password"
-check "ClickHouse creates that account with the same password" test "$(value clickhouse-secrets CLICKHOUSE_PASSWORD)" = "$password"
+check "ClickHouse creates that account with the same password" test -n "$password" -a "$(value clickhouse-secrets CLICKHOUSE_PASSWORD)" = "$password"
 check "... and the same name, which is not default" test "$(value clickhouse-secrets CLICKHOUSE_USER)" = analytics_app
 for key in RABBITMQ_PASSWORD CONFIG_SERVER_PASSWORD EUREKA_PASSWORD; do
   check "ms-analytics-secrets has $key" test -n "$(value ms-analytics-secrets "$key")"
