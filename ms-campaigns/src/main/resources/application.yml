@@ -107,6 +107,8 @@ yawar:
     auto-launch-max: 200
     # After a campaign of a blood type and point ends, an alert waits this long before it creates the next draft.
     auto-draft-wait: P7D
+    # When the ACTIVE campaigns whose last day has passed are closed (Spring cron; - turns it off).
+    expiry-cron: "0 */5 * * * *"
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).

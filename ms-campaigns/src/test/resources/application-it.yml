@@ -7,3 +7,7 @@ spring:
 eureka:
   client:
     enabled: false
+yawar:
+  campaigns:
+    # No campaign is closed behind a test: each one moves the clock and runs the expiry itself.
+    expiry-cron: "-"

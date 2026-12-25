@@ -11,13 +11,18 @@ import ec.yawar.campaigns.domain.CampaignWithoutRecipientsException;
 import ec.yawar.campaigns.domain.InvalidCampaignTransitionException;
 import java.net.URI;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -37,6 +42,10 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 class ProblemExceptionHandler {
 
     static final String TYPE_BASE = "https://yawar.ec/problems/";
+
+    /** Seconds a client waits before it repeats a request the database could not serve. */
+    private static final String RETRY_AFTER_SECONDS = "5";
+    private static final Logger log = LoggerFactory.getLogger(ProblemExceptionHandler.class);
 
     private final CampaignService campaigns;
 
@@ -101,6 +110,20 @@ class ProblemExceptionHandler {
     ProblemDetail concurrentChange(ConcurrentChangeException e) {
         return problem(HttpStatus.CONFLICT, "concurrent-change", "Cambio simultáneo",
                 "Los datos cambiaban al mismo tiempo y no se guardó nada. Repite la operación.");
+    }
+
+    /**
+     * MongoDB does not answer (no server in time, a broken connection, a transaction that cannot start): the client
+     * is told when to come back, and nothing of the failure.
+     */
+    @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class})
+    ResponseEntity<ProblemDetail> databaseDown(Exception e) {
+        log.error("The database does not answer ({})", e.getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem(HttpStatus.SERVICE_UNAVAILABLE, "campaigns-unavailable", "Servicio no disponible",
+                        "No pudimos consultar las campañas. Intenta de nuevo en unos segundos."));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
