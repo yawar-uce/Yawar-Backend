@@ -26,6 +26,8 @@
         <archunit.version>1.5.1</archunit.version>
         <!-- The PDF of the reports (YAW-422). Not managed by the Spring Boot parent: pinned here. -->
         <pdfbox.version>3.0.8</pdfbox.version>
+        <!-- The S3 store of the archive (YAW-422), off by default. Not managed by the Spring Boot parent. -->
+        <awssdk.version>2.61.7</awssdk.version>
         <jacoco.version>0.8.16</jacoco.version>
         <!-- -DskipTests skips every test; -DskipUTs=true (make test-it / acceptance) skips only unit tests.
              skipUTs must default to skipTests: surefire's explicit <skipTests> would otherwise ignore -DskipTests. -->
@@ -98,6 +100,27 @@
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>${pdfbox.version}</version>
+        </dependency>
+        <!-- Only the synchronous client over the HTTP client of the JDK: neither Netty nor Apache HttpClient. -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${awssdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>url-connection-client</artifactId>
+            <version>${awssdk.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
