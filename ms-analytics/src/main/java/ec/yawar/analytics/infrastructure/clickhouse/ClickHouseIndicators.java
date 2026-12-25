@@ -125,6 +125,16 @@ public class ClickHouseIndicators implements IndicatorsReader {
                 WHERE event_type IN ('campaigns.campaign.launched', 'campaigns.campaign.closed')
                   AND\s""" + OF_DATASET + " AND " + IN_PERIOD + ")";
 
+    /** Per blood type and component, when each usable unit expires. A unit that is not fully known is left out. */
+    private static final String AVAILABLE_UNITS = UnitsSql.UNITS + """
+            SELECT blood_type, component, groupArray(toUnixTimestamp64Milli(assumeNotNull(expires_at))) AS expiries
+            FROM units
+            WHERE state = 'AVAILABLE' AND blood_type != '' AND component != ''
+              AND expires_at > parseDateTime64BestEffort({now:String}, 3, 'UTC')
+            GROUP BY blood_type, component
+            ORDER BY blood_type, component
+            """;
+
     private final ClickHouse clickHouse;
 
     public ClickHouseIndicators(ClickHouse clickHouse) {
@@ -162,7 +172,16 @@ public class ClickHouseIndicators implements IndicatorsReader {
 
     @Override
     public List<AvailableUnits> availableUnits(Dataset dataset, Instant now) {
-        return List.of();
+        if (dataset == Dataset.DEMO) {
+            return List.of();
+        }
+        List<AvailableUnits> units = new ArrayList<>();
+        for (JsonNode row : ask(AVAILABLE_UNITS, Map.of("now", millis(now)))) {
+            List<Instant> expiries = new ArrayList<>();
+            row.get("expiries").forEach(expiry -> expiries.add(Instant.ofEpochMilli(expiry.asLong())));
+            units.add(new AvailableUnits(row.get("blood_type").asString(), row.get("component").asString(), expiries));
+        }
+        return units;
     }
 
     @Override

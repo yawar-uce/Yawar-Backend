@@ -1,9 +1,13 @@
 package ec.yawar.analytics.application.indicators;
 
+import ec.yawar.analytics.domain.indicators.AvailableUnits;
+import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.ExpiryRisk;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
+import java.util.OptionalDouble;
 import org.springframework.stereotype.Service;
 
 /** The units that will probably expire before they are used, as of now. */
@@ -22,6 +26,12 @@ public class ExpiryRiskService {
 
     /** @throws AnalyticsUnavailableException the history cannot be read now */
     public ExpiryRisk expiryRisk(Dataset dataset) {
-        return new ExpiryRisk(dataset, null, null, null, 0, List.of());
+        Instant now = clock.instant();
+        DataSpan span = reader.span(dataset);
+        List<AvailableUnits> units = reader.availableUnits(dataset, now);
+        return ExpiryRisk.of(dataset, span, units, series -> {
+            OptionalDouble weekly = forecast.weeklyDemand(dataset, series.bloodType(), series.component());
+            return weekly.isPresent() ? weekly.getAsDouble() : null;
+        }, now);
     }
 }

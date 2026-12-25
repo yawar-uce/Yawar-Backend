@@ -4,6 +4,7 @@ import ec.yawar.analytics.domain.forecast.ForecastStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
 
@@ -37,7 +38,25 @@ public record ExpiryRisk(Dataset dataset, Period period, Instant updatedAt, Inst
 
         /** @param weeklyDemand units per week; null when there is no forecast */
         public static Item of(AvailableUnits units, Double weeklyDemand, Instant now) {
-            return new Item(units.bloodType(), units.component(), 0, 0, null, null, ForecastStatus.OK);
+            List<Instant> expiries = units.expiries().stream().sorted().toList();
+            long atRisk = 0;
+            if (weeklyDemand == null) {
+                Instant horizon = now.plus(WITHOUT_FORECAST);
+                atRisk = expiries.stream().filter(expiry -> !expiry.isAfter(horizon)).count();
+            } else {
+                long used = 0;
+                for (Instant expiry : expiries) {
+                    double askedForByThen = weeklyDemand * Duration.between(now, expiry).toMillis() / MILLIS_PER_WEEK;
+                    if (askedForByThen >= used + 1) {
+                        used++;
+                    } else {
+                        atRisk++;
+                    }
+                }
+            }
+            return new Item(units.bloodType(), units.component(), expiries.size(), atRisk,
+                    expiries.isEmpty() ? null : LocalDate.ofInstant(expiries.getFirst(), Period.ZONE), weeklyDemand,
+                    weeklyDemand == null ? ForecastStatus.INSUFFICIENT_DATA : ForecastStatus.OK);
         }
     }
 
@@ -49,6 +68,15 @@ public record ExpiryRisk(Dataset dataset, Period period, Instant updatedAt, Inst
      */
     public static ExpiryRisk of(Dataset dataset, DataSpan span, List<AvailableUnits> units,
             Function<AvailableUnits, Double> weeklyDemand, Instant now) {
-        return new ExpiryRisk(dataset, null, null, null, 0, List.of());
+        LocalDate today = LocalDate.ofInstant(now, Period.ZONE);
+        LocalDate last = units.stream().flatMap(series -> series.expiries().stream())
+                .map(expiry -> LocalDate.ofInstant(expiry, Period.ZONE)).max(Comparator.naturalOrder())
+                .filter(date -> date.isAfter(today)).orElse(today);
+        List<Item> sorted = units.stream().filter(series -> !series.expiries().isEmpty())
+                .map(series -> Item.of(series, weeklyDemand.apply(series), now))
+                .sorted(Comparator.comparingLong(Item::unitsAtRisk).reversed().thenComparing(Item::bloodType)
+                        .thenComparing(Item::component)).toList();
+        return new ExpiryRisk(dataset, new Period(today, last), span.updatedAt(), span.dataSince(),
+                sorted.stream().mapToLong(Item::unitsAtRisk).sum(), sorted);
     }
 }
