@@ -26,8 +26,8 @@ public class DemoDataCommand implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-
-        log.info("Nothing yet");
-
+        int rows = demoData.generate();
+        log.info("Fictitious demand generated: {} rows of the dataset DEMO", rows);
+        stop.run();
     }
 }

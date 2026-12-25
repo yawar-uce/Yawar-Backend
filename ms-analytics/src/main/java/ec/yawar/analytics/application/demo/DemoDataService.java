@@ -1,6 +1,11 @@
 package ec.yawar.analytics.application.demo;
 
+import ec.yawar.analytics.domain.demo.DemoDemand;
+import ec.yawar.analytics.domain.forecast.WeeklyDemand;
+import ec.yawar.analytics.domain.indicators.Period;
 import java.time.Clock;
+import java.time.LocalDate;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,6 +27,9 @@ public class DemoDataService {
 
     /** Replaces the fictitious demand and returns how many weeks of a series were written. */
     public int generate() {
-        return 0;
+        LocalDate lastWholeWeek = Period.weekOf(Period.today(clock)).minusWeeks(1);
+        List<WeeklyDemand> demand = DemoDemand.generate(settings.seed(), lastWholeWeek);
+        store.replaceWith(demand, settings.seed());
+        return demand.size();
     }
 }
