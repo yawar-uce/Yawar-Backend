@@ -41,10 +41,8 @@ class TrainingApiIT extends AbstractAnalyticsIT {
      * test ends when its trainings have ended.
      */
     @AfterEach
-    void theTrainingsEnd() {
-        eventually(PATIENCE, () -> assertThat(clickHouse.query(
-                "SELECT count() AS pending FROM training_runs FINAL WHERE status IN ('QUEUED', 'RUNNING')", Map.of())
-                .getFirst().path("pending").asLong()).as("trainings that have not ended").isZero());
+    void everyTrainingEnds() {
+        theTrainingsEnd();
     }
 
     private MockHttpServletResponse ask(MockHttpServletRequestBuilder request, String role) throws Exception {

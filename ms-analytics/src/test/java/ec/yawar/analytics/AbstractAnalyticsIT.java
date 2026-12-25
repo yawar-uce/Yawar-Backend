@@ -1,5 +1,6 @@
 package ec.yawar.analytics;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 import ec.yawar.analytics.application.ingest.EventStore;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
@@ -162,6 +164,22 @@ public abstract class AbstractAnalyticsIT {
                 LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
             }
         }
+    }
+
+    /**
+     * Waits until no training is queued or running and nothing waits to be published. A run that ends has already
+     * kept what it has to say, and its consumer publishes it at once: after this, no training of the test that
+     * calls it writes anything else. For the tests that train through the queue.
+     */
+    protected void theTrainingsEnd() {
+        eventually(PATIENCE, () -> {
+            assertThat(clickHouse.query(
+                    "SELECT count() AS pending FROM training_runs FINAL WHERE status IN ('QUEUED', 'RUNNING')",
+                    Map.of()).getFirst().path("pending").asLong()).as("trainings that have not ended").isZero();
+            assertThat(clickHouse.query(
+                    "SELECT count() AS pending FROM publications FINAL WHERE published_at IS NULL", Map.of())
+                    .getFirst().path("pending").asLong()).as("messages that wait to be published").isZero();
+        });
     }
 
     @BeforeEach

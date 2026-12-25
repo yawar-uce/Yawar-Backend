@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
 import ec.yawar.analytics.application.model.TrainingService;
 import ec.yawar.analytics.application.publication.PublicationRelay;
 import ec.yawar.platform.envelope.Envelope;
@@ -19,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
@@ -58,6 +61,41 @@ class TrainingConsumerTest {
 
         verify(training).run(RUN);
         assertThat(putAside).isEmpty();
+    }
+
+    @Test
+    void afterATrainingWhatItLeftToPublishGoesOutAtOnce() {
+        when(training.run(RUN)).thenReturn(true);
+
+        consumer.onMessage(command(RUN.toString()));
+
+        InOrder order = inOrder(training, relay);
+        order.verify(training).run(RUN);
+        order.verify(relay).relay();
+    }
+
+    @Test
+    void whenTheRelayCannotRunNowTheTrainingIsStillDoneWith() {
+        when(training.run(RUN)).thenReturn(true);
+        when(relay.relay()).thenThrow(new AnalyticsUnavailableException("down", null));
+
+        assertThatCode(() -> consumer.onMessage(command(RUN.toString()))).doesNotThrowAnyException();
+
+        verify(relay).relay();
+        assertThat(putAside).isEmpty();
+    }
+
+    @Test
+    void aTrainingThatMustComeBackOrAMessageThatIsNotOneRunsNoRelay() {
+        when(training.run(RUN)).thenReturn(true, false);
+        consumer.onMessage(command(RUN.toString()));
+        verify(relay).relay();
+
+        assertThatThrownBy(() -> consumer.onMessage(command(RUN.toString())))
+                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+        consumer.onMessage(command("not-a-uuid"));
+
+        verify(relay).relay();
     }
 
     @Test
