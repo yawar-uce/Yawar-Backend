@@ -59,7 +59,7 @@ class LedgerConsumerIT extends AbstractTraceabilityIT {
     @Test
     void whatAnalyticsForecastsIsKeptWithItsMarkOfFictitiousData() {
         Envelope sent = publish("analytics.shortage.predicted", UUID.randomUUID().toString(), 3,
-                "{\"demo\":true,\"bloodType\":\"O_NEG\",\"component\":\"RED_CELLS\",\"weeksAhead\":2}");
+                "{\"demo\":true,\"bloodType\":\"O_NEG\",\"component\":\"RBC\",\"weeksAhead\":2}");
 
         try {
             await().atMost(PATIENCE).until(() -> !rows().isEmpty());
@@ -71,7 +71,7 @@ class LedgerConsumerIT extends AbstractTraceabilityIT {
             assertThat(row.event().eventType()).isEqualTo("analytics.shortage.predicted");
             assertThat(row.event().aggregateId()).isEqualTo(sent.aggregateId());
             assertThat(row.event().payload())
-                    .isEqualTo("{\"bloodType\":\"O_NEG\",\"component\":\"RED_CELLS\",\"demo\":true,\"weeksAhead\":2}");
+                    .isEqualTo("{\"bloodType\":\"O_NEG\",\"component\":\"RBC\",\"demo\":true,\"weeksAhead\":2}");
             assertThat(row.isIntact()).isTrue();
         });
     }
