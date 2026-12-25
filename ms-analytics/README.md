@@ -26,6 +26,8 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `ANALYTICS_DB_URL` | `http://localhost:8123` | HTTP interface of ClickHouse |
 | `ANALYTICS_DB_NAME`, `ANALYTICS_DB_USER` | `analytics_db`, `analytics_app` | database and account; never the account `default` |
 | `ANALYTICS_DB_PASSWORD` | none: required | password of the account |
+| `ANALYTICS_CACHE_TTL` | `5s` | for how long the same question of the indicators gets the same answer; `0s` turns it off |
+| `ANALYTICS_MAX_CONCURRENT_READS` | `8` | queries of the indicators that run in ClickHouse at once |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
 `yawar.analytics.clickhouse.connect-timeout` (2 s) and `query-timeout` (5 s) bound every call. `yawar-config` has no
@@ -105,6 +107,52 @@ No person is in the history:
 
 `yawar.analytics.ingestion.batch-size` (500), `batch-wait` (1 s), `retry-delay` (5 s) and `confirm-timeout` (5 s)
 change the figures above.
+
+## The indicators
+
+`GET /api/v1/analytics/dashboard` and `GET /api/v1/analytics/expiry-risk`, as `docs/openapi/ms-analytics.yaml`
+describes them. Every figure is computed by ClickHouse from the table `events` (always `FINAL`) when it is asked for:
+there is no second table to keep in step.
+
+**The state of a unit.** Two kinds of events speak of a unit and their versions cannot be compared: its own events
+(`inventory.unit.*`) carry the version of the unit; the events of a reservation that names it carry the version of the
+**reservation**. They are put together with rules that never look at the order of arrival (`UnitsSql`):
+
+1. the own state of the unit is the one of its event with the highest version;
+2. a reservation stands as its event with the highest version says; of the reservations of one unit, the one that moved
+   last (`occurredAt`, then its id) is the one that holds it;
+3. a delivery is final; then the end of the unit by itself (expired, discarded); then a reservation that holds it
+   (reserved, dispatched), unless the unit has an own event that happened later (a unit blocked afterwards was taken
+   out of it); otherwise its own state. The two clocks compared are those of one service, ms-inventory; when they tie,
+   the reservation wins.
+
+`UnitStateIT` stores each story in every order of arrival (120 and 720 orders) and expects the same state.
+
+**Unknown is not zero.** The service knows what happened since it began to listen (`dataSince`). A unit it heard of
+only in part (the end of a reservation, but not its blood type) is counted in `unknownUnits`, in no blood type. An
+AVAILABLE unit whose expiry has passed is not available, even before its expiry event arrives.
+
+**Periods and weeks.** `from` and `to` are local dates of America/Guayaquil, both included, 366 days at most; a week
+goes from Monday to Sunday there. An event belongs to the day and week of its `occurredAt`.
+
+**Two datasets.** `REAL` is every event that does not say `demo: true`; `DEMO` only those that do (excursions of demo
+fridges, demo campaigns). No unit, donation or low-stock alert is fictitious, so in `DEMO` they are empty.
+
+**Time to delivery.** Requests delivered in the period whose creation is also known; exact median and 90th
+percentile of the hours (interpolated between two values).
+
+**Expiry risk.** The available units leave in the order in which they expire (FEFO) as the forecast demand asks for
+them at a steady pace; a unit is at risk when the demand forecast up to its expiry does not reach it. Without a
+forecast (`INSUFFICIENT_DATA`) every unit that expires within seven days is at risk.
+
+**When ClickHouse does not answer** the reads answer 503 `analytics-unavailable` with `Retry-After: 5`, never zeros
+and never a 500; `/health/ready` is 503 and `/health/live` stays 200. Both recover by themselves.
+
+**Under load.** The same question (dataset, period, point) gets the same answer for `ANALYTICS_CACHE_TTL`; those who
+ask while it is being computed wait for that one computation, and a failure is never remembered. At most
+`ANALYTICS_MAX_CONCURRENT_READS` queries of the indicators run in ClickHouse at once (it refuses queries past its own
+limit, and the ingestion needs room); a query that waits more than 10 s for its turn answers 503. `IndicatorsLoadIT`
+measures it on every build: 100 readers over the real HTTP port, 30 000 units, p95 within 2 s.
 
 ## Running it locally
 
