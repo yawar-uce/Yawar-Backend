@@ -10,10 +10,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import tools.jackson.databind.JsonNode;
@@ -244,6 +247,9 @@ class InvitationsIT extends InvitationTests {
     /** A campaign asks for one blood type: who was invited, and when, would say the type of a donor. */
     @Test
     void theDeliveryLogDoesNotSayWhoWasInvited() throws Exception {
+        // On a day of its own: the log has one page of 50 at most, and other tests leave thousands of deliveries.
+        LocalDate day = LocalDate.of(2031, 1, 1).plusDays(ThreadLocalRandom.current().nextInt(3000));
+        CLOCK.stopAt(day.atTime(17, 0).toInstant(ZoneOffset.UTC));
         Donor donor = withEmail();
         invite(donor);
         UUID delivery = (UUID) delivery(donor, "EMAIL").get("id");
@@ -251,7 +257,8 @@ class InvitationsIT extends InvitationTests {
         JsonNode ofTheDonor = json(200, get(BASE + "/deliveries").param("donorId", donor.id().toString()),
                 as("auditor"));
         assertThat(ofTheDonor.path("totalItems").asLong()).isZero();
-        JsonNode all = json(200, get(BASE + "/deliveries").param("size", "50"), as("administrator"));
+        JsonNode all = json(200, get(BASE + "/deliveries").param("from", day.toString()).param("to", day.toString())
+                .param("size", "50"), as("administrator"));
         JsonNode row = all.path("items").valueStream().filter(d -> delivery.toString().equals(d.path("id").asString()))
                 .findFirst().orElseThrow();
         assertThat(row.path("kind").asString()).isEqualTo("CAMPAIGN_INVITATION");

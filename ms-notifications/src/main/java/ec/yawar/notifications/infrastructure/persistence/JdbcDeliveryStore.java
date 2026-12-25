@@ -23,6 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.MANDATORY)
 class JdbcDeliveryStore implements DeliveryStore {
 
+    /** The order in which the pending ones are taken: what is due first, and among those the oldest. */
+    private static final int FIRST = 0;
+    private static final int LAST = 1;
+
     private final JdbcClient jdbc;
 
     JdbcDeliveryStore(JdbcClient jdbc) {
@@ -33,12 +37,13 @@ class JdbcDeliveryStore implements DeliveryStore {
     public void add(String source, UUID notificationId, UUID donorId, Kind kind, Channel channel,
             Instant expiresAt, Instant now) {
         jdbc.sql("""
-                INSERT INTO delivery (id, source, notification_id, donor_id, kind, channel, expires_at,
+                INSERT INTO delivery (id, source, notification_id, donor_id, kind, channel, priority, expires_at,
                                       next_attempt_at, created_at)
-                VALUES (:id, :source, :notification, :donor, :kind, :channel, :expires, :now, :now)
+                VALUES (:id, :source, :notification, :donor, :kind, :channel, :priority, :expires, :now, :now)
                 ON CONFLICT ON CONSTRAINT uq_delivery DO NOTHING""")
                 .param("id", UUID.randomUUID()).param("source", source).param("notification", notificationId)
                 .param("donor", donorId).param("kind", kind.name()).param("channel", channel.name())
+                .param("priority", kind.goesLast() ? LAST : FIRST)
                 .param("expires", expiresAt == null ? null : utc(expiresAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("now", utc(now)).update();
     }
@@ -49,7 +54,7 @@ class JdbcDeliveryStore implements DeliveryStore {
                 WITH due AS MATERIALIZED (
                     SELECT id FROM delivery
                      WHERE status = 'PENDING' AND channel = :channel AND next_attempt_at <= :now
-                     ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                     ORDER BY priority, next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
                 UPDATE delivery d SET next_attempt_at = :until
                   FROM due, notification n
                  WHERE d.id = due.id AND n.id = d.notification_id
