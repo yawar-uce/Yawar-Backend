@@ -28,7 +28,7 @@ class MessagingConfig {
 
     @Bean
     DeadLetters deadLetters(ConnectionFactory connectionFactory, IngestionProperties properties) {
-        return new ConfirmedDeadLetters(connectionFactory, properties.confirmTimeout());
+        return new ConfirmedDeadLetters(connectionFactory, properties.confirmTimeout(), RabbitEventSource.QUEUE);
     }
 
     @Bean

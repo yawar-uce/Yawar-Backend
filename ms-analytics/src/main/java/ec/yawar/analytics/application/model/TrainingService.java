@@ -57,7 +57,7 @@ public class TrainingService {
             run = runs.find(runId).orElse(null);
         } catch (AnalyticsUnavailableException e) {
             log.warn("Training run {} could not be read: the database is not available", runId);
-            return true;
+            return false;
         }
         if (run == null || run.status().finished()) {
             return true;
@@ -66,14 +66,14 @@ public class TrainingService {
             run = run.started(clock.instant());
             runs.save(run);
             runs.save(train(run));
+            return true;
         } catch (AnalyticsUnavailableException e) {
             log.warn("Training run {} failed: the database is not available", runId);
-            end(run.failed(TrainingRun.DATABASE_UNAVAILABLE, clock.instant()));
+            return end(run.failed(TrainingRun.DATABASE_UNAVAILABLE, clock.instant()));
         } catch (RuntimeException e) {
             log.error("Training run {} failed", runId, e);
-            end(run.failed(TrainingRun.INTERNAL, clock.instant()));
+            return end(run.failed(TrainingRun.INTERNAL, clock.instant()));
         }
-        return true;
     }
 
     private TrainingRun train(TrainingRun run) {
@@ -107,11 +107,13 @@ public class TrainingService {
     }
 
     /** The end of a run that failed is written if it can be: if not, the run stays RUNNING and can be delivered again. */
-    private void end(TrainingRun failed) {
+    private boolean end(TrainingRun failed) {
         try {
             runs.save(failed);
+            return true;
         } catch (AnalyticsUnavailableException e) {
             log.warn("The failure of training run {} could not be written", failed.id());
+            return false;
         }
     }
 }

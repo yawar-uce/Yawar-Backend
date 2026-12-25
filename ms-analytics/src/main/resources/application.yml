@@ -118,6 +118,12 @@ yawar:
       batch-wait: 1s
       retry-delay: 5s
       confirm-timeout: 5s
+    training:
+      # When the training of the week is asked for (America/Guayaquil); "-" never. Every day: the run of a week is
+      # one, so only the first request of the week trains. Trainings also run on demand (POST …/models/train).
+      cron: "${ANALYTICS_TRAINING_CRON:0 0 6 * * *}"
+      datasets: REAL
+      confirm-timeout: 5s
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
