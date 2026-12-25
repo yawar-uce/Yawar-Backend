@@ -85,6 +85,8 @@ class ProblemExceptionHandler {
                     "La persona eliminó su cuenta y no conservamos sus datos de contacto.");
             case IDEMPOTENCY_KEY_REUSED -> problem(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused",
                     "Clave de idempotencia ya usada", "Esa clave ya se usó para una solicitud con otros datos.");
+            case UNSUBSCRIBE_LIMIT -> problem(HttpStatus.TOO_MANY_REQUESTS, "unsubscribe-limit",
+                    "Demasiados intentos", "Hubo demasiados intentos seguidos. Espera un momento e inténtalo de nuevo.");
         };
         ResponseEntity.BodyBuilder response = ResponseEntity.status(problem.getStatus())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON);

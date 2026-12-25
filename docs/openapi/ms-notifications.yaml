@@ -16,6 +16,7 @@ info:
     | `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all` | the same |
     | `GET`, `PUT /api/v1/notifications/settings` | donor |
     | `POST /api/v1/notifications/telegram-links`, `DELETE /api/v1/notifications/telegram-link` | donor |
+    | `POST /api/v1/notifications/campaigns/unsubscribe` | none: public, limited by address |
     | `GET /api/v1/notifications/deliveries` | administrator, auditor |
     | `POST`, `GET /api/v1/notifications/contact-requests` | administrator |
 
@@ -40,7 +41,8 @@ info:
     as they are. Codes of this service: `invalid-request`, `idempotency-key-required` and `idempotency-key-invalid` (400);
     `hospital-site-missing` and `hospital-site-invalid` (403); `notification-not-found` and `donor-not-found` (404);
     `donor-not-ready`, `telegram-not-linked`, `telegram-not-available` and `donor-not-reachable` (409); `stale-settings`
-    (412); `idempotency-key-reused` (422); `if-match-required` (428) and `telegram-link-limit` (429). Any operation can also
+    (412); `idempotency-key-reused` (422); `if-match-required` (428); `telegram-link-limit` and
+    `unsubscribe-limit` (429). Any operation can also
     answer 404 `not-found` (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and 500
     `internal-error`.
 
@@ -344,6 +346,51 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+  /api/v1/notifications/campaigns/unsubscribe:
+    post:
+      tags: [Settings]
+      operationId: unsubscribeFromCampaigns
+      summary: Stop the invitations of campaigns with the code of an email
+      description: >-
+        Public: no token, limited by address. The email of an invitation ends with a link `/unsubscribe#<code>` to the
+        web app. The page reads the code from the fragment (`location.hash`) and sends it here only when the person
+        confirms: opening the link never stops anything, because mail filters open the links they see. The answer is
+        the same for a code that is valid, used, expired (90 days) or made up. It turns `campaignInvitations` off in
+        the settings, where the donor can turn it on again; the consent and the messages of the appointments do not
+        change. Sent with `Cache-Control: no-store`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Unsubscribe"
+            example:
+              code: ONE-TIME-CODE
+      responses:
+        "204":
+          description: Always, whether the code is valid, used, expired or made up. No body
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "429":
+          description: >-
+            `unsubscribe-limit`: too many requests from that address (10 a minute); wait for `Retry-After` seconds. A
+            429 of the API Gateway has no body of this service
+          headers:
+            Retry-After:
+              description: Seconds to wait
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/unsubscribe-limit
+                title: Demasiados intentos
+                status: 429
+                detail: Hubo demasiados intentos seguidos. Espera un momento e inténtalo de nuevo.
+                instance: /api/v1/notifications/campaigns/unsubscribe
   /api/v1/notifications/telegram-link:
     delete:
       tags: [Settings]
@@ -745,6 +792,15 @@ components:
           type: integer
           format: int64
           minimum: 0
+    Unsubscribe:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The code after the `#` of the link of the email, as it came
     UpdateSettings:
       type: object
       required: [channel]

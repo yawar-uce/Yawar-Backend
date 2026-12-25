@@ -2,6 +2,7 @@ package ec.yawar.notifications.infrastructure.mail;
 
 import ec.yawar.notifications.application.delivery.NotificationChannel;
 import ec.yawar.notifications.application.delivery.Outcome;
+import ec.yawar.notifications.application.delivery.Stop;
 import ec.yawar.notifications.domain.contact.Channel;
 import ec.yawar.platform.resilience.CallTimeoutException;
 import ec.yawar.platform.resilience.ExternalCallExecutor;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Component;
 @Component
 class EmailChannel implements NotificationChannel {
 
+    private static final String STOP = "Si no quieres recibir más invitaciones a donar, puedes pedirlo aquí: ";
+
     private final JavaMailSender mail;
     private final ExternalCallExecutor calls;
     private final String from;
@@ -31,6 +34,12 @@ class EmailChannel implements NotificationChannel {
     @Override
     public Channel channel() {
         return Channel.EMAIL;
+    }
+
+    /** An email has no buttons: the link is the last line. Opening it stops nothing, the page it opens asks first. */
+    @Override
+    public Outcome send(String address, String title, String text, Stop stop) {
+        return send(address, title, stop == null ? text : text + "\n\n" + STOP + stop.link());
     }
 
     @Override
