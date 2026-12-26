@@ -32,12 +32,13 @@ info:
     **Weeks** go from Monday to Sunday in America/Guayaquil; `weekStart` is the Monday.
 
     **Forecast.** One per blood type and component, for the next weeks, with an 80 % interval that is never negative.
-    `method` says how it was computed: HOLT_WINTERS (two years of weeks or more), HOLT, or MOVING_AVERAGE (the baseline,
-    and the only one with fewer than 12 weeks: then `shortHistory` is true). With fewer than 4 weeks there is no number:
-    `status` is INSUFFICIENT_DATA and `weeks` is empty. The errors come from a backtest over the last 8 weeks: `wape`
-    always, and `mape` without the weeks of zero demand (`mapeSkippedWeeks` says how many were skipped). Each forecast
-    also brings `history` (the last real weeks, to draw before the forecast) and `baseline` (the errors the moving
-    average had over the same backtest weeks, to compare).
+    `method` says how it was computed: HOLT_WINTERS (from 120 weeks of history), HOLT (from 20) or MOVING_AVERAGE (the
+    baseline, and the only one with fewer than 20 weeks; with fewer than 12, `shortHistory` is true). With fewer than 4
+    weeks there is no number: `status` is INSUFFICIENT_DATA and `weeks` is empty. The errors come from a backtest over
+    the last 8 weeks, which had no part in choosing the method (it is chosen over the 8 before them), so a method may do
+    worse than `baseline`: `wape` always, and `mape` without the weeks of zero demand (`mapeSkippedWeeks` says how many
+    were skipped). Each forecast also brings `history` (the last real weeks, to draw before the forecast) and `baseline`
+    (the errors the moving average had over the same backtest weeks, to compare).
 
     **Models.** A training produces a version. It replaces the current one only when its error (`wape`) is lower over
     the same weeks; otherwise it is stored as REJECTED and the current one stays. Training is asked with `POST
@@ -1041,7 +1042,7 @@ components:
           enum: [MOVING_AVERAGE, HOLT, HOLT_WINTERS, null]
         shortHistory:
           type: boolean
-          description: Fewer than 12 weeks of history, so only the moving average was possible
+          description: Fewer than 12 weeks of history (the moving average is the only method until 20)
         weeksUsed:
           type: integer
           format: int32
