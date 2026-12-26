@@ -25,7 +25,7 @@ public final class Training {
     private Training() {
     }
 
-    /** Fits every series, each with the method that does best in its own backtest. */
+    /** Fits every series, each with the method that did best before the weeks that measure it. */
     public static TrainedModel train(List<DemandSeries> histories, LocalDate lastWeek) {
         return fit(histories, lastWeek, series -> new Forecaster().forecast(series.history()));
     }
