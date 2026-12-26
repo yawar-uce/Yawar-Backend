@@ -187,8 +187,10 @@ in Mailpit (`MAILPIT_URL=none` leaves that check out): nobody is written to.
 | `..._theLinkOfTheMailNeedsNoToken_andAnswersTheSameToAMadeUpCode` | `POST /api/v1/notifications/campaigns/unsubscribe` without a token and with a made-up code -> 204, `no-store` (skipped without ms-notifications) |
 | `..._aLaunchInvitesTheDonor_andTheLedgerCannotJoinThemWithTheCampaign` | a donor accepts communications and the staff confirms AB- -> a campaign for AB- counts its audience, is launched and one mail reaches the donor; the results name nobody and an auditor reads a small number as masked; in the ledger the events of the campaign and those of the donor share no id and no `correlationId` (that part is skipped without ms-traceability, unless `E2E_REQUIRE_TRACEABILITY=true`) |
 
-The class compiles and has not been run yet: it needs the platform, ms-notifications, ms-traceability, ms-campaigns and
-MongoDB at once. The same rule is proved without the stack by `CampaignLedgerJoinIT` of ms-traceability.
+It needs the platform, ms-notifications, ms-traceability, ms-campaigns and MongoDB at once. The donor of the run opens
+their notification settings before the launch: ms-notifications takes the verified address of a donor from their token,
+and without it the invitation ends as not sent. The same rule of the ledger is proved without the stack by
+`CampaignLedgerJoinIT` of ms-traceability.
 
 Leftovers: the campaign is closed at the end (one may be open per blood type; a run that was killed leaves one, which the
 next run ends first). The donor of the run was invited, so for 30 days no campaign invites them again.
@@ -204,7 +206,7 @@ fails like the ones above, with `E2E_REQUIRE_ANALYTICS=true`. The training needs
 | `..._aTrainingOnTheFictitiousData_givesAForecast_andAReportThatSaysSo` | `POST /models/train` with DEMO -> 202 and the run; the same key is the same run; the run ends SUCCEEDED with a version -> 32 forecasts of the current model -> the report as CSV and as PDF |
 | `..._aPeriodThatEndsBeforeItStartsIs400_andOneOverAYearToo` | a period that goes backwards, one of 400 days and a report without format -> 400 problem+json |
 
-The class compiles and has not been run yet: it needs Keycloak, the platform, ClickHouse and ms-analytics at once.
+It needs Keycloak, the platform, ClickHouse and ms-analytics at once.
 The same rules are proved without the stack by the integration tests of the service.
 
 Leftovers: each run adds a training run and, when it is better, a model version of the dataset `DEMO`.

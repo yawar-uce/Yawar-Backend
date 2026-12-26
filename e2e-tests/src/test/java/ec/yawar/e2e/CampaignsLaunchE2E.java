@@ -33,6 +33,7 @@ class CampaignsLaunchE2E {
     private static final String BASE = "/api/v1/campaigns";
     private static final String TEMPLATES = BASE + "/templates";
     private static final String UNSUBSCRIBE = "/api/v1/notifications/campaigns/unsubscribe";
+    private static final String SETTINGS = "/api/v1/notifications/settings";
     private static final String LEDGER = "/api/v1/traceability/events";
     /** The rarest type: the fewest donors of other runs in the audience. */
     private static final String BLOOD_TYPE = "AB_NEG";
@@ -183,6 +184,14 @@ class CampaignsLaunchE2E {
         Response type = given().baseUri(stack.gateway()).auth().oauth2(staff).contentType(ContentType.JSON)
                 .body(Map.of("bloodType", BLOOD_TYPE_OF_DONORS)).put("/api/v1/donors/" + donorId + "/blood-type");
         assertThat(type.statusCode()).as("confirm the blood type: %s", type.asString()).isEqualTo(204);
+        // ms-notifications takes the verified address from the token of the donor, the first time they open the app:
+        // without it an invitation has nowhere to go and ends as not sent.
+        Response known = await().atMost(ARRIVES).pollInterval(POLL)
+                .until(() -> get(stack, donor.token(), SETTINGS), seen -> seen.statusCode() == 200 || seen.statusCode() == 503);
+        if (known.statusCode() == 503 && !"true".equals(System.getenv("E2E_REQUIRE_NOTIFICATIONS"))) {
+            Assumptions.abort("ms-notifications is not reachable: start the compose profile notifications");
+        }
+        assertThat(known.statusCode()).as("the donor opens their settings: %s", known.asString()).isEqualTo(200);
         return donorId;
     }
 
