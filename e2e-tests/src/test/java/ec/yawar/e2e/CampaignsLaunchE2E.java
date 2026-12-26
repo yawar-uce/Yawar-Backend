@@ -113,9 +113,13 @@ class CampaignsLaunchE2E {
                     .post(BASE + "/" + campaignId + "/launch");
             assertThat(launched.statusCode()).as("launch: %s", launched.asString()).isEqualTo(202);
 
+            // Every invitation has its outcome once none is pending: it went out, or it did not and the totals say so.
             Response results = await().atMost(ARRIVES).pollInterval(POLL)
                     .until(() -> get(stack, staff, BASE + "/" + campaignId + "/results"), seen -> seen.statusCode() == 200
-                            && seen.path("invited.value") != null && seen.<Integer>path("invited.value") >= 1);
+                            && seen.path("recipients.value") != null && seen.<Integer>path("recipients.value") >= 1
+                            && Integer.valueOf(0).equals(seen.path("pending.value")));
+            assertThat(results.<Integer>path("invited.value")).as("invitations that went out: %s", results.asString())
+                    .isPositive();
             assertThat(results.asString()).doesNotContain(donorId).doesNotContain(donor.email);
             String mailpit = ColdChainConfig.fromEnvironment().mailpitUrl();
             if (mailpit != null) {
