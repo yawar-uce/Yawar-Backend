@@ -27,7 +27,9 @@ spring:
     # MongoDB runs as a replica set of one node (transactions need a replica set); directConnection talks to that node
     # without asking it for the other members, whose names only resolve inside the container network.
     # YAW-DOC-07 §9.4: no operation waits longer than 5 s, no connection attempt longer than 2 s; at most 20 connections.
-    uri: ${CAMPAIGNS_DB_URI:mongodb://${CAMPAIGNS_DB_USER:campaigns_app}:${CAMPAIGNS_DB_PASSWORD}@${CAMPAIGNS_DB_HOST:localhost}:${CAMPAIGNS_DB_PORT:27017}/${CAMPAIGNS_DB_NAME:campaigns_db}?${CAMPAIGNS_DB_OPTIONS:directConnection=true&connectTimeoutMS=2000&serverSelectionTimeoutMS=5000&socketTimeoutMS=5000&maxPoolSize=20}}
+    # The wait for a server is 1 s: with MongoDB down the 503 of this service has to arrive before the API Gateway
+    # gives up at 2 s and answers 504 itself (GatewayBudgetTest).
+    uri: ${CAMPAIGNS_DB_URI:mongodb://${CAMPAIGNS_DB_USER:campaigns_app}:${CAMPAIGNS_DB_PASSWORD}@${CAMPAIGNS_DB_HOST:localhost}:${CAMPAIGNS_DB_PORT:27017}/${CAMPAIGNS_DB_NAME:campaigns_db}?${CAMPAIGNS_DB_OPTIONS:directConnection=true&connectTimeoutMS=2000&serverSelectionTimeoutMS=1000&socketTimeoutMS=5000&maxPoolSize=20}}
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}

@@ -24,7 +24,7 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `CAMPAIGNS_DB_URI` | built from the parts below | the whole MongoDB connection string (what the chart sets) |
 | `CAMPAIGNS_DB_HOST`, `CAMPAIGNS_DB_PORT`, `CAMPAIGNS_DB_NAME`, `CAMPAIGNS_DB_USER` | `localhost`, `27017`, `campaigns_db`, `campaigns_app` | parts of the connection string |
 | `CAMPAIGNS_DB_PASSWORD` | none: required | password of the account; letters, digits and `- . _ ~` only (it goes inside the string) |
-| `CAMPAIGNS_DB_OPTIONS` | `directConnection=true`, timeouts of 2 s and 5 s, 20 connections | options of the connection string |
+| `CAMPAIGNS_DB_OPTIONS` | `directConnection=true`, 1 s to find a server (less than the 2 s the API Gateway waits, so the 503 arrives), 2 s to connect, 5 s per operation, 20 connections | options of the connection string |
 | `CAMPAIGNS_CONTACT_KEY` | none: required | secret the donor ids are hashed with before they are stored; 32 characters or more, and the service does not start without it. With another key the donors invited before are not recognized |
 | `CAMPAIGNS_AUTO_LAUNCH` | `false` | launch an automatic campaign alone when its number of donors arrives (see below) |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
