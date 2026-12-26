@@ -45,7 +45,8 @@ final class ShortageStack {
     private static final RSAKey KEY = newKey();
 
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.2.9-management-alpine")
-            .withNetwork(NETWORK).withNetworkAliases("rabbitmq");
+            .withNetwork(NETWORK).withNetworkAliases("rabbitmq")
+            .withCreateContainerCmdModifier(MemoryLimit.mebibytes(512));
 
     static final GenericContainer<?> CLICKHOUSE = new GenericContainer<>("clickhouse/clickhouse-server:26.8.75.5-alpine")
             .withNetwork(NETWORK).withNetworkAliases("clickhouse")
@@ -55,14 +56,16 @@ final class ShortageStack {
             .withCopyFileToContainer(settings("config.d"), "/etc/clickhouse-server/config.d/yawar-small.xml")
             .withCopyFileToContainer(settings("users.d"), "/etc/clickhouse-server/users.d/yawar-small.xml")
             .withExposedPorts(8123)
-            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withMemory(1024L * 1024 * 1024))
+            .withCreateContainerCmdModifier(MemoryLimit.mebibytes(1024))
             .waitingFor(Wait.forHttp("/ping").forPort(8123).forStatusCode(200));
 
     static final MongoDBContainer MONGO = new MongoDBContainer("mongo:8.0.40").withReplicaSet()
-            .withNetwork(NETWORK).withNetworkAliases("mongodb");
+            .withNetwork(NETWORK).withNetworkAliases("mongodb")
+            .withCreateContainerCmdModifier(MemoryLimit.mebibytes(512));
 
     private static final GenericContainer<?> KEYS = new GenericContainer<>("nginx:1.29-alpine")
             .withNetwork(NETWORK).withNetworkAliases("keycloak").withExposedPorts(80)
+            .withCreateContainerCmdModifier(MemoryLimit.mebibytes(64))
             .withCopyToContainer(Transferable.of(new JWKSet(KEY.toPublicJWK()).toString()),
                     "/usr/share/nginx/html/certs.json");
 
@@ -111,6 +114,7 @@ final class ShortageStack {
                 .withNetwork(NETWORK)
                 .withCopyFileToContainer(MountableFile.forHostPath(file(jar)), "/app.jar")
                 .withCommand("java", "-Xmx384m", "-jar", "/app.jar")
+                .withCreateContainerCmdModifier(MemoryLimit.mebibytes(768))
                 .withEnv("RABBITMQ_HOST", "rabbitmq")
                 .withEnv("RABBITMQ_USER", "guest")
                 .withEnv("RABBITMQ_PASSWORD", "guest")
