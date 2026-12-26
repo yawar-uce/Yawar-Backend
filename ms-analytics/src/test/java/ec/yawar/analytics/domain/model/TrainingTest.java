@@ -60,7 +60,9 @@ class TrainingTest {
         assertThat(model.series("O_POS", "RBC").forecast().method()).isEqualTo(ForecastMethod.HOLT);
         assertThat(model.series("O_POS", "RBC").forecast().parameters()).containsOnlyKeys("alpha", "beta");
         assertThat(model.series("O_POS", "RBC").lastWeek()).isEqualTo(LAST_WEEK);
-        assertThat(model.series("A_POS", "PLASMA").forecast().method()).isEqualTo(ForecastMethod.MOVING_AVERAGE);
+        assertThat(model.series("A_POS", "PLASMA").forecast().method()).as("the best of the weeks before the last eight")
+                .isEqualTo(ForecastMethod.HOLT);
+        assertThat(model.series("AB_NEG", "RBC").forecast().method()).isEqualTo(ForecastMethod.MOVING_AVERAGE);
         assertThat(model.series("AB_NEG", "PLATELETS").forecast().status()).as("never asked for: zero, not unknown")
                 .isEqualTo(ForecastStatus.OK);
         assertThat(model.series("AB_NEG", "PLATELETS").forecast().weeks().getFirst().demand()).isZero();
@@ -168,7 +170,7 @@ class TrainingTest {
         assertThat(series.history()).hasSize(21).endsWith(65.0);
         // The mean of the last eight weeks of today: 44 … 65.
         assertThat(series.forecast().weeks().getFirst().demand()).isEqualTo(54.5);
-        assertThat(refit.series("A_POS", "PLASMA").forecast().method()).isEqualTo(ForecastMethod.MOVING_AVERAGE);
+        assertThat(refit.series("A_POS", "PLASMA").forecast().method()).isEqualTo(ForecastMethod.HOLT);
     }
 
     @Test

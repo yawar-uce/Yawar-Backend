@@ -138,7 +138,8 @@ print("hw Y52 truth 1..8:", [100 + t // 2 + ((t % 52) * 7) % 13 - 6 for t in ran
 print("holt Y52 forecasts 1..8:", (lambda b: [b[3] + h * b[4] for h in range(1, 9)])(holt_best(Y52)))
 
 
-# The whole choice for one series: which method, its errors over the same backtest weeks and the next four weeks.
+# The whole choice for one series: which method, its errors over the last weeks and the next four weeks. The method is
+# chosen over the eight weeks BEFORE the last eight; the last eight only measure it.
 def hw_fit(y):
     sse, alpha, beta, gamma, level, trend, season, deviation = holt_winters_best(y, 52)
     return hw_forecast(len(y), 52, level, trend, season, 1), deviation
@@ -149,20 +150,19 @@ def forecaster(y):
     if n < 4:
         return "INSUFFICIENT_DATA"
     weeks = min(8, n - 4)
-    results = {}
-    if weeks > 0:
-        results["MOVING_AVERAGE"] = backtest(y, ma_fit, weeks)
-        if n >= 12:
-            results["HOLT"] = backtest(y, holt_fit, weeks)
-            if n - 8 >= 104:
-                results["HOLT_WINTERS"] = backtest(y, hw_fit, weeks)
-    best = "MOVING_AVERAGE"
-    for name in ("HOLT", "HOLT_WINTERS"):
-        if name in results:
-            error = sum(abs(actual - demand) for (_, demand, _, _, actual) in results[name][0])
-            best_error = sum(abs(actual - demand) for (_, demand, _, _, actual) in results[best][0])
-            if error < best_error:
-                best = name
+    fits = {"MOVING_AVERAGE": ma_fit}
+    if n - 16 >= 4:
+        fits["HOLT"] = holt_fit
+    if n - 16 >= 104:
+        fits["HOLT_WINTERS"] = hw_fit
+    best, best_error = "MOVING_AVERAGE", None
+    if len(fits) > 1:
+        for name, fit in fits.items():
+            rows = backtest(y[:n - 8], fit, 8)[0]
+            error = sum(abs(actual - demand) for (_, demand, _, _, actual) in rows)
+            if best_error is None or error < best_error:
+                best, best_error = name, error
+    results = {name: backtest(y, fits[name], weeks) for name in {"MOVING_AVERAGE", best}} if weeks > 0 else {}
     if best == "MOVING_AVERAGE":
         forecast, deviation = moving_average(y)
         ahead = [interval(forecast, deviation, h) for h in range(1, 5)]
@@ -175,17 +175,13 @@ def forecaster(y):
     return best, weeks, {name: result[1:] for name, result in results.items()}, ahead
 
 
-def yearly(t):
-    return 100 + t // 2 + ((t % 52) * 7) % 13 - 6
-
-
 print("forecaster B1:", forecaster(B1))
+print("forecaster B1 and eight more:", forecaster(B1 + [39, 44, 42, 45, 43, 47, 46, 48]))
 print("forecaster 4 weeks:", forecaster([4, 0, 5, 3]))
 print("forecaster 11 linear:", forecaster([3 * t + 5 for t in range(11)]))
-print("forecaster 12 linear:", forecaster([3 * t + 5 for t in range(12)]))
-print("forecaster 111 yearly:", forecaster([yearly(t) for t in range(111)]))
-print("forecaster 112 yearly:", forecaster([yearly(t) for t in range(112)]))
-print("forecaster falling:", forecaster([9, 7, 6, 4, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0]))
+print("forecaster 19 linear:", forecaster([3 * t + 5 for t in range(19)]))
+print("forecaster 20 linear:", forecaster([3 * t + 5 for t in range(20)]))
+print("forecaster falling:", forecaster([30, 29, 27, 26, 25, 23, 22, 20, 19, 17, 16, 14, 13, 11, 10, 8, 7, 5, 3, 0]))
 ZEROS = [5, 6, 4, 7, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0]
 print("backtest zeros:", backtest(ZEROS, ma_fit)[1:])
 
@@ -195,6 +191,5 @@ def strong(t):
     return 200 + t // 2 + 5 * (((t % 52) * 7) % 13 - 6)
 
 
-print("forecaster 111 strong:", forecaster([strong(t) for t in range(111)]))
-print("forecaster 112 strong:", forecaster([strong(t) for t in range(112)]))
-print("forecaster 164 strong:", forecaster([strong(t) for t in range(164)]))
+print("forecaster 119 strong:", forecaster([strong(t) for t in range(119)]))
+print("forecaster 120 strong:", forecaster([strong(t) for t in range(120)]))
