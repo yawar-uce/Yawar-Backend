@@ -119,7 +119,10 @@ class MongoInvitations implements Invitations, InitializingBean {
 
     @Override
     public int forgetIds(Instant createdNotAfter) {
-        return 0;
+        // Only the ones that still have it: the partial index holds nothing else.
+        return (int) mongo.updateMulti(query(where("publicId").type(BsonType.STRING.getValue())
+                .and("createdAt").lte(Date.from(createdNotAfter))), new Update().set("publicId", null), COLLECTION)
+                .getModifiedCount();
     }
 
     @Override
