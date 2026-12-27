@@ -50,7 +50,7 @@ class MongoCampaignResults implements CampaignResults {
         int donations = 0;
         for (Document appointment : mongo.aggregate(newAggregation(
                 match(where("campaignId").is(campaignId.toString()).and("state").in(BOOKED, DONATED)
-                        .and("bookedAt").exists(true)),
+                        .and("bookedVersion").exists(true)),
                 lookup(MongoInvitations.COLLECTION, "invitationId", "_id", "invitation"),
                 match(where("invitation.state").is(InvitationState.SENT.name()))),
                 MongoAppointments.COLLECTION, Document.class)) {

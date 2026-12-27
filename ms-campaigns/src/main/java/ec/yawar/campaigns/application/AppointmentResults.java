@@ -18,8 +18,9 @@ import org.springframework.stereotype.Service;
 /**
  * Follows the appointments of the donors a campaign invited, to count what the campaign achieved. An appointment counts
  * for the campaign of the last invitation its donor had when it was first booked, if that campaign had not ended by
- * then. That is decided by the instants the events carry and never by when they arrive, so every order of arrival
- * gives the same totals. Of a donor nobody invited nothing is kept.
+ * then. It is decided while the booking is processed, with the instant the event carries, and only the decision is
+ * kept: the first booking is the one of the lowest version, so every order of arrival gives the same totals. Of a
+ * donor nobody invited nothing is kept.
  */
 @Service
 public class AppointmentResults {
@@ -38,7 +39,7 @@ public class AppointmentResults {
 
     /** A booking or a move. @param version the version of the appointment after it */
     public void booked(UUID appointmentId, UUID donorId, long version, Instant at) {
-        follow(appointmentId, donorId, at, track -> track.booked(version, at));
+        follow(appointmentId, donorId, at, track -> track.booked(version));
     }
 
     /** The donor or the point gave the place back; a move is not told here. */
@@ -50,7 +51,7 @@ public class AppointmentResults {
         follow(appointmentId, donorId, at, AppointmentTrack::donated);
     }
 
-    /** Runs inside the transaction of the consumer. The ids are used here and not kept. */
+    /** Runs inside the transaction of the consumer. The ids and the instant are used here and not kept. */
     private void follow(UUID appointmentId, UUID donorId, Instant at, UnaryOperator<AppointmentTrack> event) {
         String key = keys.of(appointmentId);
         String donorKey = keys.of(donorId);
@@ -62,8 +63,9 @@ public class AppointmentResults {
         AppointmentTrack before = known.map(Followed::track).orElseGet(() -> AppointmentTrack.unknown(key));
         AppointmentTrack after = event.apply(before);
         Attribution attribution = known.map(Followed::attribution).orElse(null);
-        if (!Objects.equals(after.bookedAt(), before.bookedAt())) {
-            attribution = attribute(donorKey, after.bookedAt());
+        if (!Objects.equals(after.bookedVersion(), before.bookedVersion())) {
+            // This event is the earliest booking seen: its instant decides, and only the decision is kept.
+            attribution = attribute(donorKey, at);
         }
         if (known.isEmpty() || !after.equals(before) || !Objects.equals(attribution, known.get().attribution())) {
             appointments.save(new Followed(after, attribution));

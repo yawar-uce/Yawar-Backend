@@ -5,7 +5,6 @@ import static org.springframework.data.mongodb.core.query.Query.query;
 
 import ec.yawar.campaigns.application.port.Appointments;
 import ec.yawar.campaigns.domain.AppointmentTrack;
-import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 import org.bson.Document;
@@ -17,7 +16,8 @@ import org.springframework.stereotype.Repository;
 
 /**
  * The collection {@code appointments}: one document per appointment of an invited donor, whose id is the keyed hash of
- * the appointment. It holds no id of ms-appointments and no key of a donor, only the invitation it counts for.
+ * the appointment. It holds no id of ms-appointments, no key of a donor and no date: only its state, the versions that
+ * order its events and the invitation it counts for.
  */
 @Repository
 class MongoAppointments implements Appointments, InitializingBean {
@@ -42,8 +42,7 @@ class MongoAppointments implements Appointments, InitializingBean {
         if (stored == null) {
             return Optional.empty();
         }
-        Date bookedAt = stored.getDate("bookedAt");
-        AppointmentTrack track = new AppointmentTrack(key, bookedAt == null ? null : bookedAt.toInstant(),
+        AppointmentTrack track = new AppointmentTrack(key, stored.getLong("bookedVersion"),
                 stored.getLong("version"), AppointmentTrack.State.valueOf(stored.getString("state")));
         String invitationId = stored.getString("invitationId");
         return Optional.of(new Followed(track, invitationId == null ? null
@@ -55,8 +54,8 @@ class MongoAppointments implements Appointments, InitializingBean {
         AppointmentTrack track = appointment.track();
         Document document = new Document("_id", track.key()).append("version", track.version())
                 .append("state", track.state().name());
-        if (track.bookedAt() != null) {
-            document.append("bookedAt", Date.from(track.bookedAt()));
+        if (track.bookedVersion() != null) {
+            document.append("bookedVersion", track.bookedVersion());
         }
         if (appointment.attribution() != null) {
             document.append("invitationId", appointment.attribution().invitationId().toString())
