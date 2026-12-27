@@ -10,18 +10,21 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.bson.BsonType;
 import org.bson.Document;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.index.PartialIndexFilter;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 /**
- * The collections {@code invitations} (one document per invitation, with the key of the donor and never the id) and
- * {@code launch_pages} (one per page of a launch that was handled; its id is the launch and the page number, so the
+ * The collections {@code invitations} (one document per invitation, with the key of the donor and never the id; its
+ * {@code _id} never leaves this database, and {@code publicId}, the id ms-notifications knows it by, is here only
+ * until its outcome arrives) and {@code launch_pages} (one per page of a launch that was handled; its id is the launch and the page number, so the
  * same page cannot be stored twice).
  */
 @Repository
@@ -42,6 +45,9 @@ class MongoInvitations implements Invitations, InitializingBean {
                 .on("state", Sort.Direction.ASC).named("ix_invitation_campaign_state"));
         mongo.indexOps(COLLECTION).createIndex(new Index().on("donorKey", Sort.Direction.ASC).sparse()
                 .named("ix_invitation_donor"));
+        mongo.indexOps(COLLECTION).createIndex(new Index().on("publicId", Sort.Direction.ASC).unique()
+                .partial(PartialIndexFilter.of(where("publicId").type(BsonType.STRING.getValue())))
+                .named("uq_invitation_public_id"));
         mongo.indexOps(PAGES).createIndex(new Index().on("launchId", Sort.Direction.ASC)
                 .named("ix_launch_page_launch"));
         mongo.indexOps(PAGES).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
@@ -62,7 +68,8 @@ class MongoInvitations implements Invitations, InitializingBean {
                 .append("pages", page.pages())
                 .append("recipients", invitations.size()), PAGES);
         if (!invitations.isEmpty()) {
-            mongo.insert(invitations.stream().map(invitation -> new Document("_id", invitation.id().toString())
+            mongo.insert(invitations.stream().map(invitation -> new Document("_id", UUID.randomUUID().toString())
+                    .append("publicId", invitation.id().toString())
                     .append("campaignId", invitation.campaignId().toString())
                     .append("donorKey", invitation.donorKey())
                     .append("state", InvitationState.PENDING.name())
@@ -86,10 +93,11 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
-    public Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at) {
-        Document ended = mongo.findAndModify(query(where("_id").is(invitationId.toString()).and("state")
+    public Optional<Ended> end(UUID invitationId, InvitationState outcome) {
+        // The id goes with the outcome, and no time of it is kept: ms-notifications has both, next to the donor.
+        Document ended = mongo.findAndModify(query(where("publicId").is(invitationId.toString()).and("state")
                         .in(InvitationState.PENDING.name(), InvitationState.CANCELLED.name())),
-                new Update().set("state", outcome.name()).set("endedAt", Date.from(at)), Document.class, COLLECTION);
+                new Update().set("state", outcome.name()).set("publicId", null), Document.class, COLLECTION);
         if (ended == null) {
             return Optional.empty();
         }

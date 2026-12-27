@@ -9,7 +9,12 @@ import java.util.UUID;
 /** The invitations of the campaigns and the pages of a launch that were already handled. */
 public interface Invitations {
 
-    /** One invitation, PENDING when it is born. It names the donor by key, never by id. */
+    /**
+     * One invitation, PENDING when it is born. It names the donor by key, never by id.
+     *
+     * @param id when it is added, the id that travels to ms-notifications, kept only until the outcome arrives; when it
+     *           is read back, the private id it is stored under, which appointments refer to
+     */
     record Invitation(UUID id, UUID campaignId, String donorKey, Instant createdAt) {
     }
 
@@ -45,9 +50,10 @@ public interface Invitations {
      * Ends an invitation that is PENDING, or that was CANCELLED when its command had already left. One that ended
      * before stays as it is.
      *
+     * @param invitationId the id that travels, which is forgotten here
      * @return the invitation, when this call ended it
      */
-    Optional<Ended> end(UUID invitationId, InvitationState outcome, Instant at);
+    Optional<Ended> end(UUID invitationId, InvitationState outcome);
 
     /**
      * Takes the key of the donor out of every invitation of a campaign: they still count, and belong to nobody.

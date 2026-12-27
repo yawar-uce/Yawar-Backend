@@ -65,8 +65,8 @@ class LaunchPagesIT extends AbstractCampaignsIT {
 
         List<Document> invitations = all("invitations");
         assertThat(invitations).hasSize(3).allSatisfy(invitation -> {
-            assertThat(invitation.keySet()).containsExactlyInAnyOrder("_id", "publicId", "campaignId", "donorKey", "state",
-                    "createdAt");
+            assertThat(invitation.keySet()).containsExactlyInAnyOrder("_id", "publicId", "campaignId", "donorKey",
+                    "state", "createdAt");
             assertThat(UUID.fromString(invitation.getString("_id"))).isNotNull();
             assertThat(invitation.getString("campaignId")).isEqualTo(campaign.id().toString());
             assertThat(invitation.getString("state")).isEqualTo("PENDING");
