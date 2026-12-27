@@ -35,7 +35,8 @@ class MongoInvitations implements Invitations, InitializingBean {
 
     private final MongoTemplate mongo;
 
-    MongoInvitations(MongoTemplate mongo) {
+    /** @param cleaned asked for only so that what was stored before is cleaned first */
+    MongoInvitations(MongoTemplate mongo, StoredDataMigration cleaned) {
         this.mongo = mongo;
     }
 
