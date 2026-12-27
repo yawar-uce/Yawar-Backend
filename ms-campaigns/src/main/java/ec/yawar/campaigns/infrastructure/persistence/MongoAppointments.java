@@ -3,6 +3,9 @@ package ec.yawar.campaigns.infrastructure.persistence;
 import static org.springframework.data.mongodb.core.query.Criteria.where;
 import static org.springframework.data.mongodb.core.query.Query.query;
 
+import com.mongodb.MongoCommandException;
+import com.mongodb.client.model.ClusteredIndexOptions;
+import com.mongodb.client.model.CreateCollectionOptions;
 import ec.yawar.campaigns.application.port.Appointments;
 import ec.yawar.campaigns.domain.AppointmentTrack;
 import java.util.Optional;
@@ -24,6 +27,8 @@ class MongoAppointments implements Appointments, InitializingBean {
 
     static final String COLLECTION = "appointments";
 
+    private static final int NAMESPACE_EXISTS = 48;
+
     private final MongoTemplate mongo;
 
     MongoAppointments(MongoTemplate mongo) {
@@ -32,8 +37,27 @@ class MongoAppointments implements Appointments, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
+        createClustered(mongo, COLLECTION);
         mongo.indexOps(COLLECTION).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
                 .on("state", Sort.Direction.ASC).sparse().named("ix_appointment_campaign_state"));
+    }
+
+    /**
+     * A clustered collection stores its documents by {@code _id}, a keyed hash, so not even the natural order says which
+     * event arrived first. It has to be created as one: an insert or an index would create an ordinary collection.
+     */
+    static void createClustered(MongoTemplate mongo, String name) {
+        if (mongo.collectionExists(name)) {
+            return;
+        }
+        try {
+            mongo.getDb().createCollection(name, new CreateCollectionOptions()
+                    .clusteredIndexOptions(new ClusteredIndexOptions(new Document("_id", 1), true)));
+        } catch (MongoCommandException e) {
+            if (e.getErrorCode() != NAMESPACE_EXISTS) {
+                throw e;
+            }
+        }
     }
 
     @Override
