@@ -118,6 +118,11 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
+    public int forgetIds(Instant createdNotAfter) {
+        return 0;
+    }
+
+    @Override
     public Optional<Invitation> latest(String donorKey, Instant notAfter) {
         Query last = query(where("donorKey").is(donorKey).and("createdAt").lte(Date.from(notAfter)))
                 .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);

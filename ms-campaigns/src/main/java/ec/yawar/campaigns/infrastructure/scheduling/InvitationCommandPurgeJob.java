@@ -1,6 +1,7 @@
 package ec.yawar.campaigns.infrastructure.scheduling;
 
 import ec.yawar.campaigns.application.port.InvitationCommands;
+import ec.yawar.campaigns.application.port.Invitations;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,18 +29,23 @@ public class InvitationCommandPurgeJob {
     private static final Logger log = LoggerFactory.getLogger(InvitationCommandPurgeJob.class);
 
     private final InvitationCommands commands;
+    private final Invitations invitations;
     private final Clock clock;
     private final Duration retention;
+    private final Duration idRetention;
 
-    InvitationCommandPurgeJob(InvitationCommands commands, Clock clock,
-                              @Value("${yawar.campaigns.invitations.command-retention:PT30M}") Duration retention) {
+    InvitationCommandPurgeJob(InvitationCommands commands, Invitations invitations, Clock clock,
+                              @Value("${yawar.campaigns.invitations.command-retention:PT30M}") Duration retention,
+                              @Value("${yawar.campaigns.invitations.id-retention:PT24H}") Duration idRetention) {
         if (retention.isNegative() || retention.compareTo(LONGEST_RETENTION) > 0) {
             throw new IllegalStateException("yawar.campaigns.invitations.command-retention must be between PT0S and "
                     + LONGEST_RETENTION + ": the commands hold donor ids and may not outlive one hour");
         }
         this.commands = commands;
+        this.invitations = invitations;
         this.clock = clock;
         this.retention = retention;
+        this.idRetention = idRetention;
     }
 
     @Scheduled(cron = "${yawar.campaigns.invitations.purge-cron:0 */10 * * * *}")
@@ -62,5 +68,13 @@ public class InvitationCommandPurgeJob {
      */
     public int purge(Instant now) {
         return commands.purgePublished(now.minus(retention));
+    }
+
+    /**
+     * @param now the instant the retention of the ids is counted back from
+     * @return invitations whose id was forgotten
+     */
+    public int forgetIds(Instant now) {
+        return 0;
     }
 }

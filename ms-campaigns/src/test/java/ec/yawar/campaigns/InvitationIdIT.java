@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ec.yawar.campaigns.application.port.CampaignResults.Totals;
 import ec.yawar.campaigns.domain.BloodType;
 import ec.yawar.campaigns.domain.Campaign;
+import ec.yawar.campaigns.infrastructure.scheduling.InvitationCommandPurgeJob;
 import ec.yawar.platform.envelope.Envelope;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.index.IndexInfo;
 
 /**
@@ -20,6 +22,37 @@ import org.springframework.data.mongodb.core.index.IndexInfo;
  * after 24 hours.
  */
 class InvitationIdIT extends ResultTests {
+
+    private static final Duration A_DAY = Duration.ofHours(24);
+
+    @Autowired InvitationCommandPurgeJob job;
+
+    @Test
+    void afterADayTheIdGoes_andALateOutcomeFindsNothing() {
+        List<UUID> donors = donors(2);
+        Campaign campaign = invited(BloodType.O_NEG, donors);
+        List<String> travelling = outboxDocuments("notifications.send-invitation").stream()
+                .map(command -> command.getString("aggregateId")).toList();
+
+        assertThat(job.forgetIds(NOW.plus(A_DAY).minusMillis(1))).isZero();
+        assertThat(all("invitations")).extracting(invitation -> invitation.getString("publicId"))
+                .containsExactlyInAnyOrderElementsOf(travelling);
+
+        assertThat(job.forgetIds(NOW.plus(A_DAY))).isEqualTo(2);
+        assertThat(job.forgetIds(NOW.plus(A_DAY))).isZero();
+
+        assertThat(all("invitations")).hasSize(2).allSatisfy(invitation -> {
+            assertThat(invitation.keySet()).containsExactlyInAnyOrder("_id", "publicId", "campaignId", "donorKey",
+                    "state", "createdAt");
+            assertThat(invitation.get("publicId")).isNull();
+            assertThat(invitation.getString("state")).isEqualTo("PENDING");
+            assertThat(travelling).noneMatch(invitation.toJson()::contains);
+        });
+        // Nobody can tell any more which invitation this outcome was of: it stays pending for ever.
+        moveClockTo(NOW.plus(A_DAY).plusSeconds(5));
+        deliver(COMMANDS, outcome(UUID.fromString(travelling.get(0)), "SENT"));
+        assertThat(results.totals(campaign.id())).isEqualTo(new Totals(2, 2, 0, 0, 0, 0));
+    }
 
     @Test
     void anInvitationIsStoredUnderAnIdThatNeverTravels() {

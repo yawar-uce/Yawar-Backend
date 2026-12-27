@@ -56,6 +56,14 @@ public interface Invitations {
     Optional<Ended> end(UUID invitationId, InvitationState outcome);
 
     /**
+     * Forgets the id that travels of every invitation created at that instant or before, whatever became of it. An
+     * outcome that arrives later finds nothing: the invitation stays as it was.
+     *
+     * @return how many still had one
+     */
+    int forgetIds(Instant createdNotAfter);
+
+    /**
      * Takes the key of the donor out of every invitation of a campaign: they still count, and belong to nobody.
      *
      * @return how many had one
