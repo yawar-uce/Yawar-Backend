@@ -107,6 +107,14 @@ class MongoAppointments implements Appointments, InitializingBean {
         forget(where("donorKey").is(donorKey));
     }
 
+    @Override
+    public void forgetCampaign(UUID campaignId) {
+        String campaign = campaignId.toString();
+        // Only what is still followed: a tally has no version, and replacing it again would only change its id.
+        forget(new Criteria().andOperator(where("version").exists(true), new Criteria()
+                .orOperator(where("campaignId").is(campaign), where("relatedCampaignId").is(campaign))));
+    }
+
     /** Runs inside the transaction of the caller, so a document is never counted twice nor lost. */
     private void forget(Criteria whose) {
         for (Document followed : mongo.find(query(whose), Document.class, COLLECTION)) {

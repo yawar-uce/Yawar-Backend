@@ -32,4 +32,10 @@ public interface Appointments {
      * The totals do not change; later events of those appointments find nothing. Safe to repeat.
      */
     void forgetDonor(String donorKey);
+
+    /**
+     * The same for every appointment that counts for that campaign, or is followed for nothing under it. Runs in the
+     * transaction of the caller.
+     */
+    void forgetCampaign(UUID campaignId);
 }
