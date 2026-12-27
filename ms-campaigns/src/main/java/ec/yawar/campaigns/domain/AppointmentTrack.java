@@ -32,6 +32,16 @@ public record AppointmentTrack(String key, Instant bookedAt, long version, State
         return new AppointmentTrack(key, first, newer ? eventVersion : version, newer ? State.BOOKED : state);
     }
 
+    /** Stub so that the tests of YAW-430 compile. */
+    public AppointmentTrack booked(long eventVersion) {
+        return this;
+    }
+
+    /** Stub so that the tests of YAW-430 compile. */
+    public Long bookedVersion() {
+        return null;
+    }
+
     /** A cancellation that is not a move: the donor or the point gave the place back. */
     public AppointmentTrack cancelled(long eventVersion) {
         if (state == State.DONATED || eventVersion <= version) {
