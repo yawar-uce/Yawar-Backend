@@ -102,6 +102,11 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
+    public boolean knows(String donorKey) {
+        return mongo.exists(query(where("donorKey").is(donorKey)), COLLECTION);
+    }
+
+    @Override
     public Optional<Invitation> latest(String donorKey, Instant notAfter) {
         Query last = query(where("donorKey").is(donorKey).and("createdAt").lte(Date.from(notAfter)))
                 .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);

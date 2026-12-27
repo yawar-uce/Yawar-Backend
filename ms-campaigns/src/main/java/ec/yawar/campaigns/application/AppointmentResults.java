@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
  * for the campaign of the last invitation its donor had when it was first booked, if that campaign had not ended by
  * then. It is decided while the booking is processed, with the instant the event carries, and only the decision is
  * kept: the first booking is the one of the lowest version, so every order of arrival gives the same totals. Of a
- * donor nobody invited nothing is kept.
+ * donor no invitation names, nothing is kept.
  */
 @Service
 public class AppointmentResults {
@@ -56,8 +56,9 @@ public class AppointmentResults {
         String key = keys.of(appointmentId);
         String donorKey = keys.of(donorId);
         Optional<Followed> known = appointments.find(key);
-        if (known.isEmpty() && invitations.latest(donorKey, at).isEmpty()) {
-            // Nobody had invited this donor by then: no campaign can count it, whatever arrives later.
+        if (known.isEmpty() && !invitations.knows(donorKey)) {
+            // Nobody invited this donor: nothing is kept. A booking older than the invitation of an invited donor is
+            // kept, counting for nothing, so that a later move is not taken for the first booking.
             return;
         }
         AppointmentTrack before = known.map(Followed::track).orElseGet(() -> AppointmentTrack.unknown(key));
