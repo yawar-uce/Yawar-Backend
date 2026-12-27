@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import ec.yawar.platform.mongo.MongoOutbox;
 import ec.yawar.platform.mongo.MongoPlatformIndexes;
 import ec.yawar.platform.outbox.Outbox;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ class MsCampaignsApplicationIT extends AbstractCampaignsIT {
             List.of("donor", "recruitment", "logistics", "hospital", "administrator", "auditor", "agent");
 
     @Autowired ApplicationContext context;
+    @Autowired MeterRegistry meters;
 
     @Test
     void thePlatformRunsOnMongoAndThereIsNoDataSource() {
@@ -33,6 +35,18 @@ class MsCampaignsApplicationIT extends AbstractCampaignsIT {
         assertThat(context.getBeanNamesForType(DataSource.class)).as("DataSource beans").isEmpty();
         assertThat(mongo.indexOps(MongoOutbox.COLLECTION).getIndexInfo()).extracting(IndexInfo::getName)
                 .contains(MongoPlatformIndexes.OUTBOX_PENDING, MongoPlatformIndexes.OUTBOX_PUBLISHED);
+    }
+
+    /**
+     * A write to {@code appointments} happens only for a donor a campaign invited: a metric that names the collection
+     * would say, within one scrape, that such a donor's event had just arrived (YAW-430).
+     */
+    @Test
+    void noMetricCountsTheCommandsOfTheDatabasePerCollection() {
+        mongo.getCollection("appointments").find().first();
+
+        assertThat(meters.find("mongodb.driver.commands").meters())
+                .extracting(meter -> meter.getId().getTag("collection")).isEmpty();
     }
 
     @Test
