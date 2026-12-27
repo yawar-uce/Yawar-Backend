@@ -109,18 +109,28 @@ of at most 200 ids (queue `campaigns.commands`), at least once and in any order.
 - **Appointments** are the invited donors with an appointment booked between their invitation and the end of the
   campaign (queue `campaigns.appointments`). A moved appointment counts once, a cancelled one is taken back, and
   its **donation** counts also when it comes after the end. ms-appointments promises no order, so every event
-  leaves the same result wherever it falls: the first booking is the earliest one seen, the state is the one of
-  the highest version of the appointment (a move, `cancelled` with `RESCHEDULED`, changes nothing) and a donation
-  is final. The appointment counts for the last invitation its donor had when it was first booked.
-- **What is stored of an appointment**: `HMAC(appointmentId)` as the id, its state and the invitation it counts
-  for. Neither the id of ms-appointments nor the key of the donor. Of a donor nobody invited, nothing.
+  leaves the same result wherever it falls: the first booking is the one with the lowest version seen, the state
+  is the one of the highest version of the appointment (a move, `cancelled` with `RESCHEDULED`, changes nothing)
+  and a donation is final. The appointment counts for the last invitation its donor had when it was first booked;
+  that is decided when the booking is processed, with the instant the event carries.
+- **What is stored of an appointment** (YAW-430, ADR-059): `HMAC(appointmentId)` as the id, its state, two
+  versions, the key of its donor and the invitation it counts for. **No instant**: next to the ledger, which names
+  the donor, the instant of a booking said whose appointment it was. The collection is clustered by `_id`, so its
+  natural order says nothing either, and the metrics of the MongoDB commands are off. Neither the id of
+  ms-appointments nor the id of the donor. Of a donor nobody invited, nothing.
+- **The id of an invitation** that travels to ms-notifications is `publicId`; `_id` is private. `publicId` is set
+  to null when the outcome arrives, or after 24 hours (`yawar.campaigns.invitations.id-retention`); then the
+  invitation stays as it is.
+- **A donor who withdraws the consent or deletes the account** leaves, of the appointments that count, an
+  anonymous tally each (state, invitation, campaign); the rest is deleted. The totals do not change.
 - **Small numbers**: a total between 1 and 4 could point at one person. The auditor gets it masked
   (`{"value": null, "masked": true}`), and so does everybody in `campaigns.campaign.closed`. Recruitment and
   administrators get the number.
 - **90 days after a campaign was closed or cancelled** its invitations lose the key of their donor
-  (`yawar.campaigns.invitations.erase-cron`, every night; `-` turns it off). The invitations and the appointments
-  stay, so the totals do not change, and a donation that comes later still counts. A booking that arrives after
-  that, for a day before the end, can no longer be counted.
+  (`yawar.campaigns.invitations.erase-cron`, every night; `-` turns it off) and its appointments become tallies.
+  The totals do not change and are frozen: what arrives later for those appointments can no longer be counted.
+- **A database from before YAW-430** is cleaned when the service starts (`StoredDataMigration`); start one replica
+  first.
 
 ## Routes and deployment
 
