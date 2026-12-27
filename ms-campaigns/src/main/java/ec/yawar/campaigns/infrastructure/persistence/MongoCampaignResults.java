@@ -49,8 +49,8 @@ class MongoCampaignResults implements CampaignResults {
         Set<String> donors = new HashSet<>();
         int donations = 0;
         for (Document appointment : mongo.aggregate(newAggregation(
-                match(where("campaignId").is(campaignId.toString()).and("state").in(BOOKED, DONATED)
-                        .and("bookedVersion").exists(true)),
+                // Only a booking attributes an appointment, so what names a campaign was booked.
+                match(where("campaignId").is(campaignId.toString()).and("state").in(BOOKED, DONATED)),
                 lookup(MongoInvitations.COLLECTION, "invitationId", "_id", "invitation"),
                 match(where("invitation.state").is(InvitationState.SENT.name()))),
                 MongoAppointments.COLLECTION, Document.class)) {

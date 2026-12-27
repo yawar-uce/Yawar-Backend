@@ -23,7 +23,8 @@ class AppointmentStorageIT extends AbstractCampaignsIT {
     void theNaturalOrderIsTheOrderOfTheIdsNotTheOrderOfInsertion() {
         List<String> inserted = List.of("c3", "a1", "d4", "b2");
 
-        inserted.forEach(key -> appointments.save(new Followed(AppointmentTrack.unknown(key).booked(0), null)));
+        inserted.forEach(key -> appointments.save(new Followed(AppointmentTrack.unknown(key).booked(0), null,
+                "donor", null)));
 
         List<String> stored = mongo.getCollection("appointments").find().sort(new Document("$natural", 1))
                 .map(document -> document.getString("_id")).into(new ArrayList<>());

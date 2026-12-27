@@ -15,12 +15,18 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.stereotype.Repository;
 
 /**
- * The collection {@code appointments}: one document per appointment of an invited donor, whose id is the keyed hash of
- * the appointment. It holds no id of ms-appointments, no key of a donor and no date: only its state, the versions that
- * order its events and the invitation it counts for.
+ * The collection {@code appointments}, clustered by {@code _id}. It holds two kinds of document, and no date in either:
+ * <ul>
+ * <li>one per appointment of an invited donor that is followed: its id is the keyed hash of the appointment, with the
+ * key of the donor, its state, the versions that order its events, and the invitation it counts for or else the
+ * campaign it is found by when that one is old;</li>
+ * <li>the anonymous tally left of one that counted, once its donor is forgotten or its campaign is old: a random id,
+ * the state, the invitation and the campaign. It has no {@code version}: nothing follows it any more.</li>
+ * </ul>
  */
 @Repository
 class MongoAppointments implements Appointments, InitializingBean {
@@ -40,6 +46,10 @@ class MongoAppointments implements Appointments, InitializingBean {
         createClustered(mongo, COLLECTION);
         mongo.indexOps(COLLECTION).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
                 .on("state", Sort.Direction.ASC).sparse().named("ix_appointment_campaign_state"));
+        mongo.indexOps(COLLECTION).createIndex(new Index().on("donorKey", Sort.Direction.ASC).sparse()
+                .named("ix_appointment_donor"));
+        mongo.indexOps(COLLECTION).createIndex(new Index().on("relatedCampaignId", Sort.Direction.ASC).sparse()
+                .named("ix_appointment_related_campaign"));
     }
 
     /**
@@ -69,22 +79,56 @@ class MongoAppointments implements Appointments, InitializingBean {
         AppointmentTrack track = new AppointmentTrack(key, stored.getLong("bookedVersion"),
                 stored.getLong("version"), AppointmentTrack.State.valueOf(stored.getString("state")));
         String invitationId = stored.getString("invitationId");
+        String related = stored.getString("relatedCampaignId");
         return Optional.of(new Followed(track, invitationId == null ? null
-                : new Attribution(UUID.fromString(invitationId), UUID.fromString(stored.getString("campaignId")))));
+                : new Attribution(UUID.fromString(invitationId), UUID.fromString(stored.getString("campaignId"))),
+                stored.getString("donorKey"), related == null ? null : UUID.fromString(related)));
     }
 
     @Override
     public void save(Followed appointment) {
         AppointmentTrack track = appointment.track();
         Document document = new Document("_id", track.key()).append("version", track.version())
-                .append("state", track.state().name());
+                .append("state", track.state().name()).append("donorKey", appointment.donorKey());
         if (track.bookedVersion() != null) {
             document.append("bookedVersion", track.bookedVersion());
         }
         if (appointment.attribution() != null) {
             document.append("invitationId", appointment.attribution().invitationId().toString())
                     .append("campaignId", appointment.attribution().campaignId().toString());
+        } else if (appointment.relatedCampaignId() != null) {
+            document.append("relatedCampaignId", appointment.relatedCampaignId().toString());
         }
         mongo.save(document, COLLECTION);
+    }
+
+    @Override
+    public void forgetDonor(String donorKey) {
+        forget(where("donorKey").is(donorKey));
+    }
+
+    /** Runs inside the transaction of the caller, so a document is never counted twice nor lost. */
+    private void forget(Criteria whose) {
+        for (Document followed : mongo.find(query(whose), Document.class, COLLECTION)) {
+            if (counts(followed)) {
+                mongo.insert(tally(followed), COLLECTION);
+            }
+            mongo.remove(query(where("_id").is(followed.getString("_id"))), COLLECTION);
+        }
+    }
+
+    /** Whether a followed appointment is in the totals of a campaign: attributed, and booked or donated. */
+    static boolean counts(Document followed) {
+        String state = followed.getString("state");
+        return followed.getString("invitationId") != null && (AppointmentTrack.State.BOOKED.name().equals(state)
+                || AppointmentTrack.State.DONATED.name().equals(state));
+    }
+
+    /** What is left of one that counts: nothing that says which appointment it was, nor whose. */
+    static Document tally(Document followed) {
+        return new Document("_id", UUID.randomUUID().toString())
+                .append("state", followed.getString("state"))
+                .append("invitationId", followed.getString("invitationId"))
+                .append("campaignId", followed.getString("campaignId"));
     }
 }

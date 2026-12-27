@@ -56,7 +56,8 @@ public class AppointmentResults {
         String key = keys.of(appointmentId);
         String donorKey = keys.of(donorId);
         Optional<Followed> known = appointments.find(key);
-        if (known.isEmpty() && !invitations.knows(donorKey)) {
+        Optional<UUID> related = known.map(Followed::relatedCampaignId).or(() -> invitations.latestCampaign(donorKey));
+        if (known.isEmpty() && related.isEmpty()) {
             // Nobody invited this donor: nothing is kept. A booking older than the invitation of an invited donor is
             // kept, counting for nothing, so that a later move is not taken for the first booking.
             return;
@@ -69,7 +70,8 @@ public class AppointmentResults {
             attribution = attribute(donorKey, at);
         }
         if (known.isEmpty() || !after.equals(before) || !Objects.equals(attribution, known.get().attribution())) {
-            appointments.save(new Followed(after, attribution));
+            appointments.save(new Followed(after, attribution, donorKey,
+                    attribution == null ? related.orElse(null) : null));
         }
     }
 

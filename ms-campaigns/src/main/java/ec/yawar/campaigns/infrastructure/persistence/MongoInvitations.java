@@ -102,8 +102,11 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
-    public boolean knows(String donorKey) {
-        return mongo.exists(query(where("donorKey").is(donorKey)), COLLECTION);
+    public Optional<UUID> latestCampaign(String donorKey) {
+        Query last = query(where("donorKey").is(donorKey)).with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);
+        last.fields().include("campaignId");
+        return Optional.ofNullable(mongo.findOne(last, Document.class, COLLECTION))
+                .map(found -> UUID.fromString(found.getString("campaignId")));
     }
 
     @Override
