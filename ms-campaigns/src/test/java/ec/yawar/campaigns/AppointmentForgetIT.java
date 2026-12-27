@@ -3,6 +3,7 @@ package ec.yawar.campaigns;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ec.yawar.campaigns.application.CampaignService;
+import ec.yawar.campaigns.application.ContactErasure;
 import ec.yawar.campaigns.application.port.CampaignResults.Totals;
 import ec.yawar.campaigns.domain.BloodType;
 import ec.yawar.campaigns.domain.Campaign;
@@ -10,6 +11,7 @@ import ec.yawar.platform.envelope.Envelope;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.UUID;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,7 @@ class AppointmentForgetIT extends ResultTests {
     private static final Instant LATER = NOW.plus(Duration.ofHours(1));
 
     @Autowired CampaignService campaigns;
+    @Autowired ContactErasure erasure;
 
     @ParameterizedTest
     @ValueSource(strings = {"COMMUNICATIONS", "DATA_PROCESSING"})
@@ -49,6 +52,27 @@ class AppointmentForgetIT extends ResultTests {
                 deliver(APPOINTMENTS, donation(appointment, scene.forgotten, 3, LATER.plusSeconds(9000))));
         assertThat(results.totals(scene.campaign.id())).isEqualTo(before);
         assertOnlyTalliesAreLeftOf(scene);
+    }
+
+    @Test
+    void ninetyDaysAfterTheEndOnlyAnonymousTalliesAreLeftOfTheAppointmentsOfTheCampaign() {
+        Scene scene = scene();
+        campaigns.close(scene.campaign.id(), OptionalLong.of(scene.campaign.version()));
+        Totals before = results.totals(scene.campaign.id());
+        assertThat(before).isEqualTo(new Totals(2, 0, 2, 0, 2, 1));
+
+        moveClockTo(NOW.plus(Duration.ofDays(90)));
+        erasure.run();
+        erasure.run();
+
+        assertThat(results.totals(scene.campaign.id())).isEqualTo(before);
+        assertThat(all("appointments")).as("the donation and the booking that counted").hasSize(2)
+                .allSatisfy(tally -> {
+                    assertThat(tally.keySet()).containsExactlyInAnyOrder("_id", "state", "invitationId", "campaignId");
+                    assertThat(UUID.fromString(tally.getString("_id")).version()).isEqualTo(4);
+                }).extracting(tally -> tally.getString("state")).containsExactlyInAnyOrder("DONATED", "BOOKED");
+        deliver(APPOINTMENTS, donation(scene.kept, scene.other, 1, NOW.plus(Duration.ofDays(91))));
+        assertThat(results.totals(scene.campaign.id())).as("frozen").isEqualTo(before);
     }
 
     /**
