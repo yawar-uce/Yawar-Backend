@@ -73,13 +73,14 @@ class InvitationOutcomesIT extends ResultTests {
         Campaign campaign = invited(BloodType.O_NEG, donors);
         Instant sent = NOW.plus(Duration.ofMinutes(5));
         moveClockTo(sent);
-        Envelope first = outcome(invitationId(campaign, donors.get(0)), "SENT");
+        UUID travelling = invitationId(campaign, donors.get(0));
+        Envelope first = outcome(travelling, "SENT");
 
         deliver(COMMANDS, first);
         deliver(COMMANDS, first);
         moveClockTo(NOW.plus(Duration.ofDays(3)));
-        ended(campaign, donors.get(0), "SENT");
-        ended(campaign, donors.get(0), "FAILED");
+        deliver(COMMANDS, outcome(travelling, "SENT"));
+        deliver(COMMANDS, outcome(travelling, "FAILED"));
 
         assertThat(invitation(campaign, donors.get(0)).getString("state")).isEqualTo("SENT");
         assertThat(contact(donors.get(0)).getDate("freeAt")).as("the 30 days start when it first went out")
@@ -94,8 +95,10 @@ class InvitationOutcomesIT extends ResultTests {
         Campaign campaign = invited(BloodType.O_NEG, donors);
         UUID went = invitationId(campaign, donors.get(0));
         UUID didNot = invitationId(campaign, donors.get(1));
+        String storedWent = storedId(campaign, donors.get(0));
+        String storedDidNot = storedId(campaign, donors.get(1));
         campaigns.cancel(campaign.id(), OptionalLong.of(campaign.version()));
-        assertThat(invitation(went).getString("state")).isEqualTo("CANCELLED");
+        assertThat(invitationStored(storedWent).getString("state")).isEqualTo("CANCELLED");
         assertThat(all("contacts")).isEmpty();
         Instant sent = NOW.plus(Duration.ofMinutes(1));
         moveClockTo(sent);
@@ -103,8 +106,8 @@ class InvitationOutcomesIT extends ResultTests {
         deliver(COMMANDS, outcome(went, "SENT"));
         deliver(COMMANDS, outcome(didNot, "SKIPPED_CONSENT"));
 
-        assertThat(invitation(went).getString("state")).isEqualTo("SENT");
-        assertThat(invitation(didNot).getString("state")).isEqualTo("SKIPPED_CONSENT");
+        assertThat(invitationStored(storedWent).getString("state")).isEqualTo("SENT");
+        assertThat(invitationStored(storedDidNot).getString("state")).isEqualTo("SKIPPED_CONSENT");
         assertThat(contact(donors.get(0)).getDate("freeAt")).as("invited after all: held for 30 days")
                 .isEqualTo(Date.from(sent.plus(THIRTY_DAYS)));
         assertThat(contact(donors.get(1))).isNull();
@@ -117,6 +120,7 @@ class InvitationOutcomesIT extends ResultTests {
         List<UUID> donors = donors(1);
         Campaign first = invited(BloodType.O_NEG, donors);
         UUID invitation = invitationId(first, donors.get(0));
+        String stored = storedId(first, donors.get(0));
         campaigns.cancel(first.id(), OptionalLong.of(first.version()));
         Instant later = NOW.plus(Duration.ofDays(2));
         moveClockTo(later);
@@ -126,7 +130,7 @@ class InvitationOutcomesIT extends ResultTests {
 
         deliver(COMMANDS, late);
 
-        assertThat(invitation(invitation).getString("state")).isEqualTo("SENT");
+        assertThat(invitationStored(stored).getString("state")).isEqualTo("SENT");
         assertThat(contact(donors.get(0)).getDate("freeAt")).isEqualTo(Date.from(later.plus(THIRTY_DAYS)));
         assertThat(contact(donors.get(0)).getString("launchId")).isEqualTo(second.audience().requestId().toString());
     }
@@ -136,12 +140,13 @@ class InvitationOutcomesIT extends ResultTests {
         List<UUID> donors = donors(1);
         Campaign first = invited(BloodType.O_NEG, donors);
         UUID invitation = invitationId(first, donors.get(0));
+        String stored = storedId(first, donors.get(0));
         campaigns.cancel(first.id(), OptionalLong.of(first.version()));
         Campaign second = invited(BloodType.A_POS, donors);
 
         deliver(COMMANDS, outcome(invitation, "FAILED"));
 
-        assertThat(invitation(invitation).getString("state")).isEqualTo("FAILED");
+        assertThat(invitationStored(stored).getString("state")).isEqualTo("FAILED");
         assertThat(contact(donors.get(0)).getString("launchId")).isEqualTo(second.audience().requestId().toString());
     }
 
@@ -151,6 +156,7 @@ class InvitationOutcomesIT extends ResultTests {
         List<UUID> donors = donors(2);
         Campaign campaign = invited(BloodType.O_NEG, donors);
         UUID invitation = invitationId(campaign, donors.get(0));
+        String stored = storedId(campaign, donors.get(0));
         ObjectNode revoked = JSON.createObjectNode().put("donorId", donors.get(0).toString())
                 .put("purpose", "COMMUNICATIONS").put("revokedAt", "2090-03-04T15:00:00Z");
         deliver("campaigns.donors", new Envelope(UUID.randomUUID(), "donors.consent.revoked", donors.get(0).toString(),
@@ -158,8 +164,8 @@ class InvitationOutcomesIT extends ResultTests {
 
         deliver(COMMANDS, outcome(invitation, "SENT"));
 
-        assertThat(invitation(invitation).getString("state")).isEqualTo("SENT");
-        assertThat(invitation(invitation).containsKey("donorKey")).isFalse();
+        assertThat(invitationStored(stored).getString("state")).isEqualTo("SENT");
+        assertThat(invitationStored(stored).containsKey("donorKey")).isFalse();
         assertThat(contact(donors.get(0))).isNull();
         assertThat(results.totals(campaign.id())).isEqualTo(new Totals(2, 1, 1, 0, 0, 0));
     }
@@ -189,6 +195,7 @@ class InvitationOutcomesIT extends ResultTests {
         List<UUID> donors = donors(1);
         Campaign campaign = invited(BloodType.O_NEG, donors);
         UUID invitation = invitationId(campaign, donors.get(0));
+        String stored = storedId(campaign, donors.get(0));
         drain(COMMANDS + ".dlq");
         Envelope broken = new Envelope(UUID.randomUUID(), OUTCOME, invitation.toString(), 1, clock.instant(), 1,
                 "corr-" + UUID.randomUUID(), null, null, "ms-notifications",
@@ -199,7 +206,7 @@ class InvitationOutcomesIT extends ResultTests {
         Message dead = rabbit.receive(COMMANDS + ".dlq", 5000);
         assertThat(dead).as("dead-lettered").isNotNull();
         assertThat(codec.read(dead.getBody()).eventId()).isEqualTo(broken.eventId());
-        assertThat(invitation(invitation).getString("state")).isEqualTo("PENDING");
+        assertThat(invitationStored(stored).getString("state")).isEqualTo("PENDING");
     }
 
     @Test
@@ -207,14 +214,15 @@ class InvitationOutcomesIT extends ResultTests {
         List<UUID> donors = donors(1);
         Campaign campaign = invited(BloodType.O_NEG, donors);
         UUID invitation = invitationId(campaign, donors.get(0));
+        String stored = storedId(campaign, donors.get(0));
 
         rabbit.send("yawar.commands", OUTCOME, message(outcome(invitation, "SENT")));
 
         long deadline = System.nanoTime() + PATIENCE.toNanos();
-        while (!"SENT".equals(invitation(invitation).getString("state")) && System.nanoTime() < deadline) {
+        while (!"SENT".equals(invitationStored(stored).getString("state")) && System.nanoTime() < deadline) {
             Thread.sleep(100);
         }
-        assertThat(invitation(invitation).getString("state")).isEqualTo("SENT");
+        assertThat(invitationStored(stored).getString("state")).isEqualTo("SENT");
     }
 
     @Test

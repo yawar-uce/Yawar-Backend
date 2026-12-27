@@ -65,7 +65,7 @@ class LaunchPagesIT extends AbstractCampaignsIT {
 
         List<Document> invitations = all("invitations");
         assertThat(invitations).hasSize(3).allSatisfy(invitation -> {
-            assertThat(invitation.keySet()).containsExactlyInAnyOrder("_id", "campaignId", "donorKey", "state",
+            assertThat(invitation.keySet()).containsExactlyInAnyOrder("_id", "publicId", "campaignId", "donorKey", "state",
                     "createdAt");
             assertThat(UUID.fromString(invitation.getString("_id"))).isNotNull();
             assertThat(invitation.getString("campaignId")).isEqualTo(campaign.id().toString());
@@ -103,7 +103,8 @@ class LaunchPagesIT extends AbstractCampaignsIT {
 
         List<Document> commands = outboxDocuments("notifications.send-invitation");
         assertThat(commands).hasSize(3);
-        List<String> invitationIds = all("invitations").stream().map(invitation -> invitation.getString("_id")).toList();
+        List<String> invitationIds = all("invitations").stream().map(invitation -> invitation.getString("publicId"))
+                .toList();
         List<String> sentTo = new ArrayList<>();
         List<String> conversations = new ArrayList<>();
         for (Document command : commands) {
