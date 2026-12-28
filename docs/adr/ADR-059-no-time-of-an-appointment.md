@@ -77,19 +77,27 @@ replica first.
   ADR-057 allows, and the purge deletes it.
 - **The ledger joins a donation, its unit and the blood type of the unit.** That is the purpose of traceability (vein
   to vein), it has nothing to do with campaigns, and only the auditor and the administrator read the ledger.
+- **What needs direct access to the databases.** Two of the points below are out of reach of every role of the
+  application, and the owner accepts them as they are: the oplog of MongoDB (point 3) and the id of the invitation
+  that `notifications_db` keeps in each message (point 4). Who can read those databases directly is an operator of
+  the cluster, already trusted with every database of the system.
 
 ## What is still exposed
 1. **Counting.** A campaign says how many invited donors booked. If the ledger has exactly that many donors booking
    between the launch and the end of the campaign, all of them were invited, whatever is stored. On the test stack,
    where a campaign lasts minutes and one donor books, that is 15 of the 21. With real campaigns (14 days, every point)
-   the invited are hidden among everybody who books. Totals from 1 to 4 are already masked for who is not recruitment;
-   the numbers are still in the database.
+   the invited are hidden among everybody who books. To count this way somebody needs the ledger and the totals. The
+   two roles that read the ledger, the auditor and the administrator, get no total between 1 and 4 from the service:
+   neither in the results nor in `audience.total`, in any answer with a campaign, and with several roles the strictest
+   rule wins. Recruitment gets the numbers and does not read the ledger. From 5 on the numbers are exact for all, and
+   they are still in the database.
 2. **Versions.** `version` and `bookedVersion` are small numbers, equal for almost every appointment. One that was
    moved or cancelled several times has rarer ones, which narrow the candidates in the ledger. A tally has none.
 3. **The oplog of MongoDB** (`local.oplog.rs`) keeps the wall-clock time of every write while it retains it. It is
-   outside `campaigns_db`, and only a cluster administrator reads it; the account of the service cannot.
+   outside `campaigns_db`, and only a cluster administrator reads it; the account of the service cannot. Accepted
+   by the owner (see above).
 4. **ms-notifications knows who was invited and when.** With `notifications_db` and the launch time and blood type of
    a campaign, donor and campaign are joined by time whatever id is deleted here. Deleting the id only removes the
-   exact join.
+   exact join. It needs direct access to `notifications_db`. Accepted by the owner (see above).
 5. **The traces.** A span of the consumer lasts a little longer when it writes; nothing names a donor, a campaign or
    the collection.
