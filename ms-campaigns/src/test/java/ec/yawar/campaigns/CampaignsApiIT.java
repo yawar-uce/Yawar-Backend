@@ -62,7 +62,8 @@ class CampaignsApiIT extends AbstractCampaignsIT {
         assertThat(campaign).isEqualTo(JSON.readTree("""
                 {"id": "%s", "status": "DRAFT", "origin": "MANUAL", "demo": false, "bloodType": "O_NEG",
                  "pointId": "%s", "templateId": "URGENT_NEED", "templateVersion": 1, "durationDays": 21,
-                 "forecastWeek": null, "audience": {"status": "PENDING", "total": null, "countedAt": null},
+                 "forecastWeek": null,
+                 "audience": {"status": "PENDING", "total": null, "masked": false, "countedAt": null},
                  "createdAt": "2090-03-04T15:00:00Z", "launchedAt": null, "closesAt": null, "closedAt": null,
                  "closeReason": null, "cancelledAt": null, "version": 1}
                 """.formatted(id, POINT)));
@@ -257,8 +258,9 @@ class CampaignsApiIT extends AbstractCampaignsIT {
         assertThat(response.getHeader("ETag")).isEqualTo("\"2\"");
         JsonNode campaign = JSON.readTree(response.getContentAsString());
         assertThat(campaign.path("status").asString()).isEqualTo("READY");
-        assertThat(campaign.path("audience")).isEqualTo(JSON.readTree(
-                "{\"status\": \"COUNTED\", \"total\": 42, \"countedAt\": \"2090-03-04T15:00:03Z\"}"));
+        assertThat(campaign.path("audience")).isEqualTo(JSON.readTree("""
+                {"status": "COUNTED", "total": 42, "masked": false, "countedAt": "2090-03-04T15:00:03Z"}
+                """));
         assertThat(campaign.path("version").asLong()).isEqualTo(2);
         // The question in flight is nobody's business outside the service.
         assertThat(response.getContentAsString()).doesNotContain("requestId");

@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.List;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
@@ -141,7 +143,12 @@ public abstract class AbstractCampaignsIT {
 
     /** A token with that realm role. */
     protected static JwtRequestPostProcessor role(String role) {
-        return jwt().jwt(j -> j.subject(UUID.randomUUID().toString()))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return roles(role);
+    }
+
+    /** A token of one person with all those realm roles. */
+    protected static JwtRequestPostProcessor roles(String... roles) {
+        return jwt().jwt(j -> j.subject(UUID.randomUUID().toString())).authorities(
+                Stream.of(roles).<GrantedAuthority>map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList());
     }
 }
