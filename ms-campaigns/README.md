@@ -123,9 +123,11 @@ of at most 200 ids (queue `campaigns.commands`), at least once and in any order.
   invitation stays as it is.
 - **A donor who withdraws the consent or deletes the account** leaves, of the appointments that count, an
   anonymous tally each (state, invitation, campaign); the rest is deleted. The totals do not change.
-- **Small numbers**: a total between 1 and 4 could point at one person. The auditor gets it masked
-  (`{"value": null, "masked": true}`), and so does everybody in `campaigns.campaign.closed`. Recruitment and
-  administrators get the number.
+- **Small numbers**: a total between 1 and 4 could point at one person. The auditor and the administrator read the
+  donors in the ledger of ms-traceability, so they get it masked: `{"value": null, "masked": true}` in the results and
+  `"total": null, "masked": true` in the `audience` of every answer with a campaign. So does everybody in
+  `campaigns.campaign.closed`. Only recruitment gets the number; with several roles the strictest rule wins. The
+  service decides it, not the screen.
 - **90 days after a campaign was closed or cancelled** its invitations lose the key of their donor
   (`yawar.campaigns.invitations.erase-cron`, every night; `-` turns it off) and its appointments become tallies.
   The totals do not change and are frozen: what arrives later for those appointments can no longer be counted.
