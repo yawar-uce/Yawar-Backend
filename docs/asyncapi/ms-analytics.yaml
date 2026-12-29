@@ -1,0 +1,578 @@
+asyncapi: 3.1.0
+info:
+  title: ms-analytics messages
+  version: 0.1.0
+  description: |
+    Messages of ms-analytics on RabbitMQ: what it listens to in order to keep the history of the network, and the two
+    events it publishes about the forecast of the weekly demand.
+
+    **What it consumes.** Every domain event of the topic exchange `yawar.events` under the prefixes `donors.#`,
+    `appointments.#`, `inventory.#`, `coldchain.#`, `distribution.#`, `notifications.#` and `campaigns.#`, on the quorum
+    queue `analytics.events` (with `analytics.events.retry`, 30 s, and `analytics.events.dlq`). It never listens to
+    `analytics.#`: its own events are not history of the network. The payloads belong to the services that publish them
+    (`docs/asyncapi/<service>.yaml`).
+
+    - **Batches.** Events are stored in batches of 500 or of one second, whichever comes first, and a message is
+      acknowledged only after the analytical database confirmed its batch. Delivery is at least once: an event stored
+      twice counts once (by `eventId`).
+    - **Allowed fields.** For each event type there is a list of the payload members that may be stored; anything else
+      is dropped. `donorId` and `userId` are in no list. An event of an unknown type is stored with its envelope only,
+      without payload.
+    - **Failures.** A message that is not a Yawar envelope goes alone to the dead letter queue; the rest of its batch
+      goes on. While the database is down nothing is acknowledged and the messages wait in the queue.
+
+    **What it publishes** (topic exchange `yawar.events`): `analytics.forecast.updated` when a new model version
+    becomes the current one, and `analytics.shortage.predicted` when the forecast demand of next week is higher than the
+    units that will still be usable. The analytical database has no transactions, so there is no transactional outbox:
+    the message is stored first with a deterministic `eventId`, and a relay publishes it with publisher confirms and
+    marks it. A repeated publication therefore carries the same `eventId`, and consumers drop it.
+
+    **Fictitious data.** `dataset` DEMO marks what was computed from generated demand. A shortage of the DEMO dataset is
+    published only when `yawar.analytics.demo.publish-shortages` is true (false by default), and always with `demo`
+    true.
+
+    **Training.** One training runs at a time, whatever the number of replicas: the command `analytics.train` (direct
+    exchange `yawar.commands`) goes from the service to itself through the queue `analytics.training`, which has a single
+    active consumer.
+
+    **No personal data** in any message.
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    protocolVersion: 0-9-1
+    description: RabbitMQ 4.2, vhost `yawar-dev` / `yawar-qa` / `yawar` per environment.
+defaultContentType: application/json
+channels:
+  forecastUpdated:
+    address: analytics.forecast.updated
+    description: A new model version is the current one of its dataset.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ForecastUpdated:
+        $ref: '#/components/messages/ForecastUpdated'
+  shortagePredicted:
+    address: analytics.shortage.predicted
+    description: >-
+      The forecast demand of next week is higher than the available units that do not expire before. Once per blood
+      type, component, week and dataset.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      ShortagePredicted:
+        $ref: '#/components/messages/ShortagePredicted'
+  train:
+    address: analytics.train
+    description: >-
+      Command of the service to itself (queue `analytics.training`, quorum, `x-single-active-consumer`): run one
+      training. Sent by `POST /api/v1/analytics/models/train` and by the weekly schedule.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.commands
+          type: direct
+          durable: true
+    messages:
+      Train:
+        $ref: '#/components/messages/Train'
+  donors:
+    address: 'donors.#'
+    description: Every event of ms-donors.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  appointments:
+    address: 'appointments.#'
+    description: Every event of ms-appointments.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  inventory:
+    address: 'inventory.#'
+    description: Every event of ms-inventory.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  coldchain:
+    address: 'coldchain.#'
+    description: Every event of ms-cold-chain.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  distribution:
+    address: 'distribution.#'
+    description: Every event of ms-distribution. `distribution.request.created` is the source of the demand.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  notifications:
+    address: 'notifications.#'
+    description: Every event of ms-notifications.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+  campaigns:
+    address: 'campaigns.#'
+    description: Every event of ms-campaigns.
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
+operations:
+  publishForecastUpdated:
+    action: send
+    summary: Publish ForecastUpdated (consumer ms-traceability)
+    channel:
+      $ref: '#/channels/forecastUpdated'
+    messages:
+      - $ref: '#/channels/forecastUpdated/messages/ForecastUpdated'
+  publishShortagePredicted:
+    action: send
+    summary: Publish ShortagePredicted (consumers ms-campaigns, ms-traceability)
+    channel:
+      $ref: '#/channels/shortagePredicted'
+    messages:
+      - $ref: '#/channels/shortagePredicted/messages/ShortagePredicted'
+  sendTrain:
+    action: send
+    summary: Send the command analytics.train to itself
+    channel:
+      $ref: '#/channels/train'
+    messages:
+      - $ref: '#/channels/train/messages/Train'
+  receiveTrain:
+    action: receive
+    summary: Consume the command analytics.train (queue analytics.training, one at a time)
+    channel:
+      $ref: '#/channels/train'
+    messages:
+      - $ref: '#/channels/train/messages/Train'
+  receiveDonors:
+    action: receive
+    summary: Store donors.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/donors'
+    messages:
+      - $ref: '#/channels/donors/messages/DomainEvent'
+  receiveAppointments:
+    action: receive
+    summary: Store appointments.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/appointments'
+    messages:
+      - $ref: '#/channels/appointments/messages/DomainEvent'
+  receiveInventory:
+    action: receive
+    summary: Store inventory.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/inventory'
+    messages:
+      - $ref: '#/channels/inventory/messages/DomainEvent'
+  receiveColdchain:
+    action: receive
+    summary: Store coldchain.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/coldchain'
+    messages:
+      - $ref: '#/channels/coldchain/messages/DomainEvent'
+  receiveDistribution:
+    action: receive
+    summary: Store distribution.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/distribution'
+    messages:
+      - $ref: '#/channels/distribution/messages/DomainEvent'
+  receiveNotifications:
+    action: receive
+    summary: Store notifications.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/notifications'
+    messages:
+      - $ref: '#/channels/notifications/messages/DomainEvent'
+  receiveCampaigns:
+    action: receive
+    summary: Store campaigns.# (queue analytics.events)
+    channel:
+      $ref: '#/channels/campaigns'
+    messages:
+      - $ref: '#/channels/campaigns/messages/DomainEvent'
+components:
+  messages:
+    DomainEvent:
+      name: DomainEvent
+      title: Event of another service
+      summary: Yawar envelope. The envelope is stored; of the payload, only the members allowed for that event type.
+      contentType: application/json
+      payload:
+        type: object
+        required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, producer, payload]
+        properties:
+          eventId:
+            type: string
+            format: uuid
+            description: The same event counts once, however many times it arrives.
+          eventType:
+            type: string
+          aggregateId:
+            type: string
+          aggregateVersion:
+            type: integer
+            minimum: 0
+          occurredAt:
+            type: string
+            format: date-time
+          producer:
+            type: string
+          payload:
+            type: object
+      examples:
+        - name: requestCreated
+          payload:
+            eventId: 0b7f6c1e-5b0a-4a57-9f0e-2f4a6a1f0c11
+            eventType: distribution.request.created
+            aggregateId: 7f0f6f5e-2c1b-4e0a-8d3b-5a4c3b2a1908
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T14:00:00Z'
+            producer: ms-distribution
+            payload:
+              requestId: 7f0f6f5e-2c1b-4e0a-8d3b-5a4c3b2a1908
+              hospitalCode: quito-hcam
+              bloodType: O_NEG
+              component: RBC
+              quantity: 2
+              priority: URGENT
+    ForecastUpdated:
+      name: ForecastUpdated
+      title: Forecast updated
+      summary: A new model version is the current one.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: analytics.forecast.updated
+              producer:
+                const: ms-analytics
+              payload:
+                $ref: '#/components/schemas/ForecastUpdated'
+      examples:
+        - name: updated
+          payload:
+            eventId: 2a7d9b8c-0e1f-5a2b-9c3d-5e6f7a8b9c0d
+            eventType: analytics.forecast.updated
+            aggregateId: DEMO
+            aggregateVersion: 3
+            occurredAt: '2027-01-11T06:00:12Z'
+            schemaVersion: 1
+            correlationId: 4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+            causationId: null
+            traceparent: null
+            producer: ms-analytics
+            payload:
+              modelVersion: 3
+              dataset: DEMO
+              weekStart: '2027-01-18'
+              trainedAt: '2027-01-11T06:00:12Z'
+              series: 32
+              backtestWeeks: 8
+              wape: 0.13
+              mape: 0.14
+              mapeSkippedWeeks: 0
+              intervalCoverage: 0.78
+    ShortagePredicted:
+      name: ShortagePredicted
+      title: Shortage predicted
+      summary: Next week more units will be asked for than there will be.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: analytics.shortage.predicted
+              producer:
+                const: ms-analytics
+              payload:
+                $ref: '#/components/schemas/ShortagePredicted'
+      examples:
+        - name: demo
+          payload:
+            eventId: 3b8e0c9d-1f2a-5b3c-8d4e-6f7a8b9c0d1e
+            eventType: analytics.shortage.predicted
+            aggregateId: DEMO:O_NEG:RBC:2027-01-18
+            aggregateVersion: 1
+            occurredAt: '2027-01-11T06:00:13Z'
+            schemaVersion: 1
+            correlationId: 4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f
+            causationId: null
+            traceparent: null
+            producer: ms-analytics
+            payload:
+              bloodType: O_NEG
+              component: RBC
+              weekStart: '2027-01-18'
+              forecastDemand: 14.5
+              low: 10.0
+              high: 19.0
+              availableUnits: 6
+              modelVersion: 3
+              dataset: DEMO
+              demo: true
+    Train:
+      name: Train
+      title: Train
+      summary: Run one training of the forecast models.
+      x-status: planned
+      contentType: application/json
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType:
+                const: analytics.train
+              producer:
+                const: ms-analytics
+              payload:
+                $ref: '#/components/schemas/Train'
+  schemas:
+    Envelope:
+      type: object
+      description: Yawar message envelope (YAW-DOC-07 §8.3), class ec.yawar.platform.envelope.Envelope.
+      additionalProperties: false
+      required: [eventId, eventType, aggregateId, aggregateVersion, occurredAt, schemaVersion, correlationId,
+        producer, payload]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: >-
+            Deterministic: computed from what the message says (the model version; or the blood type, component, week
+            and dataset), so a repeated publication has the same id and consumers drop it (inbox).
+        eventType:
+          type: string
+          description: Routing key of the message.
+        aggregateId:
+          type: string
+          description: >-
+            The dataset in `analytics.forecast.updated`; `<dataset>:<bloodType>:<component>:<weekStart>` in
+            `analytics.shortage.predicted`; the run id in `analytics.train`.
+        aggregateVersion:
+          type: integer
+          minimum: 0
+          description: The model version in `analytics.forecast.updated`; 1 in the others.
+        occurredAt:
+          type: string
+          format: date-time
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Payload schema version, 1 until an incompatible change.
+        correlationId:
+          type: string
+          description: The id of the training run that caused the message.
+        causationId:
+          type: [string, 'null']
+        traceparent:
+          type: [string, 'null']
+          description: W3C trace context of the producing span.
+        producer:
+          type: string
+          description: Name of the producing service; each message below fixes it.
+        payload:
+          type: object
+    Dataset:
+      type: string
+      enum: [REAL, DEMO]
+      description: REAL (what happened) or DEMO (fictitious demand).
+    BloodType:
+      type: string
+      description: ABO group and Rh factor of units and requests. Never the blood type of a person.
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    Component:
+      type: string
+      enum: [WHOLE_BLOOD, RBC, PLASMA, PLATELETS]
+    ForecastUpdated:
+      type: object
+      description: >-
+        Payload of analytics.forecast.updated. The errors are those of the backtest of the whole version, as fractions
+        (0.13 = 13 %).
+      additionalProperties: false
+      required: [modelVersion, dataset, weekStart, trainedAt, series, backtestWeeks, wape, mape, mapeSkippedWeeks,
+        intervalCoverage]
+      properties:
+        modelVersion:
+          type: integer
+          minimum: 1
+        dataset:
+          $ref: '#/components/schemas/Dataset'
+        weekStart:
+          type: string
+          format: date
+          description: Monday (America/Guayaquil) of the first forecast week.
+        trainedAt:
+          type: string
+          format: date-time
+        series:
+          type: integer
+          minimum: 0
+          description: Blood types and components with a forecast.
+        backtestWeeks:
+          type: integer
+          minimum: 0
+        wape:
+          type: [number, 'null']
+          minimum: 0
+        mape:
+          type: [number, 'null']
+          minimum: 0
+          description: Without the weeks of zero demand; null when every week was skipped.
+        mapeSkippedWeeks:
+          type: integer
+          minimum: 0
+        intervalCoverage:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+          description: Fraction of the backtest weeks inside the 80 % interval.
+    ShortagePredicted:
+      type: object
+      description: >-
+        Payload of analytics.shortage.predicted. The demand is that of the whole network (a request names no bank), so
+        there is no point. ms-campaigns creates a draft for every point; with `demo` true the draft is marked and is
+        never launched automatically.
+      additionalProperties: false
+      required: [bloodType, component, weekStart, forecastDemand, low, high, availableUnits, modelVersion, dataset, demo]
+      properties:
+        bloodType:
+          $ref: '#/components/schemas/BloodType'
+        component:
+          $ref: '#/components/schemas/Component'
+        weekStart:
+          type: string
+          format: date
+          description: Monday (America/Guayaquil) of the week the shortage is expected in.
+        forecastDemand:
+          type: number
+          minimum: 0
+          description: Units expected to be asked for that week.
+        low:
+          type: number
+          minimum: 0
+          description: Lower end of the 80 % interval.
+        high:
+          type: number
+          minimum: 0
+          description: Upper end of the 80 % interval.
+        availableUnits:
+          type: integer
+          minimum: 0
+          description: Available units that do not expire before that week; lower than `forecastDemand`.
+        modelVersion:
+          type: integer
+          minimum: 1
+        dataset:
+          $ref: '#/components/schemas/Dataset'
+        demo:
+          type: boolean
+          description: True exactly when `dataset` is DEMO.
+    Train:
+      type: object
+      description: Payload of the command analytics.train.
+      additionalProperties: false
+      required: [runId, dataset, trigger]
+      properties:
+        runId:
+          type: string
+          format: uuid
+          description: The run of `GET /api/v1/analytics/models/runs/{id}`.
+        dataset:
+          $ref: '#/components/schemas/Dataset'
+        trigger:
+          type: string
+          enum: [MANUAL, SCHEDULED]
