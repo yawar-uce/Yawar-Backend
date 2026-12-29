@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Only one replica purges at a time ({@code pg_try_advisory_xact_lock}); rows are deleted in batches so a
  * long backlog never becomes one huge statement.
  */
-public class Housekeeping {
+public class Housekeeping implements Purge {
 
     static final int BATCH = 5000;
     private static final String LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('yawar-platform-housekeeping'))";
@@ -37,6 +37,7 @@ public class Housekeeping {
     }
 
     /** @return rows deleted from outbox and inbox; 0 when another replica holds the lock */
+    @Override
     public int purge() {
         Integer deleted = transactionTemplate.execute(status -> {
             if (!Boolean.TRUE.equals(jdbc.sql(LOCK).query(Boolean.class).single())) {

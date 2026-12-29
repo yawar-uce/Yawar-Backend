@@ -3,8 +3,8 @@ package ec.yawar.platform.inbox;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** Idempotent-consumer table: one row per (eventId, consumer). */
-public class InboxStore {
+/** Idempotent-consumer table of PostgreSQL: one row per (eventId, consumer). */
+public class InboxStore implements IdempotentInbox {
 
     private static final String INSERT = """
             INSERT INTO inbox (event_id, consumer, event_type) VALUES (:eventId, :consumer, :eventType)
@@ -17,11 +17,7 @@ public class InboxStore {
         this.jdbc = jdbc;
     }
 
-    /**
-     * Records the event for this consumer inside the current transaction.
-     *
-     * @return {@code true} the first time, {@code false} for a duplicate delivery
-     */
+    @Override
     public boolean markReceived(UUID eventId, String consumer, String eventType) {
         return jdbc.sql(INSERT)
                 .param("eventId", eventId)

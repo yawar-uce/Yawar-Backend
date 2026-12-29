@@ -4,7 +4,7 @@
   pom.xml, Maven wrapper and Dockerfile (cd ms-donors && ./mvnw verify works once its dependencies are in ~/.m2).
   From the root: ./mvnw verify (everything, what CI runs) or ./mvnw -pl ms-donors -am verify (one service and the
   modules it depends on, e.g. yawar-platform).
-  Order: yawar-platform first, then platform services, then the microservices (names exactly as in Jira).
+  Order: yawar-platform and yawar-platform-mongo first, then platform services, then the microservices (names exactly as in Jira).
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -19,6 +19,7 @@
 
     <modules>
         <module>yawar-platform</module>
+        <module>yawar-platform-mongo</module>
         <module>config-server</module>
         <module>discovery-service</module>
         <module>api-gateway</module>
