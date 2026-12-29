@@ -1,0 +1,2 @@
+ec.yawar.platform.mongo.autoconfigure.MongoTransactionAutoConfiguration
+ec.yawar.platform.mongo.autoconfigure.MongoPlatformAutoConfiguration
