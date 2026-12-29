@@ -1,0 +1,1020 @@
+openapi: 3.1.0
+info:
+  title: ms-campaigns API
+  version: 0.1.0
+  description: |
+    Donation campaigns: a shortage of one blood type becomes invitations to the donors who can help, and the service
+    counts how many of them ended in an appointment and in a donation. Reached through the API Gateway
+    (`/api/v1/campaigns`); this file is the contract the web client works from.
+
+    **Roles** (Keycloak realm roles, checked at the API Gateway and again by the service):
+
+    | Operation | Roles |
+    |---|---|
+    | `GET /api/v1/campaigns`, `GET /api/v1/campaigns/{id}` | recruitment, administrator, auditor |
+    | `GET /api/v1/campaigns/templates` | recruitment, administrator, auditor |
+    | `POST /api/v1/campaigns`, `PUT /api/v1/campaigns/{id}` | recruitment, administrator |
+    | `POST /api/v1/campaigns/{id}/audience` | recruitment, administrator |
+    | `POST /api/v1/campaigns/{id}/launch`, `/cancel`, `/close` | recruitment, administrator |
+    | `GET /api/v1/campaigns/{id}/results` | recruitment, administrator, auditor |
+
+    The auditor only reads. Donors, logistics and hospitals have no access. Any other path or method answers 403.
+
+    **Life of a campaign.** `DRAFT → READY → ACTIVE → CLOSED`, and `CANCELLED` from any of the first three.
+
+    - A campaign is born DRAFT: by hand (`POST`), from a stock alert (`origin` STOCK_ALERT, for the point of the alert)
+      or from a forecast of ms-analytics (`origin` SHORTAGE_FORECAST, for every point). At that moment the service asks
+      how many donors could be invited.
+    - The number arrives seconds later and the campaign becomes READY: `audience.status` goes from PENDING to COUNTED.
+      Read the campaign again to see it; `POST /{id}/audience` asks for the number once more.
+    - `launch` makes it ACTIVE. The invitations go out in the background; the answer is 202.
+    - It becomes CLOSED by hand (`close`), when `closesAt` passes, or by itself when nobody could be invited;
+      `closeReason` says which.
+    - A transition that the status does not allow answers 409 `invalid-campaign-transition` (with `from` and `to`).
+
+    **One open campaign per blood type and point.** While one is DRAFT, READY or ACTIVE, another for the same
+    `bloodType` and `pointId` answers 409 `campaign-already-open` (with `campaignId`, the open one). "Every point"
+    (`pointId` null) is one more value, not a wildcard.
+
+    **Who is invited.** Donors of that blood type who can donate now, who accepted to receive communications, whose
+    preferred point is the one of the campaign (anyone when `pointId` is null), and who did not receive an invitation in
+    the last 30 days. The number is counted again at the launch, because a donor may have withdrawn the permission in
+    between: it can be lower than `audience.total`. This API never returns who they are.
+
+    **Without recipients.** With `audience.total` 0, `launch` answers 409 `campaign-without-recipients`. If at the launch
+    nobody is left, the campaign closes by itself with `closeReason` NO_RECIPIENTS.
+
+    **Templates.** The text of the invitation is one of the fixed templates of `GET /templates`: no free text, no blood
+    type, no clinical data. What the donor reads is exactly `subject` and `body`.
+
+    **Demo data.** A campaign with `demo` true was born from fictitious data of ms-analytics. It is never launched
+    automatically.
+
+    **Small numbers.** In the results, a total between 1 and 4 could point at one person. For the auditor it comes as
+    `{"value": null, "masked": true}`: show "menos de 5". Recruitment and administrators get the exact number.
+
+    **Optimistic concurrency.** Every answer with one campaign carries an `ETag` with the form `"<version>"` (the member
+    `version`). `PUT`, `launch`, `cancel` and `close` must send it back in `If-Match`: without the header 428
+    `if-match-required`; with another version, or a value that is not exactly `"<digits>"`, 412 `stale-campaign`. The
+    version also changes when the number of donors arrives. On 412 read the campaign again and repeat. A second click on
+    `launch` therefore answers 412, and nothing is sent twice.
+
+    **Idempotency.** `POST /api/v1/campaigns` requires `Idempotency-Key`. A repeat with the same key and body returns the
+    stored campaign (201 again) and creates nothing; the same key with another body answers 422
+    `idempotency-key-reused`.
+
+    **Errors** are `application/problem+json` (RFC 7807). `type` is `https://yawar.ec/problems/<code>`: the last path
+    segment is the stable code to switch on. `title` and `detail` are fixed user-facing Spanish texts that can be shown
+    as they are. Codes of this service: `invalid-request` (400, with `fields`), `idempotency-key-required` and
+    `idempotency-key-invalid` (400); `campaign-not-found` (404); `campaign-already-open` (409, with `campaignId`),
+    `invalid-campaign-transition` (409, with `from` and `to`), `campaign-without-recipients` (409) and
+    `concurrent-change` (409, repeat the request); `stale-campaign` (412); `idempotency-key-reused` (422);
+    `if-match-required` (428) and `campaigns-unavailable` (503, with `Retry-After`: the database does not answer). Any
+    operation can also answer 404 `not-found` (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and
+    500 `internal-error`.
+
+    Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
+    decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
+    unavailable, 504 when the call was cut). After a 504 the outcome of a write is unknown: repeat a create with the
+    same `Idempotency-Key`; for the others read the campaign again first.
+
+    **Privacy.** No answer of this API holds a donor: only totals.
+servers:
+  - url: http://localhost:8000
+    description: API Gateway (local; every environment uses its own host)
+security:
+  - keycloak: []
+tags:
+  - name: Campaigns
+    description: Campaigns and their life
+  - name: Templates
+    description: Fixed texts of the invitations
+  - name: Results
+    description: What a campaign achieved
+paths:
+  /api/v1/campaigns:
+    get:
+      tags: [Campaigns]
+      operationId: listCampaigns
+      summary: Campaigns
+      description: >-
+        Roles: recruitment, administrator, auditor. The newest first (then by id). Filters combine with AND.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only this status
+          schema:
+            $ref: "#/components/schemas/CampaignStatus"
+        - name: bloodType
+          in: query
+          required: false
+          description: Only this blood type
+          schema:
+            $ref: "#/components/schemas/BloodType"
+        - name: pointId
+          in: query
+          required: false
+          description: Only the campaigns of this donation point. Campaigns for every point are not included
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+      responses:
+        "200":
+          description: One page of campaigns
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignPage"
+              example:
+                items:
+                  - id: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+                    status: READY
+                    origin: STOCK_ALERT
+                    demo: false
+                    bloodType: O_NEG
+                    pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+                    templateId: URGENT_NEED
+                    templateVersion: 1
+                    audience:
+                      status: COUNTED
+                      total: 42
+                      countedAt: "2027-01-11T14:00:03Z"
+                    createdAt: "2027-01-11T14:00:00Z"
+                    launchedAt: null
+                    closesAt: null
+                    closedAt: null
+                    closeReason: null
+                    cancelledAt: null
+                    version: 2
+                page: 0
+                size: 20
+                totalItems: 1
+                totalPages: 1
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      tags: [Campaigns]
+      operationId: createCampaign
+      summary: Create a campaign by hand
+      description: >-
+        Roles: recruitment, administrator. It is born DRAFT with `origin` MANUAL and the service asks for the number of
+        donors at once. `Idempotency-Key` is required.
+      parameters:
+        - $ref: "#/components/parameters/idempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCampaign"
+            example:
+              bloodType: O_NEG
+              pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+              templateId: URGENT_NEED
+      responses:
+        "201":
+          description: The campaign, DRAFT
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Location:
+              description: Path of the campaign
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+              example:
+                id: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+                status: DRAFT
+                origin: MANUAL
+                demo: false
+                bloodType: O_NEG
+                pointId: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d
+                templateId: URGENT_NEED
+                templateVersion: 1
+                audience:
+                  status: PENDING
+                  total: null
+                  countedAt: null
+                createdAt: "2027-01-11T14:00:00Z"
+                launchedAt: null
+                closesAt: null
+                closedAt: null
+                closeReason: null
+                cancelledAt: null
+                version: 1
+        "400":
+          description: >-
+            `idempotency-key-required` (header missing or blank), `idempotency-key-invalid` or `invalid-request` (`fields`
+            names the member; an unknown `templateId` is one of them)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: Revisa los datos enviados.
+                instance: /api/v1/campaigns
+                fields: [templateId]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/AlreadyOpen"
+        "422":
+          description: "`idempotency-key-reused`: the key was already used with another body"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/templates:
+    get:
+      tags: [Templates]
+      operationId: listTemplates
+      summary: The fixed texts of the invitations
+      description: >-
+        Roles: recruitment, administrator, auditor. The current version of each template, sorted by `id`. `subject` and
+        `body` are exactly what the donor receives; ms-notifications adds below them the link to book and the way to stop
+        receiving invitations.
+      responses:
+        "200":
+          description: The templates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateList"
+              example:
+                items:
+                  - id: URGENT_NEED
+                    version: 1
+                    name: Necesidad urgente
+                    subject: Tu donación puede ayudar esta semana
+                    body: >-
+                      Hola. En este momento necesitamos más donantes de sangre. Si puedes donar, reserva tu cita en el
+                      punto de donación que prefieras. Gracias por ser parte de Yawar.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/campaigns/{id}:
+    get:
+      tags: [Campaigns]
+      operationId: getCampaign
+      summary: One campaign
+      description: "Roles: recruitment, administrator, auditor."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The campaign
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+              example:
+                id: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+                status: CLOSED
+                origin: SHORTAGE_FORECAST
+                demo: false
+                bloodType: A_POS
+                pointId: null
+                templateId: URGENT_NEED
+                templateVersion: 1
+                audience:
+                  status: COUNTED
+                  total: 120
+                  countedAt: "2027-01-11T14:00:03Z"
+                createdAt: "2027-01-11T14:00:00Z"
+                launchedAt: "2027-01-11T15:00:00Z"
+                closesAt: "2027-01-25T15:00:00Z"
+                closedAt: "2027-01-25T15:00:10Z"
+                closeReason: EXPIRED
+                cancelledAt: null
+                version: 5
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [Campaigns]
+      operationId: updateCampaign
+      summary: Change a campaign that was not launched
+      description: >-
+        Roles: recruitment, administrator. Only while DRAFT or READY; later 409 `invalid-campaign-transition`. The three
+        members are sent always. When `bloodType` or `pointId` change, the number of donors is asked again and the
+        campaign is DRAFT until it arrives.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/ifMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCampaign"
+            example:
+              bloodType: O_NEG
+              pointId: null
+              templateId: URGENT_NEED
+      responses:
+        "200":
+          description: The campaign after the change
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            `invalid-campaign-transition` (it was launched, closed or cancelled) or `campaign-already-open` (another one
+            has that blood type and point)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/campaign-already-open
+                title: Ya hay una campaña abierta
+                status: 409
+                detail: Ya existe una campaña abierta para ese tipo de sangre y ese punto.
+                instance: /api/v1/campaigns/3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+                campaignId: 7b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+        "412":
+          $ref: "#/components/responses/Stale"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/{id}/audience:
+    post:
+      tags: [Campaigns]
+      operationId: countAudience
+      summary: Ask again how many donors could be invited
+      description: >-
+        Roles: recruitment, administrator. Only while DRAFT or READY. The answer is 202 with the campaign as it is now
+        (`audience.status` PENDING); the number arrives seconds later: read the campaign again. Asking while a count is
+        pending changes nothing. No body.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "202":
+          description: The count was requested
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/{id}/launch:
+    post:
+      tags: [Campaigns]
+      operationId: launchCampaign
+      summary: Launch a campaign
+      description: >-
+        Roles: recruitment, administrator. READY → ACTIVE. The invitations go out in the background, so the answer is 202;
+        `closesAt` says when the campaign closes by itself (14 days later by default). Follow the progress in the
+        results. No body.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "202":
+          description: The campaign, ACTIVE
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >-
+            `invalid-campaign-transition` (it is not READY) or `campaign-without-recipients` (the count was 0: nobody can
+            be invited now)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/campaign-without-recipients
+                title: Campaña sin destinatarios
+                status: 409
+                detail: Por ahora no hay donantes a quienes invitar con esta campaña.
+                instance: /api/v1/campaigns/3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f/launch
+        "412":
+          $ref: "#/components/responses/Stale"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/{id}/cancel:
+    post:
+      tags: [Campaigns]
+      operationId: cancelCampaign
+      summary: Cancel a campaign
+      description: >-
+        Roles: recruitment, administrator. From DRAFT, READY or ACTIVE. Cancelling an ACTIVE one stops the invitations
+        that have not gone out yet; those already sent stay sent. No body.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "200":
+          description: The campaign, CANCELLED
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "412":
+          $ref: "#/components/responses/Stale"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/{id}/close:
+    post:
+      tags: [Campaigns]
+      operationId: closeCampaign
+      summary: Close a campaign
+      description: >-
+        Roles: recruitment, administrator. ACTIVE → CLOSED with `closeReason` MANUAL. Appointments booked from then on
+        are not counted; the donation of an appointment already counted still is. No body.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/ifMatch"
+      responses:
+        "200":
+          description: The campaign, CLOSED
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Campaign"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InvalidTransition"
+        "412":
+          $ref: "#/components/responses/Stale"
+        "428":
+          $ref: "#/components/responses/IfMatchRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/campaigns/{id}/results:
+    get:
+      tags: [Results]
+      operationId: getCampaignResults
+      summary: What a campaign achieved
+      description: >-
+        Roles: recruitment, administrator, auditor. Totals only, never a donor. Before the launch every total is 0. For
+        the auditor a total between 1 and 4 is masked.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The totals as they are now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CampaignResults"
+              example:
+                campaignId: 3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+                status: ACTIVE
+                recipients:
+                  value: 118
+                  masked: false
+                pending:
+                  value: 10
+                  masked: false
+                invited:
+                  value: 100
+                  masked: false
+                notSent:
+                  value: 8
+                  masked: false
+                appointments:
+                  value: 12
+                  masked: false
+                donations:
+                  value: null
+                  masked: true
+                updatedAt: "2027-01-12T09:30:00Z"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak access token (Authorization Code + PKCE), audience yawar-api
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      description: Id of the campaign
+      schema:
+        type: string
+        format: uuid
+    ifMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        ETag of the version being changed, exactly as received, e.g. `"3"`. Missing: 428 `if-match-required`. Not the
+        current version: 412
+      schema:
+        type: string
+      example: '"3"'
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Client-chosen key (8 to 64 characters of letters, digits and `. _ : -`; a UUID is fine), the same for every
+        retry of one request
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+        pattern: "^[A-Za-z0-9._:-]{8,64}$"
+    page:
+      name: page
+      in: query
+      required: false
+      description: Page number, from 0
+      schema:
+        type: integer
+        format: int32
+        default: 0
+        minimum: 0
+        maximum: 10000
+    size:
+      name: size
+      in: query
+      required: false
+      description: Items per page, 1 to 50
+      schema:
+        type: integer
+        format: int32
+        default: 20
+        minimum: 1
+        maximum: 50
+  headers:
+    ETag:
+      description: Version of the campaign in the strong form `"<version>"`; send it back in `If-Match`
+      schema:
+        type: string
+      example: '"4"'
+    RetryAfter:
+      description: Seconds to wait
+      schema:
+        type: integer
+  responses:
+    InvalidRequest:
+      description: "`invalid-request`: a parameter, a member or the id is malformed or out of range; `fields` names it"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-request
+            title: Datos no válidos
+            status: 400
+            detail: Revisa los datos enviados.
+            instance: /api/v1/campaigns
+            fields: [size]
+    Unauthorized:
+      description: >-
+        Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
+        itself answers an empty body.
+    Forbidden:
+      description: >-
+        The token has none of the roles of the operation. Through the API Gateway the body is the one of the gateway;
+        the service itself answers an empty body.
+    NotFound:
+      description: "`campaign-not-found`: no campaign has that id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/campaign-not-found
+            title: Campaña no encontrada
+            status: 404
+            detail: No encontramos esa campaña.
+            instance: /api/v1/campaigns/3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f
+    AlreadyOpen:
+      description: >-
+        `campaign-already-open`: a DRAFT, READY or ACTIVE campaign already has that blood type and point; `campaignId`
+        is that one
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/campaign-already-open
+            title: Ya hay una campaña abierta
+            status: 409
+            detail: Ya existe una campaña abierta para ese tipo de sangre y ese punto.
+            instance: /api/v1/campaigns
+            campaignId: 7b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    InvalidTransition:
+      description: "`invalid-campaign-transition`: the status of the campaign does not allow it; `from` and `to` say which"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/invalid-campaign-transition
+            title: Cambio de estado no permitido
+            status: 409
+            detail: La campaña no puede pasar de CLOSED a CANCELLED.
+            instance: /api/v1/campaigns/3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f/cancel
+            from: CLOSED
+            to: CANCELLED
+    Stale:
+      description: "`stale-campaign`: `If-Match` is not the current version; read the campaign again and repeat"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/stale-campaign
+            title: La campaña cambió
+            status: 412
+            detail: La campaña cambió mientras la veías. Vuelve a cargarla e intenta de nuevo.
+            instance: /api/v1/campaigns/3f6c1d2e-8a4b-4c5d-9e6f-0a1b2c3d4e5f/launch
+    IfMatchRequired:
+      description: "`if-match-required`: the `If-Match` header is missing"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: "`campaigns-unavailable`: the database does not answer; repeat after `Retry-After` seconds"
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: https://yawar.ec/problems/campaigns-unavailable
+            title: Servicio no disponible
+            status: 503
+            detail: No pudimos consultar las campañas. Intenta de nuevo en unos segundos.
+            instance: /api/v1/campaigns
+  schemas:
+    BloodType:
+      type: string
+      description: ABO group and Rh factor the campaign asks for. Never the blood type of a person
+      enum: [O_NEG, O_POS, A_NEG, A_POS, B_NEG, B_POS, AB_NEG, AB_POS]
+    CampaignStatus:
+      type: string
+      description: >-
+        DRAFT (waiting for the number of donors), READY (it can be launched), ACTIVE (launched), CLOSED or CANCELLED
+      enum: [DRAFT, READY, ACTIVE, CLOSED, CANCELLED]
+    CampaignOrigin:
+      type: string
+      description: >-
+        MANUAL (created by staff), STOCK_ALERT (the stock of a point fell below its minimum) or SHORTAGE_FORECAST
+        (ms-analytics expects more demand than stock next week). New values may be added
+      enum: [MANUAL, STOCK_ALERT, SHORTAGE_FORECAST]
+    AudienceStatus:
+      type: string
+      description: PENDING (the number was asked and has not arrived) or COUNTED
+      enum: [PENDING, COUNTED]
+    Audience:
+      type: object
+      description: How many donors could be invited, as of `countedAt`. Never who
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/AudienceStatus"
+        total:
+          type: [integer, "null"]
+          format: int32
+          minimum: 0
+          description: Donors who could be invited; null while PENDING and no number is known yet
+        countedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When `total` was counted
+    Campaign:
+      type: object
+      description: One campaign
+      required: [id, status, origin, demo, bloodType, templateId, templateVersion, audience, createdAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/CampaignStatus"
+        origin:
+          $ref: "#/components/schemas/CampaignOrigin"
+        demo:
+          type: boolean
+          description: Born from fictitious data; it is never launched automatically
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        pointId:
+          type: [string, "null"]
+          format: uuid
+          description: Donation point (id of ms-appointments); null means every point
+        templateId:
+          type: string
+          description: Id of the template, one of `GET /templates`
+        templateVersion:
+          type: integer
+          format: int32
+          description: Version of the template; fixed at the launch
+        audience:
+          $ref: "#/components/schemas/Audience"
+        createdAt:
+          type: string
+          format: date-time
+        launchedAt:
+          type: [string, "null"]
+          format: date-time
+        closesAt:
+          type: [string, "null"]
+          format: date-time
+          description: When an ACTIVE campaign closes by itself; null before the launch
+        closedAt:
+          type: [string, "null"]
+          format: date-time
+        closeReason:
+          type: [string, "null"]
+          description: >-
+            Why it is CLOSED: MANUAL (staff closed it), EXPIRED (`closesAt` passed) or NO_RECIPIENTS (at the launch
+            nobody could be invited). Null in any other status. New values may be added
+          enum: [MANUAL, EXPIRED, NO_RECIPIENTS, null]
+        cancelledAt:
+          type: [string, "null"]
+          format: date-time
+        version:
+          type: integer
+          format: int64
+          description: Version; the ETag is "<version>"
+    CampaignPage:
+      type: object
+      description: One page of campaigns
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Campaign"
+        page:
+          type: integer
+          format: int32
+          description: Page number, from 0
+        size:
+          type: integer
+          format: int32
+          description: Requested page size
+        totalItems:
+          type: integer
+          format: int64
+          description: Campaigns that match the filters
+        totalPages:
+          type: integer
+          format: int32
+    CreateCampaign:
+      type: object
+      required: [bloodType, templateId]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        pointId:
+          type: [string, "null"]
+          format: uuid
+          description: Donation point; null or absent means every point
+        templateId:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: One of `GET /templates`
+    UpdateCampaign:
+      type: object
+      required: [bloodType, templateId]
+      properties:
+        bloodType:
+          $ref: "#/components/schemas/BloodType"
+        pointId:
+          type: [string, "null"]
+          format: uuid
+          description: Donation point; null or absent means every point
+        templateId:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: One of `GET /templates`
+    Template:
+      type: object
+      description: A fixed text. `subject` and `body` are exactly what the donor receives
+      required: [id, version, name, subject, body]
+      properties:
+        id:
+          type: string
+          description: Stable id, e.g. `URGENT_NEED`
+        version:
+          type: integer
+          format: int32
+          description: Grows when the text changes; a launched campaign keeps the version it was launched with
+        name:
+          type: string
+          description: Name for the staff who choose it (Spanish)
+        subject:
+          type: string
+          description: Title of the message (Spanish)
+        body:
+          type: string
+          description: Text of the message (Spanish), without markup
+    TemplateList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Template"
+    Total:
+      type: object
+      description: >-
+        A number of people. `masked` true: it is between 1 and 4 and is not given, because so small a number could point
+        at one person; show "menos de 5"
+      required: [value, masked]
+      properties:
+        value:
+          type: [integer, "null"]
+          format: int32
+          minimum: 0
+          description: The number; null when masked
+        masked:
+          type: boolean
+    CampaignResults:
+      type: object
+      description: >-
+        Totals of one campaign. `recipients` = `pending` + `invited` + `notSent`
+      required: [campaignId, status, recipients, pending, invited, notSent, appointments, donations, updatedAt]
+      properties:
+        campaignId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/CampaignStatus"
+        recipients:
+          $ref: "#/components/schemas/Total"
+          description: Donors found at the launch who had no invitation in the last 30 days
+        pending:
+          $ref: "#/components/schemas/Total"
+          description: Invitations whose outcome is not known yet
+        invited:
+          $ref: "#/components/schemas/Total"
+          description: Invitations that went out by Telegram or email
+        notSent:
+          $ref: "#/components/schemas/Total"
+          description: >-
+            Invitations that did not go out: the delivery failed, the donor withdrew the permission or chose not to
+            receive invitations, or the campaign was cancelled first
+        appointments:
+          $ref: "#/components/schemas/Total"
+          description: >-
+            Invited donors with an appointment booked between their invitation and the end of the campaign; a
+            rescheduled one counts once and a cancelled one does not count
+        donations:
+          $ref: "#/components/schemas/Total"
+          description: Donations of those appointments, also when the donation came after the end
+        updatedAt:
+          type: string
+          format: date-time
+          description: When these totals were read
+    Problem:
+      type: object
+      description: >-
+        RFC 7807 problem details. `type` ends with the stable error code; `title` and `detail` are user-facing
+        Spanish text.
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: URI whose last segment is the error code, e.g. `stale-campaign`
+          examples: ["https://yawar.ec/problems/stale-campaign"]
+        title:
+          type: string
+          description: Short title (Spanish)
+        status:
+          type: integer
+          format: int32
+          description: HTTP status code
+        detail:
+          type: string
+          description: Explanation of this occurrence (Spanish)
+        instance:
+          type: string
+          description: Path of the request
+        fields:
+          type: array
+          description: "`invalid-request` only: names of the invalid fields or parameters, sorted"
+          items:
+            type: string
+        campaignId:
+          type: string
+          format: uuid
+          description: "`campaign-already-open` only: the campaign that is open"
+        from:
+          type: string
+          description: "`invalid-campaign-transition` only: the current status"
+        to:
+          type: string
+          description: "`invalid-campaign-transition` only: the status that was asked for"
