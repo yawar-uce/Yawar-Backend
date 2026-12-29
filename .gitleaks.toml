@@ -1,4 +1,4 @@
-# gitleaks configuration (secret scan of CI, job "lint and security"): the default rules, plus one allowlist.
+# gitleaks configuration (secret scan of CI, job "lint and security"): the default rules, plus two allowlists.
 [extend]
 useDefault = true
 
@@ -8,4 +8,12 @@ useDefault = true
 description = "Idempotency-Key placeholder of the integration tests"
 condition = "AND"
 regexes = ['''^key-12345678$''']
+paths = ['''^ms-[a-z-]+/src/test/''']
+
+# Two unit tests of ms-campaigns sign with the made-up key "a-secret-of-the-tests-0123456789abcdef". It is not a secret
+# either, and the same rule takes it for one. Allowed only as that exact value and only under the tests.
+[[allowlists]]
+description = "Made-up signing key of the unit tests of ms-campaigns"
+condition = "AND"
+regexes = ['''^a-secret-of-the-tests-0123456789abcdef$''']
 paths = ['''^ms-[a-z-]+/src/test/''']
