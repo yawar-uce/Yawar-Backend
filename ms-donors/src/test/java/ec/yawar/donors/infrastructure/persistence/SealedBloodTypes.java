@@ -18,6 +18,16 @@ public final class SealedBloodTypes {
         return context.getBean(BloodTypeCipher.class).encrypt(new DonorId(donor), type);
     }
 
+    /** Whether the key of the service reads a stored value, as the start-up check of the key does. */
+    public static boolean readable(ApplicationContext context, UUID donor, byte[] stored, String storedKeyId) {
+        try {
+            context.getBean(BloodTypeCipher.class).decrypt(new DonorId(donor), stored, storedKeyId);
+            return true;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     public static String keyId(ApplicationContext context) {
         return context.getBean(BloodTypeCipher.class).keyId();
     }
