@@ -25,10 +25,40 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `CAMPAIGNS_DB_HOST`, `CAMPAIGNS_DB_PORT`, `CAMPAIGNS_DB_NAME`, `CAMPAIGNS_DB_USER` | `localhost`, `27017`, `campaigns_db`, `campaigns_app` | parts of the connection string |
 | `CAMPAIGNS_DB_PASSWORD` | none: required | password of the account; letters, digits and `- . _ ~` only (it goes inside the string) |
 | `CAMPAIGNS_DB_OPTIONS` | `directConnection=true`, timeouts of 2 s and 5 s, 20 connections | options of the connection string |
+| `CAMPAIGNS_AUTO_LAUNCH` | `false` | launch an automatic campaign alone when its number of donors arrives (see below) |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
 `yawar-config` has no file for this service: its values are here, and `application*.yml` of that repository still
 applies.
+
+## Campaigns
+
+A campaign goes `DRAFT → READY → ACTIVE → CLOSED`, or to `CANCELLED` from any of the first three; any other change
+answers 409 `invalid-campaign-transition`. The API is in `docs/openapi/ms-campaigns.yaml` and the messages in
+`docs/asyncapi/ms-campaigns.yaml`.
+
+- **One open campaign per blood type and point.** A partial unique index (`uq_campaign_open`) holds it, not a read:
+  of two simultaneous creations one wins and the other answers 409 `campaign-already-open`.
+- **The number of donors** is asked from ms-donors with the command `donors.resolve-audience` when a draft is born,
+  when its blood type or point change and on `POST /{id}/audience`. Its answer (queue `campaigns.commands`) makes the
+  draft `READY`. This service never sees who the donors are at that step, only how many.
+- **Drafts born from alerts** (queue `campaigns.alerts`): `inventory.stock.critical` creates one for that blood type
+  and bank, `analytics.shortage.predicted` one for that blood type and every point. Nothing is created while a
+  campaign is open for the same blood type and point, nor until `auto-draft-wait` (7 days) after the last one ended.
+- **Nothing is launched alone** unless `yawar.campaigns.auto-launch` is true. Then a draft born from an alert is
+  launched when its number arrives, if it has from 1 to `auto-launch-max` donors (200). A draft born from fictitious
+  data (`demo`) is never launched alone, and one made by hand is launched by hand.
+- **The texts are fixed templates** in Spanish, versioned in the code (`CampaignTemplates`): no free text, no blood
+  type of a person, no promise and no pressure. A test reads every template against a list of words.
+- **A campaign ends** by hand (`MANUAL`), when its last day passes (`EXPIRED`; a job closes them every
+  `expiry-cron`, 5 minutes) or because nobody was left to invite (`NO_RECIPIENTS`); `closeReason` says which.
+
+| Setting (`yawar.campaigns.*`) | Default | Meaning |
+|---|---|---|
+| `auto-launch` | `false` | launch a draft born from an alert when its number arrives |
+| `auto-launch-max` | `200` | the most donors a campaign may have to be launched alone |
+| `auto-draft-wait` | `P7D` | wait after a campaign ended before an alert creates the next draft for that blood type and point |
+| `expiry-cron` | `0 */5 * * * *` | when the expired campaigns are closed; `-` turns it off |
 
 ## Local
 
