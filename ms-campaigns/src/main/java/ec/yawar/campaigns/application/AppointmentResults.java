@@ -75,10 +75,10 @@ public class AppointmentResults {
         }
     }
 
-    private Attribution attribute(String donorKey, Instant bookedAt) {
-        return invitations.latest(donorKey, bookedAt)
+    private Attribution attribute(String donorKey, Instant booked) {
+        return invitations.latest(donorKey, booked)
                 .filter(invitation -> campaigns.find(invitation.campaignId())
-                        .filter(campaign -> !endedBefore(campaign, bookedAt)).isPresent())
+                        .filter(campaign -> !endedBefore(campaign, booked)).isPresent())
                 .map(invitation -> new Attribution(invitation.id(), invitation.campaignId())).orElse(null);
     }
 

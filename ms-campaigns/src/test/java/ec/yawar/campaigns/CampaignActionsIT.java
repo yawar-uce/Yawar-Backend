@@ -83,7 +83,7 @@ class CampaignActionsIT extends AbstractCampaignsIT {
         // Absent: the duration does not change.
         assertThat(campaign.path("durationDays").asInt()).isEqualTo(14);
         assertThat(campaign.path("audience")).isEqualTo(JSON.readTree(
-                "{\"status\": \"PENDING\", \"total\": null, \"countedAt\": null}"));
+                "{\"status\": \"PENDING\", \"total\": null, \"masked\": false, \"countedAt\": null}"));
         Campaign stored = store.find(ready.id()).orElseThrow();
         assertThat(outbox("donors.resolve-audience")).singleElement().isEqualTo(JSON.readTree("""
                 {"audienceId": "%s", "mode": "COUNT", "bloodType": "A_POS", "pointId": null}

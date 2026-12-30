@@ -21,14 +21,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * {@code GET /api/v1/campaigns/{id}/results} (YAW-411): totals only, never a donor. Recruitment and administrators get
- * the numbers; the auditor, and whoever reads {@code campaigns.campaign.closed}, gets no number between 1 and 4.
+ * {@code GET /api/v1/campaigns/{id}/results} (YAW-411): totals only, never a donor. Recruitment gets the numbers; the
+ * auditor, the administrator and whoever reads {@code campaigns.campaign.closed} get no number between 1 and 4.
  */
 class CampaignResultsIT extends ResultTests {
 
@@ -38,13 +37,12 @@ class CampaignResultsIT extends ResultTests {
 
     @Autowired CampaignService campaigns;
 
-    @ParameterizedTest
-    @ValueSource(strings = {"recruitment", "administrator"})
-    void whoRunsTheCampaignsGetsTheNumbers(String role) throws Exception {
+    @Test
+    void recruitmentGetsTheNumbers() throws Exception {
         Campaign campaign = nineRecipientsSixInvitedThreeAppointmentsOneDonation();
         moveClockTo(NOW.plus(Duration.ofHours(3)));
 
-        JsonNode results = results(campaign.id(), role);
+        JsonNode results = results(campaign.id(), "recruitment");
 
         assertThat(results.propertyNames()).containsExactlyInAnyOrderElementsOf(MEMBERS);
         assertThat(results.path("campaignId").asString()).isEqualTo(campaign.id().toString());
@@ -58,11 +56,13 @@ class CampaignResultsIT extends ResultTests {
         assertTotal(results, "donations", 1);
     }
 
-    @Test
-    void theAuditorGetsNoNumberBetweenOneAndFour() throws Exception {
+    /** Both read the donors in the ledger of ms-traceability: a number that small would tell them who came. */
+    @ParameterizedTest
+    @ValueSource(strings = {"auditor", "administrator"})
+    void whoReadsTheLedgerGetsNoNumberBetweenOneAndFour(String role) throws Exception {
         Campaign campaign = nineRecipientsSixInvitedThreeAppointmentsOneDonation();
 
-        JsonNode results = results(campaign.id(), "auditor");
+        JsonNode results = results(campaign.id(), role);
 
         assertThat(results.propertyNames()).containsExactlyInAnyOrderElementsOf(MEMBERS);
         assertTotal(results, "recipients", 9);
@@ -89,17 +89,21 @@ class CampaignResultsIT extends ResultTests {
         assertTotal(results, "donations", 0);
     }
 
-    /** One person with both roles runs campaigns too: the numbers are theirs. */
-    @Test
-    void anAuditorWhoAlsoRunsCampaignsGetsTheNumbers() throws Exception {
+    /** With several roles the strictest rule wins: recruitment does not undo what the other role must not learn. */
+    @ParameterizedTest
+    @ValueSource(strings = {"recruitment,administrator", "recruitment,auditor", "administrator,auditor",
+            "recruitment,administrator,auditor"})
+    void withSeveralRolesTheStrictestRuleWins(String roles) throws Exception {
         Campaign campaign = nineRecipientsSixInvitedThreeAppointmentsOneDonation();
 
         MockHttpServletResponse response = send(get("/api/v1/campaigns/" + campaign.id() + "/results")
-                .with(role("auditor").authorities(new SimpleGrantedAuthority("ROLE_auditor"),
-                        new SimpleGrantedAuthority("ROLE_administrator"))));
+                .with(roles(roles.split(","))));
 
         assertThat(response.getStatus()).isEqualTo(200);
-        assertTotal(JSON.readTree(response.getContentAsString()), "donations", 1);
+        JsonNode results = JSON.readTree(response.getContentAsString());
+        assertTotal(results, "recipients", 9);
+        assertMasked(results, "appointments");
+        assertMasked(results, "donations");
     }
 
     @Test

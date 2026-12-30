@@ -34,7 +34,8 @@ the key cannot go back to a person, and cannot test a known `donorId` either. Th
 `notifications.send-invitation`, which names the invitation and the donor and nothing of the campaign, in a conversation
 of its own: a new `correlationId` and no `causationId`. ms-notifications never learns the campaign; its answer names the
 invitation and never the donor, and an invitation publishes no event. The events of a campaign carry its blood type and
-no donor. With the whole ledger nobody joins the two (`CampaignLedgerJoinIT`). The key cannot be rotated without
+no donor. With the whole ledger nobody joins the two by an id (`CampaignLedgerJoinIT`); the join by the instant of a
+booking that the first version allowed is closed by ADR-059. The key cannot be rotated without
 losing the 30 days of memory; it is kept by the secrets script like the key of the blood type.
 
 Totals from 1 to 4 are shown as "a few" to who is not staff of recruitment, and always in `campaigns.campaign.closed`.

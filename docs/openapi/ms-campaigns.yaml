@@ -51,8 +51,11 @@ info:
     **Demo data.** A campaign with `demo` true was born from fictitious data of ms-analytics. It is never launched
     automatically.
 
-    **Small numbers.** In the results, a total between 1 and 4 could point at one person. For the auditor it comes as
-    `{"value": null, "masked": true}`: show "menos de 5". Recruitment and administrators get the exact number.
+    **Small numbers.** A total between 1 and 4 could point at one person. The auditor and the administrator read the
+    donors in the ledger of ms-traceability, so for them it is not given: in the results it comes as
+    `{"value": null, "masked": true}`, and in `audience` as `"total": null, "masked": true`, in every answer with a
+    campaign. Show "menos de 5". Only recruitment gets the exact number, and a caller with several roles gets what the
+    strictest of them gets.
 
     **Optimistic concurrency.** Every answer with one campaign carries an `ETag` with the form `"<version>"` (the member
     `version`). `PUT`, `launch`, `cancel` and `close` must send it back in `If-Match`: without the header 428
@@ -144,6 +147,7 @@ paths:
                     audience:
                       status: COUNTED
                       total: 42
+                      masked: false
                       countedAt: "2027-01-11T14:00:03Z"
                     createdAt: "2027-01-11T14:00:00Z"
                     launchedAt: null
@@ -212,6 +216,7 @@ paths:
                 audience:
                   status: PENDING
                   total: null
+                  masked: false
                   countedAt: null
                 createdAt: "2027-01-11T14:00:00Z"
                 launchedAt: null
@@ -310,6 +315,7 @@ paths:
                 audience:
                   status: COUNTED
                   total: 120
+                  masked: false
                   countedAt: "2027-01-11T14:00:03Z"
                 createdAt: "2027-01-11T14:00:00Z"
                 launchedAt: "2027-01-11T15:00:00Z"
@@ -552,7 +558,7 @@ paths:
       summary: What a campaign achieved
       description: >-
         Roles: recruitment, administrator, auditor. Totals only, never a donor. Before the launch every total is 0. For
-        the auditor a total between 1 and 4 is masked.
+        the auditor and the administrator a total between 1 and 4 is masked.
       parameters:
         - $ref: "#/components/parameters/id"
       responses:
@@ -783,7 +789,7 @@ components:
     Audience:
       type: object
       description: How many donors could be invited, as of `countedAt`. Never who
-      required: [status]
+      required: [status, masked]
       properties:
         status:
           $ref: "#/components/schemas/AudienceStatus"
@@ -791,7 +797,13 @@ components:
           type: [integer, "null"]
           format: int32
           minimum: 0
-          description: Donors who could be invited; null while PENDING and no number is known yet
+          description: >-
+            Donors who could be invited; null while PENDING and no number is known yet, and null when `masked`
+        masked:
+          type: boolean
+          description: >-
+            True when the number is between 1 and 4 and is not given to this caller (the auditor and the
+            administrator): show "menos de 5". It is more than 0, so the campaign can be launched
         countedAt:
           type: [string, "null"]
           format: date-time
