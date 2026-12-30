@@ -28,6 +28,7 @@ import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.index.PartialIndexFilter;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -67,6 +68,7 @@ public class MongoCampaignStore implements CampaignStore, InitializingBean {
                 .named("ix_campaign_expiry").partial(PartialIndexFilter.of(where("status").is("ACTIVE"))));
         indexes.createIndex(new Index().on("bloodType", Sort.Direction.ASC).on("pointKey", Sort.Direction.ASC)
                 .on("endedAt", Sort.Direction.DESC).named("ix_campaign_ended").sparse());
+        indexes.createIndex(new Index().on("endedAt", Sort.Direction.ASC).named("ix_campaign_ended_at").sparse());
     }
 
     @Override
@@ -141,6 +143,22 @@ public class MongoCampaignStore implements CampaignStore, InitializingBean {
         Query expired = query(where("status").is(CampaignStatus.ACTIVE.name()).and("closesAt").lte(Date.from(now)))
                 .with(Sort.by(Sort.Order.asc("closesAt"), Sort.Order.asc("_id"))).limit(limit);
         return mongo.find(expired, Document.class, COLLECTION).stream().map(MongoCampaignStore::campaign).toList();
+    }
+
+    @Override
+    public List<UUID> endedWithContacts(Instant notAfter, int limit) {
+        Query old = query(where("endedAt").lte(Date.from(notAfter)).and("contactsErasedAt").exists(false))
+                .with(Sort.by(Sort.Order.asc("endedAt"), Sort.Order.asc("_id"))).limit(limit);
+        old.fields().include("_id");
+        return mongo.find(old, Document.class, COLLECTION).stream()
+                .map(found -> UUID.fromString(found.getString("_id"))).toList();
+    }
+
+    /** A campaign that ended is not replaced again, so the note stays. */
+    @Override
+    public void contactsErased(UUID id, Instant at) {
+        mongo.updateFirst(query(where("_id").is(id.toString())),
+                new Update().set("contactsErasedAt", Date.from(at)), COLLECTION);
     }
 
     @Override

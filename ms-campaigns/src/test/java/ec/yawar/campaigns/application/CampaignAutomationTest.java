@@ -422,5 +422,15 @@ class CampaignAutomationTest {
         public List<Campaign> cancelledAfterLaunch(Instant since, int limit) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public List<UUID> endedWithContacts(Instant notAfter, int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void contactsErased(UUID id, Instant at) {
+            throw new UnsupportedOperationException();
+        }
     }
 }

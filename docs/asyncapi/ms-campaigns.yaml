@@ -408,7 +408,7 @@ components:
       name: CampaignClosed
       title: Campaign closed
       summary: A campaign is CLOSED, with its totals at that moment.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -584,7 +584,7 @@ components:
       name: InvitationOutcome
       title: Invitation outcome
       summary: How one invitation ended. No donor.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -745,6 +745,7 @@ components:
           type: object
           description: >-
             The totals at the close. Donations recorded later are counted by the service but not published again.
+            A total between 1 and 4 is always masked here, whoever reads the event.
           additionalProperties: false
           required: [invited, appointments, donations]
           properties:

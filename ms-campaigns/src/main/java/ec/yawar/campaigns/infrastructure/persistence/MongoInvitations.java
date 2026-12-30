@@ -112,6 +112,12 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
+    public int forgetCampaign(UUID campaignId) {
+        return (int) mongo.updateMulti(query(where("campaignId").is(campaignId.toString()).and("donorKey")
+                .exists(true)), new Update().unset("donorKey"), COLLECTION).getModifiedCount();
+    }
+
+    @Override
     public void forgetDonor(String donorKey) {
         mongo.updateMulti(query(where("donorKey").is(donorKey)), new Update().unset("donorKey"), COLLECTION);
     }
