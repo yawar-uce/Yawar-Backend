@@ -18,7 +18,7 @@ public record Period(LocalDate from, LocalDate to) {
     /** The time zone of the network. */
     public static final ZoneId ZONE = ZoneId.of("America/Guayaquil");
 
-    /** The longest period that is answered. */
+    /** The longest period that can be asked for. */
     public static final int MAX_DAYS = 366;
 
     /** What "without dates" means: the last 30 days up to today. */
@@ -27,9 +27,6 @@ public record Period(LocalDate from, LocalDate to) {
     public Period {
         if (to.isBefore(from)) {
             throw new InvalidPeriodException(InvalidPeriodException.Reason.INVERTED);
-        }
-        if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_DAYS) {
-            throw new InvalidPeriodException(InvalidPeriodException.Reason.TOO_LONG);
         }
     }
 
@@ -45,6 +42,9 @@ public record Period(LocalDate from, LocalDate to) {
     public static Period of(LocalDate from, LocalDate to, LocalDate today) {
         LocalDate last = to != null ? to : today;
         LocalDate first = from != null ? from : last.minusDays(DEFAULT_DAYS - 1L);
+        if (!last.isBefore(first) && ChronoUnit.DAYS.between(first, last) + 1 > MAX_DAYS) {
+            throw new InvalidPeriodException(InvalidPeriodException.Reason.TOO_LONG);
+        }
         return new Period(first, last);
     }
 
