@@ -12,6 +12,9 @@ yawar:
     indicators:
       # Every test reads what it has just written; the test of the load turns the memory on itself.
       cache-ttl: 0s
+    publications:
+      # No test waits for a round: the one that checks the relay calls it.
+      cron: "-"
     training:
       # No test waits for a time of the day: the weekly request is called by the test that checks it.
       cron: "-"
