@@ -195,7 +195,27 @@ and without it the invitation ends as not sent. The same rule of the ledger is p
 Leftovers: the campaign is closed at the end (one may be open per blood type; a run that was killed leaves one, which the
 next run ends first). The donor of the run was invited, so for 30 days no campaign invites them again.
 
+## Analytics (YAW-423)
+ms-analytics is an optional compose profile (`make up PROFILE="platform analytics"`). `AnalyticsForecastE2E` is skipped or
+fails like the ones above, with `E2E_REQUIRE_ANALYTICS=true`. The training needs the fictitious demand: run
+`make analytics-demo` once after the stack is up. Only the dataset `DEMO` is trained.
+
+| Test | Flow |
+|---|---|
+| `..._withoutTokenIs401_andEachRoleGetsOnlyItsRoutes` | no token 401; donor and no role 403; recruitment reads the dashboard and not the expiry risk; logistics reads it; an auditor reads the forecast; only an administrator trains |
+| `..._aTrainingOnTheFictitiousData_givesAForecast_andAReportThatSaysSo` | `POST /models/train` with DEMO -> 202 and the run; the same key is the same run; the run ends SUCCEEDED with a version -> 32 forecasts of the current model -> the report as CSV and as PDF |
+| `..._aPeriodThatEndsBeforeItStartsIs400_andOneOverAYearToo` | a period that goes backwards, one of 400 days and a report without format -> 400 problem+json |
+
+The class compiles and has not been run yet: it needs Keycloak, the platform, ClickHouse and ms-analytics at once.
+The same rules are proved without the stack by the integration tests of the service.
+
+Leftovers: each run adds a training run and, when it is better, a model version of the dataset `DEMO`.
+
 ## CI
+Job `analytics` of `.github/workflows/ci.yml` tests ms-analytics on a stack of its own (ClickHouse does not fit next to
+MongoDB and the services of `records`): the platform without ms-appointments, `make analytics-demo`,
+`make e2e E2E_TESTS='Analytics*E2E'` and its k6 script in SHORT size. It is not part of the `ci` gate.
+
 Job `records` of `.github/workflows/ci.yml` tests ms-traceability, ms-notifications and ms-campaigns on a stack of its own:
 the platform and their compose profiles, `make e2e E2E_TESTS='Traceability*E2E,Notifications*E2E,Campaigns*E2E'` and their
 k6 scripts in SHORT size. Like `e2e`, it is not part of the `ci` gate.

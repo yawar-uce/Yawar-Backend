@@ -341,6 +341,37 @@ default folder is under the temporary one, so without a volume the files do not 
 In the local stack the archive is the volume `analytics-archive` (`/var/lib/yawar/archive`, a folder the image
 already has for the user of the service); in the chart it is an `emptyDir`, lost with the pod.
 
+## Routes and deployment
+
+Design: [ADR-058](../docs/adr/ADR-058-ms-analytics.md).
+
+Routes of the API Gateway (own circuit breaker, fallback 503 problem+json, no retry). The same rows are what
+`edge/routes.yaml` needs when the Edge API is the way in (YAW-261):
+
+| Path | Methods | Roles | Service |
+|---|---|---|---|
+| `/api/v1/analytics/dashboard` | GET | recruitment, logistics, administrator, auditor | ms-analytics |
+| `/api/v1/analytics/expiry-risk` | GET | logistics, administrator, auditor | ms-analytics |
+| `/api/v1/analytics/forecasts` | GET | recruitment, logistics, administrator, auditor, agent | ms-analytics |
+| `/api/v1/analytics/models` | GET | recruitment, logistics, administrator, auditor | ms-analytics |
+| `/api/v1/analytics/models/train` | POST (`Idempotency-Key`) | administrator | ms-analytics |
+| `/api/v1/analytics/models/runs/{id}` | GET | administrator | ms-analytics |
+| `/api/v1/analytics/reports` | GET | recruitment, logistics, administrator, auditor | ms-analytics |
+
+Helm: `ms-analytics.enabled` is `false` in every values file, and ClickHouse (a StatefulSet of one node, HTTP only)
+is rendered only with the service (`deploy/helm/yawar/README.md`). There is no CronJob: the service asks for the
+weekly training on its own schedule. Never installed in a cluster.
+
+What turning it on in AWS will need (nothing of this was applied or planned):
+
+- A repository for the image `ms-analytics` in ECR, like the other services.
+- A node with 1.8 GiB to spare (768 Mi of the service + 1 Gi of ClickHouse) and 5 Gi of disk for its volume.
+- For the archive in S3: a bucket, and `s3:PutObject`, `s3:GetObject` and `s3:ListBucket` on it for the role of the
+  machine (`LabRole` in AWS Academy). No access key is created or stored.
+- With the Edge API: the rows above in `edge/routes.yaml`.
+- ms-traceability on, in that environment, to record `analytics.#`; ms-campaigns on, to open drafts from
+  `analytics.shortage.predicted`.
+
 ## Running it locally
 
 ```bash

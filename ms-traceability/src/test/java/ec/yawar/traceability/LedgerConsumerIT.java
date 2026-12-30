@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,9 +51,29 @@ class LedgerConsumerIT extends AbstractTraceabilityIT {
         topology.forEach(d -> d.getDeclarablesByType(Binding.class).stream()
                 .filter(b -> b.getDestination().equals(QUEUE)).forEach(b -> bound.add(b.getRoutingKey())));
 
-        assertThat(bound).isEqualTo(documented).hasSize(7).contains("campaigns.#");
+        assertThat(bound).isEqualTo(documented).hasSize(8).contains("campaigns.#", "analytics.#");
         assertThat(admin.getQueueInfo(QUEUE + ".retry")).isNotNull();
         assertThat(admin.getQueueInfo(DLQ)).isNotNull();
+    }
+
+    @Test
+    void whatAnalyticsForecastsIsKeptWithItsMarkOfFictitiousData() {
+        Envelope sent = publish("analytics.shortage.predicted", UUID.randomUUID().toString(), 3,
+                "{\"demo\":true,\"bloodType\":\"O_NEG\",\"component\":\"RBC\",\"weeksAhead\":2}");
+
+        try {
+            await().atMost(PATIENCE).until(() -> !rows().isEmpty());
+        } catch (ConditionTimeoutException nothingArrived) {
+            // The assertion below says it.
+        }
+
+        assertThat(rows()).singleElement().satisfies(row -> {
+            assertThat(row.event().eventType()).isEqualTo("analytics.shortage.predicted");
+            assertThat(row.event().aggregateId()).isEqualTo(sent.aggregateId());
+            assertThat(row.event().payload())
+                    .isEqualTo("{\"bloodType\":\"O_NEG\",\"component\":\"RBC\",\"demo\":true,\"weeksAhead\":2}");
+            assertThat(row.isIntact()).isTrue();
+        });
     }
 
     @ParameterizedTest

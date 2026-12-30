@@ -15,6 +15,6 @@ class MessagingConfig {
     @Bean
     Declarables domainEventsQueues() {
         return ConsumerTopology.events(DomainEventsConsumer.QUEUE, "donors.#", "appointments.#", "inventory.#",
-                "coldchain.#", "distribution.#", "notifications.#", "campaigns.#");
+                "coldchain.#", "distribution.#", "notifications.#", "campaigns.#", "analytics.#");
     }
 }

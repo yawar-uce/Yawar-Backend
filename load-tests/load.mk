@@ -105,6 +105,14 @@ load-notifications: $(ENV_FILE) ## k6 load test of the ms-notifications API: 50 
 load-campaigns: $(ENV_FILE) ## k6 load test of the ms-campaigns read API: 50 people read the campaigns and the templates (SHORT=true, VUS, DURATION)
 	$(call k6_appointments,campaigns-load.js)
 
+##@ Load test of ms-analytics (YAW-423, needs the stack with the compose profile analytics and the realm)
+
+# Reads only (dashboard, expiry risk, forecast, report) as logistics users. It shares the temporary client and users of the
+# cold-chain scripts, like load-inventory. Report: load-tests/results/analytics-load.md and .json.
+.PHONY: load-analytics
+load-analytics: $(ENV_FILE) ## k6 load test of the ms-analytics read API: 100 people read the dashboard, the expiry risk, the forecast and a report (SHORT=true, VUS, DURATION)
+	$(call k6_appointments,analytics-load.js)
+
 ##@ Load tests of ms-cold-chain (YAW-242, need the stack with the compose profile coldchain and the realm)
 
 # Dashboard scripts (load, stress, spike) with the simulator publishing in the background, and the ingestion test. All go

@@ -263,6 +263,13 @@ ones (25 %) and the templates (25 %). It creates and launches no campaign, so no
 `SHORT=true`, users and clean-up as `load-traceability`. Report: `load-tests/results/campaigns-load.md` and `.json`.
 Written and checked with `k6 inspect`; not run yet against a stack.
 
+## ms-analytics (YAW-423)
+`make load-analytics` (compose profile `analytics`): 100 logistics users read the dashboard of the last 30 days (50 %), the
+expiry risk (20 %), the forecast of the fictitious data (20 %) and the report of the last week as CSV (10 %). It trains
+nothing and writes nothing. p95 under 2 s; the other limits, `SHORT=true`, users and clean-up as `load-traceability`.
+Report: `load-tests/results/analytics-load.md` and `.json`. Written and checked with `k6 inspect`; not run yet against a
+stack. The same load is measured without the gateway on every build by `IndicatorsLoadIT` of the service.
+
 ## CI
 Job `load` of `.github/workflows/ci.yml` starts the same stack as `e2e` with random secrets, runs `make load`, adds
 the table to the job summary, publishes the check "load (k6) results" (a JUnit test case per threshold) and uploads the artifact `load-test-reports`. It is not part of the `ci` gate. It then runs
@@ -277,3 +284,7 @@ their reports go to the job summary and the artifact `coldchain-load-test-report
 
 `make load-traceability SHORT=true`, `make load-notifications SHORT=true` and `make load-campaigns SHORT=true` run in the
 job `records`, after the end-to-end tests of the three services and on the same stack; their reports are in the summary of the job and in the artifact `records-load-test-reports`.
+
+`make load-analytics SHORT=true` runs in the job `analytics`, after its end-to-end tests and on its stack (the platform
+without ms-appointments, ClickHouse and ms-analytics); report in the summary and in the artifact
+`analytics-load-test-reports`.
