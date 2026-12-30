@@ -26,9 +26,10 @@ public final class History {
     private History() {
     }
 
-    /** Empties the history: every test starts from nothing. */
+    /** Empties the history and the fictitious demand: every test starts from nothing. */
     public static void clear(ClickHouse clickHouse) {
         clickHouse.execute("TRUNCATE TABLE events", Map.of());
+        clickHouse.execute("TRUNCATE TABLE demo_demand", Map.of());
     }
 
     public static void write(ClickHouse clickHouse, Instant firstStoredAt, List<Event> events) {
