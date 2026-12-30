@@ -37,9 +37,14 @@ class TrainingServiceTest {
     /** Weeks of history there are: O positive red cells grow three units a week. */
     private int weeks = 20;
     private RuntimeException failureOfTheHistory;
+    /** When set, the stores stop answering from the moment the history is asked for. */
+    private RuntimeException failureOfTheStoresFromThen;
 
     private final DemandHistory history = (dataset, before) -> {
         asked.add(dataset + " before " + before);
+        if (failureOfTheStoresFromThen != null) {
+            store.failure = failureOfTheStoresFromThen;
+        }
         if (failureOfTheHistory != null) {
             throw failureOfTheHistory;
         }
@@ -304,6 +309,43 @@ class TrainingServiceTest {
                 .containsExactly(ModelStatus.REPLACED, ModelStatus.CURRENT);
         assertThat(run(second).outcome()).isEqualTo(Outcome.PROMOTED);
         assertThat(store.forecasts.get(Dataset.REAL).modelVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void aRunThatEndedWellOrBadlyOrThatNobodyKnowsIsDoneWith() {
+        UUID id = queued(Dataset.REAL);
+
+        assertThat(service.run(id)).isTrue();
+        assertThat(run(id).status()).isEqualTo(Status.SUCCEEDED);
+        assertThat(service.run(id)).as("already ended").isTrue();
+        assertThat(service.run(UUID.randomUUID())).as("nobody knows it").isTrue();
+        failureOfTheHistory = new IllegalStateException("unexpected");
+        UUID failing = queued(Dataset.REAL);
+        assertThat(service.run(failing)).as("its failure was written").isTrue();
+        assertThat(run(failing).status()).isEqualTo(Status.FAILED);
+    }
+
+    @Test
+    void whenTheRunCannotEvenBeReadItMustBeHandedInAgain() {
+        UUID id = queued(Dataset.REAL);
+        store.failure = new AnalyticsUnavailableException("down", null);
+
+        assertThat(service.run(id)).isFalse();
+    }
+
+    @Test
+    void whenItsFailureCannotBeWrittenItMustBeHandedInAgainAndThenItGoesOn() {
+        UUID id = queued(Dataset.REAL);
+        failureOfTheStoresFromThen = new AnalyticsUnavailableException("down", null);
+
+        assertThat(service.run(id)).isFalse();
+
+        failureOfTheStoresFromThen = null;
+        store.failure = null;
+        assertThat(run(id).status()).as("it was left running").isEqualTo(Status.RUNNING);
+        assertThat(service.run(id)).isTrue();
+        assertThat(run(id).status()).isEqualTo(Status.SUCCEEDED);
+        assertThat(run(id).outcome()).isEqualTo(Outcome.PROMOTED);
     }
 
     @Test

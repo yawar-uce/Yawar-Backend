@@ -12,7 +12,7 @@ import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
 /**
- * The dead letter queue of the events, {@code analytics.events.dlq}. A message is there only when the broker confirmed
+ * The dead letter queue of a queue of this service ({@code <queue>.dlq}). A message is there only when the broker confirmed
  * it and did not return it as unroutable; until then its batch is not acknowledged.
  */
 class ConfirmedDeadLetters implements DeadLetters {
@@ -21,12 +21,16 @@ class ConfirmedDeadLetters implements DeadLetters {
     static final String HEADER_ERROR = "x-yawar-error";
 
     private static final Logger log = LoggerFactory.getLogger(ConfirmedDeadLetters.class);
-    private static final String QUEUE = ConsumerTopology.dlq(RabbitEventSource.QUEUE);
 
     private final RabbitTemplate template;
     private final Duration confirmTimeout;
+    private final String source;
+    private final String queue;
 
-    ConfirmedDeadLetters(ConnectionFactory connectionFactory, Duration confirmTimeout) {
+    /** @param source the queue whose messages are put aside */
+    ConfirmedDeadLetters(ConnectionFactory connectionFactory, Duration confirmTimeout, String source) {
+        this.source = source;
+        this.queue = ConsumerTopology.dlq(source);
         this.template = PublisherConfirms.mandatoryTemplate(connectionFactory);
         this.confirmTimeout = confirmTimeout;
     }
@@ -37,16 +41,16 @@ class ConfirmedDeadLetters implements DeadLetters {
         CorrelationData correlation = new CorrelationData();
         PublisherConfirms.Result result;
         try {
-            template.send("", QUEUE, message, correlation);
+            template.send("", queue, message, correlation);
             result = PublisherConfirms.await(correlation, System.nanoTime() + confirmTimeout.toNanos());
         } catch (RuntimeException e) {
             result = new PublisherConfirms.Result(PublisherConfirms.Outcome.FAILED, SafeErrors.describe(e));
         }
         if (!result.confirmed()) {
-            log.error("A message could not be moved to {} ({}); its batch will be read again", QUEUE, result.reason());
+            log.error("A message could not be moved to {} ({}); it will be read again", queue, result.reason());
             return false;
         }
-        log.error("A message of {} was moved to {}: {}", RabbitEventSource.QUEUE, QUEUE, why);
+        log.error("A message of {} was moved to {}: {}", source, queue, why);
         return true;
     }
 }
