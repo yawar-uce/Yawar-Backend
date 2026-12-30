@@ -58,7 +58,7 @@ import json, sys
 path, name, prefix, database, port = sys.argv[1:]
 services = json.load(open(path))["services"]
 business = {"ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "ms-traceability",
-            "ms-notifications", "ms-campaigns"}
+            "ms-notifications", "ms-campaigns", "ms-analytics"}
 problems = []
 if name not in services:
     sys.exit(f"  {name} is not in its profile")
@@ -138,7 +138,7 @@ if profile campaigns > "$tmp/campaigns.json" 2> "$tmp/err"; then
 import json, sys
 services = json.load(open(sys.argv[1]))["services"]
 business = {"ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "ms-traceability",
-            "ms-notifications", "ms-campaigns"}
+            "ms-notifications", "ms-campaigns", "ms-analytics"}
 if "ms-campaigns" not in services:
     sys.exit("  ms-campaigns is not in its profile")
 me, problems = services["ms-campaigns"], []
@@ -233,6 +233,147 @@ ok "mongodb: the key depends on the administrator password and on nothing else" 
   'a=$(cat "$0/keyfile") && "$@" && [ -n "$a" ] && [ "$a" != "$(cat "$0/keyfile")" ]' \
   "$started" env -i PATH="$tmp/bin:$PATH" ENTRY_LOG="$started/entry.log" MONGODB_KEY_FILE="$started/keyfile" \
   MONGO_INITDB_ROOT_PASSWORD=another CAMPAIGNS_DB_PASSWORD=y sh "$entry"
+
+# ms-analytics (YAW-417): its database is ClickHouse, in a container of its own with an account of its own, 1 GB and the
+# caches cut down to that size. No PostgreSQL database, and a profile that starts no other business service.
+ok "ms-analytics: .env.example only has a dummy password for ClickHouse" \
+  grep -qx "ANALYTICS_DB_PASSWORD=change-me-analytics" deploy/local/.env.example
+ok "ms-analytics: the init script of PostgreSQL knows nothing of it" sh -c '! grep -qi analytics "$0"' "$init"
+if profile analytics > "$tmp/analytics.json" 2> "$tmp/err"; then
+  ok "ms-analytics: its profile starts it alone, on 127.0.0.1:8089, with ClickHouse, RabbitMQ and the platform services" \
+    python3 - "$tmp/analytics.json" <<'EOF'
+import json, sys
+services = json.load(open(sys.argv[1]))["services"]
+business = {"ms-donors", "ms-appointments", "ms-inventory", "ms-distribution", "ms-cold-chain", "ms-traceability",
+            "ms-notifications", "ms-campaigns", "ms-analytics"}
+if "ms-analytics" not in services:
+    sys.exit("  ms-analytics is not in its profile")
+me, problems = services["ms-analytics"], []
+others = sorted(business & set(services) - {"ms-analytics"})
+if others:
+    problems.append(f"other business services start too: {others}")
+if "mongodb" in services:
+    problems.append("MongoDB starts with it")
+if {"postgres", "mongodb", "redis"} & set(me["depends_on"]):
+    problems.append("it waits for a database that is not its own")
+if any("POSTGRES" in name or name.endswith("_DB_HOST") for name in me["environment"]):
+    problems.append("it is given a PostgreSQL or MongoDB address")
+if not {"clickhouse", "rabbitmq", "config-server", "discovery-service"} <= set(me["depends_on"]):
+    problems.append(f"it waits for {sorted(me['depends_on'])}")
+if any(d.get("condition") != "service_healthy" for d in me["depends_on"].values()):
+    problems.append("it does not wait until its dependencies are healthy")
+if [(p["host_ip"], p["published"], p["target"]) for p in me["ports"]] != [("127.0.0.1", "8089", 8089)]:
+    problems.append(f"ports {me['ports']}")
+env = me["environment"]
+if env.get("ANALYTICS_DB_URL") != "http://clickhouse:8123" or env.get("ANALYTICS_DB_NAME") != "analytics_db":
+    problems.append("the address or the name of the database is not set")
+if env.get("ANALYTICS_DB_USER") != "analytics_app" or env.get("ANALYTICS_DB_PASSWORD") != "change-me-analytics":
+    problems.append("the account of .env does not reach the service")
+if not me.get("mem_limit"):
+    problems.append("no memory limit")
+if "8089" not in " ".join(me["healthcheck"]["test"]):
+    problems.append("the health check looks at another port")
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
+  ok "clickhouse: a pinned image, 1 GB, HTTP on 127.0.0.1 only, its data in a volume, its own account and the small settings" \
+    python3 - "$tmp/analytics.json" <<'EOF'
+import json, re, sys
+db = json.load(open(sys.argv[1]))["services"].get("clickhouse")
+if db is None:
+    sys.exit("  there is no clickhouse service in the profile")
+problems = []
+if not re.fullmatch(r"clickhouse/clickhouse-server:\d+\.\d+\.\d+\.\d+-alpine", db.get("image", "")):
+    problems.append(f"image {db.get('image')!r} is not an exact version")
+if str(db.get("mem_limit")) != str(1024 * 1024 * 1024):
+    problems.append(f"mem_limit {db.get('mem_limit')}")
+if [(p["host_ip"], p["published"], p["target"]) for p in db.get("ports", [])] != [("127.0.0.1", "8123", 8123)]:
+    problems.append(f"ports {db.get('ports')} (only HTTP, only this machine)")
+volumes = db.get("volumes", [])
+if not any(v.get("type") == "volume" and v.get("target") == "/var/lib/clickhouse" for v in volumes):
+    problems.append("the data are not in a named volume")
+for target in ("/etc/clickhouse-server/config.d/yawar-small.xml", "/etc/clickhouse-server/users.d/yawar-small.xml"):
+    if not any(v.get("target") == target and v.get("read_only") for v in volumes):
+        problems.append(f"{target} is not mounted read-only")
+env = db.get("environment", {})
+if env.get("CLICKHOUSE_USER") != "analytics_app" or env.get("CLICKHOUSE_PASSWORD") != "change-me-analytics":
+    problems.append("the account of .env does not reach ClickHouse")
+if env.get("CLICKHOUSE_DB") != "analytics_db":
+    problems.append("the database is not created")
+if "clickhouse-entrypoint.sh" not in " ".join(db.get("entrypoint") or []):
+    problems.append("it does not start through the entrypoint that refuses an empty password")
+if not db.get("healthcheck"):
+    problems.append("no health check")
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
+else
+  echo "FAIL ms-analytics: the profile analytics is not valid: $(tail -1 "$tmp/err")"
+  failures=$((failures + 1))
+fi
+small=deploy/local/clickhouse
+ok "clickhouse: the caches and the memory of the server are cut down for 1 GB" python3 - "$small" <<'EOF'
+import re, sys, pathlib
+folder = pathlib.Path(sys.argv[1])
+problems = []
+try:
+    server = (folder / "config.d" / "yawar-small.xml").read_text()
+    users = (folder / "users.d" / "yawar-small.xml").read_text()
+except OSError as e:
+    sys.exit(f"  {e}")
+def number(text, tag):
+    found = re.search(rf"<{tag}>\s*([0-9.]+)\s*</{tag}>", text)
+    return float(found.group(1)) if found else None
+ratio = number(server, "max_server_memory_usage_to_ram_ratio")
+if ratio is None or not 0.5 <= ratio <= 0.8:
+    problems.append(f"max_server_memory_usage_to_ram_ratio {ratio}")
+for tag, most in (("mark_cache_size", 128 << 20), ("uncompressed_cache_size", 64 << 20), ("index_mark_cache_size", 64 << 20)):
+    value = number(server, tag)
+    if value is None or value > most:
+        problems.append(f"{tag} {value}")
+query = number(users, "max_memory_usage")
+if query is None or query > 512 << 20:
+    problems.append(f"max_memory_usage of a query {query}")
+threads = number(users, "max_threads")
+if threads is None or threads > 4:
+    problems.append(f"max_threads {threads}")
+if problems:
+    sys.exit("  " + "; ".join(problems))
+EOF
+grep -v -e '^ANALYTICS_' deploy/local/.env.example > "$tmp/env-older"
+ok "ms-analytics: an .env without its variables still serves the other profiles" sh -c \
+  'docker compose --env-file "$0" -f deploy/local/compose.yaml --profile platform --profile campaigns --profile analytics config --format json > /dev/null 2>&1 && ! grep -q "^ANALYTICS_" "$0"' \
+  "$tmp/env-older"
+ch_entry=deploy/local/clickhouse/clickhouse-entrypoint.sh
+# The entrypoint of the image is a fake that writes down how it was called.
+cat > "$tmp/bin/fake-clickhouse-entrypoint" <<'EOF'
+#!/bin/sh
+echo "started $*" > "$ENTRY_LOG"
+EOF
+chmod +x "$tmp/bin/fake-clickhouse-entrypoint"
+start_clickhouse() { # <empty folder> [VAR=value...]
+  env -i PATH="$tmp/bin:$PATH" ENTRY_LOG="$1/entry.log" CLICKHOUSE_IMAGE_ENTRYPOINT="$tmp/bin/fake-clickhouse-entrypoint" \
+    "${@:2}" sh "$ch_entry" > "$1/out" 2>&1
+}
+ch_refuses() { # [VAR=value...]: exit status 64 and ClickHouse never started
+  local folder status=0
+  folder=$(mktemp -d -p "$tmp")
+  start_clickhouse "$folder" "$@" || status=$?
+  [ "$status" = 64 ] && [ ! -e "$folder/entry.log" ]
+}
+ok "clickhouse: without a password it does not start" ch_refuses CLICKHOUSE_USER=analytics_app CLICKHOUSE_DB=analytics_db
+ok "clickhouse: without an account of its own it does not start" ch_refuses CLICKHOUSE_PASSWORD=x CLICKHOUSE_DB=analytics_db
+ok "clickhouse: the service never uses the account default" \
+  ch_refuses CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD=x CLICKHOUSE_DB=analytics_db
+ch_started=$(mktemp -d -p "$tmp")
+ok "clickhouse: with its account and a password it starts" \
+  start_clickhouse "$ch_started" CLICKHOUSE_USER=analytics_app CLICKHOUSE_PASSWORD=x CLICKHOUSE_DB=analytics_db
+ok "clickhouse: and what it starts is the entrypoint of the image" grep -q "^started" "$ch_started/entry.log"
+ok "clickhouse: the password is never printed" sh -c '! grep -q "s3cret-value" "$0/out"' "$(
+  folder=$(mktemp -d -p "$tmp"); start_clickhouse "$folder" CLICKHOUSE_USER=analytics_app CLICKHOUSE_PASSWORD=s3cret-value \
+    CLICKHOUSE_DB=analytics_db; echo "$folder")"
+ok "ms-analytics: its image is built from the repository root and listens on 8089" sh -c \
+  'grep -q "^COPY ms-analytics/src" "$0" && grep -q "^EXPOSE 8089" "$0" && ! grep -qi "mongo" "$0"' ms-analytics/Dockerfile
 
 ok "the chart creates the databases with the same script" \
   cmp -s "$init" deploy/helm/yawar/files/postgres/01-create-databases.sh

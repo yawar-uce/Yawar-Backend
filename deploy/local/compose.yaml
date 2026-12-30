@@ -288,7 +288,7 @@ services:
   # Eureka server (YAW-217). Dashboard http://localhost:8761 (EUREKA_USER / EUREKA_PASSWORD). It imports its
   # configuration from config-server when that is running (optional import) and starts without it otherwise.
   discovery-service:
-    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns"]
+    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns", "analytics"]
     build:
       context: ../../discovery-service
     image: yawar/discovery-service:local
@@ -314,7 +314,7 @@ services:
   # Spring Cloud Config Server (YAW-216). Built from ../../config-server. CONFIG_SERVER_PROFILES=native reads the
   # local clone ../../../yawar-config (~/yawar/yawar-config); =git reads yawar-uce/yawar-config with CONFIG_GIT_TOKEN.
   config-server:
-    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns"]
+    profiles: ["platform", "gateway", "traceability", "notifications", "campaigns", "analytics"]
     build:
       context: ../../config-server
     image: yawar/config-server:local
@@ -763,6 +763,86 @@ services:
       retries: 20
       start_period: 60s
 
+  # ClickHouse (YAW-417): the database of ms-analytics. One node, 1 GB, with the caches and the pools cut down to that
+  # size (./clickhouse). Only its HTTP interface, and only on this machine. The account is the one of ms-analytics: the
+  # image removes `default` when another account is given, and the entrypoint refuses to start without one.
+  clickhouse:
+    profiles: ["analytics"]
+    image: clickhouse/clickhouse-server:26.8.75.5-alpine
+    restart: unless-stopped
+    mem_limit: 1g
+    entrypoint: ["/bin/sh", "/opt/yawar/clickhouse-entrypoint.sh"]
+    environment:
+      CLICKHOUSE_DB: ${ANALYTICS_DB_NAME:-analytics_db}
+      CLICKHOUSE_USER: ${ANALYTICS_DB_USER:-analytics_app}
+      CLICKHOUSE_PASSWORD: ${ANALYTICS_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${ANALYTICS_DB_PORT:-8123}:8123"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/clickhouse-entrypoint.sh:/opt/yawar/clickhouse-entrypoint.sh:ro
+      - ./clickhouse/config.d/yawar-small.xml:/etc/clickhouse-server/config.d/yawar-small.xml:ro
+      - ./clickhouse/users.d/yawar-small.xml:/etc/clickhouse-server/users.d/yawar-small.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # ms-analytics (YAW-417): the history of the events, the indicators and the forecast. Profile `analytics`, alone or on
+  # top of the platform profile: `make up PROFILE=analytics`. It only talks to ClickHouse and RabbitMQ.
+  ms-analytics:
+    profiles: ["analytics"]
+    build:
+      context: ../..
+      dockerfile: ms-analytics/Dockerfile
+    image: yawar/ms-analytics:local
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      YAWAR_ENV: dev
+      CONFIG_SERVER_URL: http://config-server:8888/config
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:-}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:-}
+      ANALYTICS_DB_URL: http://clickhouse:8123
+      ANALYTICS_DB_NAME: ${ANALYTICS_DB_NAME:-analytics_db}
+      ANALYTICS_DB_USER: ${ANALYTICS_DB_USER:-analytics_app}
+      # Not `:?`: an .env created before this service must keep working for the other profiles.
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      RABBITMQ_VHOST: yawar-dev
+      # The token's iss is what the browser sees (localhost); the keys come from the container network.
+      KEYCLOAK_ISSUER_URI: http://localhost:${KEYCLOAK_PORT:-8080}/realms/${KC_IMPORT_REALM:-yawar-dev}
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/${KC_IMPORT_REALM:-yawar-dev}/protocol/openid-connect/certs
+      EUREKA_HOST: discovery-service
+      EUREKA_USER: ${EUREKA_USER:?set EUREKA_USER in deploy/local/.env (see .env.example)}
+      EUREKA_PASSWORD: ${EUREKA_PASSWORD:?set EUREKA_PASSWORD in deploy/local/.env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+    ports:
+      - "127.0.0.1:${ANALYTICS_PORT:-8089}:8089"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8089/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+
   # API Gateway (YAW-33): the single entry point, http://localhost:8000/api/v1/... Validates Keycloak JWTs, role-based
   # access, 60 requests/minute per user (Redis), CORS and circuit breaker; routes lb://ms-donors through Eureka.
   api-gateway:
@@ -1110,3 +1190,4 @@ volumes:
   kafka-data:
   mosquitto-data:
   mongodb-data:
+  clickhouse-data:

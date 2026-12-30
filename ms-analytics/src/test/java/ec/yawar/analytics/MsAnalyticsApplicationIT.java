@@ -48,6 +48,16 @@ class MsAnalyticsApplicationIT extends AbstractAnalyticsIT {
                 });
     }
 
+    /** The tests run on the ClickHouse of the local stack: 1 GiB and the settings of deploy/local/clickhouse. */
+    @Test
+    void clickHouseRunsWithTheSmallSettingsOfTheLocalStack() {
+        assertThat(clickHouse.query("SELECT name, value FROM system.settings WHERE name IN ('max_threads', "
+                + "'max_memory_usage') ORDER BY name", Map.of())).extracting(row -> row.path("value").asString())
+                .containsExactly("402653184", "2");
+        assertThat(clickHouse.query("SELECT value FROM system.server_settings WHERE name = 'mark_cache_size'",
+                Map.of())).extracting(row -> row.path("value").asString()).containsExactly("67108864");
+    }
+
     @Test
     void theProbesAnswerWithoutAToken() throws Exception {
         mvc.perform(get("/health/live")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
