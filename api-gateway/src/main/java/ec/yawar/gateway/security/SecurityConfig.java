@@ -92,6 +92,9 @@ class SecurityConfig {
                         // The WebSocket brings its token in the first frame, which only ms-notifications reads: a browser
                         // cannot send the header, and a token in the URL would be logged (YAW-378).
                         .pathMatchers(HttpMethod.GET, "/ws").permitAll()
+                        // The link of an invitation is opened with no session: the code it carries is the only
+                        // proof, and ms-notifications checks it and limits the attempts per address (YAW-410).
+                        .pathMatchers(HttpMethod.POST, "/api/v1/notifications/campaigns/unsubscribe").permitAll()
                         // ms-notifications: the same rules as its own SecurityConfig and docs/openapi/ms-notifications.yaml.
                         // Every person has an inbox; the service decides which messages are theirs.
                         .pathMatchers(HttpMethod.GET, "/api/v1/notifications/settings").hasRole("donor")
@@ -106,6 +109,15 @@ class SecurityConfig {
                         .hasAnyRole(PEOPLE)
                         .pathMatchers(HttpMethod.POST, "/api/v1/notifications/*/read", "/api/v1/notifications/read-all")
                         .hasAnyRole(PEOPLE)
+                        // ms-campaigns: the same rules as docs/openapi/ms-campaigns.yaml. The auditor only reads;
+                        // the service masks the small totals for them.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/campaigns", "/api/v1/campaigns/templates",
+                                "/api/v1/campaigns/*", "/api/v1/campaigns/*/results")
+                        .hasAnyRole("recruitment", "administrator", "auditor")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/campaigns", "/api/v1/campaigns/*/audience",
+                                "/api/v1/campaigns/*/launch", "/api/v1/campaigns/*/cancel", "/api/v1/campaigns/*/close")
+                        .hasAnyRole("recruitment", "administrator")
+                        .pathMatchers(HttpMethod.PUT, "/api/v1/campaigns/*").hasAnyRole("recruitment", "administrator")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()
