@@ -9,6 +9,9 @@ eureka:
     enabled: false
 yawar:
   analytics:
+    indicators:
+      # Every test reads what it has just written; the test of the load turns the memory on itself.
+      cache-ttl: 0s
     ingestion:
       # The reader tries again soon when ClickHouse is cut on purpose; the batch is the one of production.
       retry-delay: 300ms

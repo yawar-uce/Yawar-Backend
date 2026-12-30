@@ -8,6 +8,7 @@ import ec.yawar.analytics.domain.indicators.DataSpan;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.indicators.Period;
 import ec.yawar.analytics.domain.indicators.Stock;
+import ec.yawar.analytics.infrastructure.config.IndicatorsProperties;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -16,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
@@ -136,9 +139,14 @@ public class ClickHouseIndicators implements IndicatorsReader {
             """;
 
     private final ClickHouse clickHouse;
+    private final IndicatorsProperties properties;
+    /** One turn per query that runs in ClickHouse: the others wait in order. */
+    private final Semaphore turns;
 
-    public ClickHouseIndicators(ClickHouse clickHouse) {
+    public ClickHouseIndicators(ClickHouse clickHouse, IndicatorsProperties properties) {
         this.clickHouse = clickHouse;
+        this.properties = properties;
+        this.turns = new Semaphore(properties.getMaxConcurrentReads(), true);
     }
 
     @Override
@@ -260,13 +268,29 @@ public class ClickHouseIndicators implements IndicatorsReader {
         return dataset == Dataset.DEMO ? "1" : "0";
     }
 
+    /**
+     * Asks ClickHouse when a turn is free. A query that does not get its turn in time is not sent: the request is
+     * answered "not now" instead of piling up behind a database that cannot keep up.
+     */
     private List<JsonNode> ask(String sql, Map<String, String> parameters) {
+        boolean myTurn;
+        try {
+            myTurn = turns.tryAcquire(properties.getReadWait().toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AnalyticsUnavailableException("interrupted while waiting to ask ClickHouse", e);
+        }
+        if (!myTurn) {
+            throw new AnalyticsUnavailableException("too many queries wait for ClickHouse", null);
+        }
         try {
             return clickHouse.query(sql, parameters);
         } catch (ClickHouseQueryException e) {
             throw new AnalyticsUnavailableException("ClickHouse cannot answer (code " + e.code() + ")", e);
         } catch (ClickHouseException e) {
             throw new AnalyticsUnavailableException("ClickHouse is not available", e);
+        } finally {
+            turns.release();
         }
     }
 

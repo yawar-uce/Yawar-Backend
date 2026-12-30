@@ -17,15 +17,22 @@ public class ExpiryRiskService {
     private final IndicatorsReader reader;
     private final DemandForecast forecast;
     private final Clock clock;
+    private final ShortMemory<Dataset, ExpiryRisk> memory;
 
-    public ExpiryRiskService(IndicatorsReader reader, DemandForecast forecast, Clock clock) {
+    public ExpiryRiskService(IndicatorsReader reader, DemandForecast forecast, Clock clock,
+            IndicatorsSettings settings) {
         this.reader = reader;
         this.forecast = forecast;
         this.clock = clock;
+        this.memory = new ShortMemory<>(settings::cacheTtl, System::nanoTime);
     }
 
     /** @throws AnalyticsUnavailableException the history cannot be read now */
     public ExpiryRisk expiryRisk(Dataset dataset) {
+        return memory.get(dataset, () -> read(dataset));
+    }
+
+    private ExpiryRisk read(Dataset dataset) {
         Instant now = clock.instant();
         DataSpan span = reader.span(dataset);
         List<AvailableUnits> units = reader.availableUnits(dataset, now);

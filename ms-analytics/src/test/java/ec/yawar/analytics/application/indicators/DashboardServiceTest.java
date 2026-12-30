@@ -28,7 +28,8 @@ class DashboardServiceTest {
     private static final DataSpan SPAN = new DataSpan(Instant.parse("2090-01-01T00:00:00Z"), NOW.minusSeconds(5));
 
     private final Reader reader = new Reader();
-    private final DashboardService service = new DashboardService(reader, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final DashboardService service = new DashboardService(reader, Clock.fixed(NOW, ZoneOffset.UTC),
+            () -> java.time.Duration.ZERO);
 
     @Test
     void withoutDatesItAnswersTheThirtyDaysThatEndTodayInTheNetwork() {
@@ -64,6 +65,25 @@ class DashboardServiceTest {
                 "demand DEMO " + period,
                 "alerts DEMO " + period + " " + POINT,
                 "campaigns DEMO " + period);
+    }
+
+    @Test
+    void theSameQuestionIsNotReadAgainWhileItsAnswerIsRemembered() {
+        DashboardService remembering = new DashboardService(reader, Clock.fixed(NOW, ZoneOffset.UTC),
+                () -> java.time.Duration.ofMinutes(1));
+
+        Dashboard first = remembering.dashboard(Dataset.REAL, null, null, POINT);
+        int reads = reader.calls.size();
+        Dashboard again = remembering.dashboard(Dataset.REAL, LocalDate.parse("2090-02-03"),
+                LocalDate.parse("2090-03-04"), POINT);
+
+        assertThat(again).as("the default period written out is the same question").isSameAs(first);
+        assertThat(reader.calls).hasSize(reads);
+        // Another point, another dataset or another period is another question.
+        remembering.dashboard(Dataset.REAL, null, null, null);
+        remembering.dashboard(Dataset.DEMO, null, null, POINT);
+        remembering.dashboard(Dataset.REAL, LocalDate.parse("2090-02-04"), null, POINT);
+        assertThat(reader.calls).hasSize(4 * reads);
     }
 
     @Test

@@ -94,6 +94,12 @@ info:
 
 yawar:
   analytics:
+    indicators:
+      # The same question (dataset, period, point) gets the same answer for this long; 0s turns it off.
+      cache-ttl: ${ANALYTICS_CACHE_TTL:5s}
+      # Queries of the indicators that run in ClickHouse at once, and how long one waits for its turn.
+      max-concurrent-reads: ${ANALYTICS_MAX_CONCURRENT_READS:8}
+      read-wait: 10s
     clickhouse:
       # The HTTP interface of ClickHouse, with the account of this service (never `default`). No password here:
       # the service does not start without ANALYTICS_DB_PASSWORD.
