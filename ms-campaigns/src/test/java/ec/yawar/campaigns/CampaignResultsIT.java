@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -119,14 +120,18 @@ class CampaignResultsIT extends ResultTests {
     void theAnswerSaysNothingOfWhoWasInvited() throws Exception {
         List<UUID> donors = donors(2);
         Campaign campaign = invited(BloodType.O_NEG, donors);
+        // Both ids of each invitation, while the one that travels is still there.
+        List<String> invitationIds = donors.stream().flatMap(donor -> Stream.of(storedId(campaign, donor),
+                invitationId(campaign, donor).toString())).toList();
         donors.forEach(donor -> ended(campaign, donor, "SENT"));
 
         String body = send(get("/api/v1/campaigns/" + campaign.id() + "/results").with(role("recruitment")))
                 .getContentAsString();
 
         for (UUID donor : donors) {
-            assertThat(body).doesNotContain(donor.toString(), key(donor), invitationId(campaign, donor).toString());
+            assertThat(body).doesNotContain(donor.toString(), key(donor));
         }
+        assertThat(body).doesNotContain(invitationIds);
     }
 
     @Test

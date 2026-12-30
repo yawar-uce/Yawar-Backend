@@ -14,6 +14,12 @@ public record AppointmentTrack(String key, Long bookedVersion, long version, Sta
 
     public enum State { UNKNOWN, BOOKED, CANCELLED, DONATED }
 
+    /**
+     * The {@code bookedVersion} of an appointment whose booking was decided before the versions were kept: lower than
+     * any real one, so no booking that arrives later decides it again.
+     */
+    public static final long DECIDED_BEFORE = Long.MIN_VALUE;
+
     private static final long NOT_SEEN = -1;
     private static final long ENDED = Long.MAX_VALUE;
 

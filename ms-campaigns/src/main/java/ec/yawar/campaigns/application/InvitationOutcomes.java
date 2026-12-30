@@ -30,11 +30,11 @@ public class InvitationOutcomes {
     /**
      * Runs inside the transaction of the consumer.
      *
-     * @param at when it ended
+     * @param at when it ended; it counts the wait of the donor and is not kept with the invitation
      * @return false when nothing changed: the invitation had ended already, or nobody knows it
      */
     public boolean ended(UUID invitationId, InvitationState outcome, Instant at) {
-        Optional<Ended> ended = invitations.end(invitationId, outcome, at);
+        Optional<Ended> ended = invitations.end(invitationId, outcome);
         // A donor who was forgotten meanwhile has no key left: the invitation counts, and belongs to nobody.
         ended.filter(invitation -> invitation.donorKey() != null && invitation.launchId() != null)
                 .ifPresent(invitation -> {

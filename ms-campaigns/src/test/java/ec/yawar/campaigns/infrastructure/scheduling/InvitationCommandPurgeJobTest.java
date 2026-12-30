@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ec.yawar.campaigns.application.port.InvitationCommands;
+import ec.yawar.campaigns.application.port.Invitations;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,11 +26,45 @@ class InvitationCommandPurgeJobTest {
 
     private static final Instant NOW = Instant.parse("2090-03-04T15:00:00Z");
 
+    private static final Duration A_DAY = Duration.ofHours(24);
+
     private final InvitationCommands commands = mock(InvitationCommands.class);
+    private final Invitations invitations = mock(Invitations.class);
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private InvitationCommandPurgeJob job(Duration retention) {
-        return new InvitationCommandPurgeJob(commands, clock, retention);
+        return job(retention, A_DAY);
+    }
+
+    private InvitationCommandPurgeJob job(Duration retention, Duration idRetention) {
+        return new InvitationCommandPurgeJob(commands, invitations, clock, retention, idRetention);
+    }
+
+    @Test
+    void eachRunForgetsTheIdsOfTheInvitationsOfTheDayBefore() {
+        when(invitations.forgetIds(any())).thenReturn(2);
+
+        job(Duration.ofMinutes(30)).run();
+
+        verify(invitations).forgetIds(NOW.minus(A_DAY));
+    }
+
+    @Test
+    void theIdsAreForgottenEvenWhenTheCommandsCouldNotBePurged() {
+        when(commands.purgePublished(any())).thenThrow(new DataAccessResourceFailureException("down"));
+
+        assertThatCode(job(Duration.ofMinutes(30), Duration.ofHours(6))::run).doesNotThrowAnyException();
+
+        verify(invitations).forgetIds(NOW.minus(Duration.ofHours(6)));
+    }
+
+    @Test
+    void anIdRetentionOverADayStopsTheService() {
+        assertThatThrownBy(() -> job(Duration.ofMinutes(30), A_DAY.plusSeconds(1)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("id-retention");
+        assertThatThrownBy(() -> job(Duration.ofMinutes(30), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("id-retention");
+        assertThatCode(() -> job(Duration.ofMinutes(30), A_DAY)).doesNotThrowAnyException();
     }
 
     @Test

@@ -27,7 +27,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * The commands of the invitations in the collection {@code outbox} of the platform. The command of an invitation is the
- * document whose {@code aggregateId} is the id of the invitation.
+ * document whose {@code aggregateId} is the {@code publicId} of the invitation.
  *
  * <p>A command is taken back only while it waits: {@code pending} and with no lease in force, which is how the relay
  * marks what it is publishing. Each batch is one transaction (the commands deleted, their invitations CANCELLED, their
@@ -59,7 +59,7 @@ class MongoInvitationCommands implements InvitationCommands {
             Query waiting = query(where("campaignId").is(campaignId.toString())
                     .and("state").is(InvitationState.PENDING.name()).and("_id").gt(after))
                     .with(Sort.by("_id")).limit(BATCH);
-            waiting.fields().include("donorKey");
+            waiting.fields().include("donorKey", "publicId");
             List<Document> batch = mongo.find(waiting, Document.class, MongoInvitations.COLLECTION);
             if (batch.isEmpty()) {
                 return stopped;
@@ -67,7 +67,9 @@ class MongoInvitationCommands implements InvitationCommands {
             after = batch.get(batch.size() - 1).getString("_id");
             // A donor who was forgotten meanwhile has no key left, and no contact either.
             Map<String, String> donorKeys = new LinkedHashMap<>();
-            batch.forEach(invitation -> donorKeys.put(invitation.getString("_id"), invitation.getString("donorKey")));
+            // One whose id was already dropped is older than any command that could still be taken back.
+            batch.stream().filter(invitation -> invitation.getString("publicId") != null).forEach(invitation ->
+                    donorKeys.put(invitation.getString("publicId"), invitation.getString("donorKey")));
             stopped += withdrawBatch(donorKeys, launchId, now);
         }
     }
@@ -85,7 +87,7 @@ class MongoInvitationCommands implements InvitationCommands {
         return 0;
     }
 
-    /** Runs in one transaction. @param donorKeys the key of the donor of each invitation, by invitation id */
+    /** Runs in one transaction. @param donorKeys the key of the donor of each invitation, by its publicId */
     private int withdrawTogether(Map<String, String> donorKeys, UUID launchId, Instant now) {
         Query waiting = query(where("eventType").is(SEND_INVITATION).and("pending").is(true)
                 .and("aggregateId").in(donorKeys.keySet()).andOperator(notBeingPublished(now)));
@@ -98,7 +100,7 @@ class MongoInvitationCommands implements InvitationCommands {
         List<String> invitationIds = commands.stream().map(command -> command.getString("aggregateId")).toList();
         mongo.remove(query(where("_id").in(commandIds).and("pending").is(true).andOperator(notBeingPublished(now))),
                 MongoOutbox.COLLECTION);
-        mongo.updateMulti(query(where("_id").in(invitationIds).and("state").is(InvitationState.PENDING.name())),
+        mongo.updateMulti(query(where("publicId").in(invitationIds).and("state").is(InvitationState.PENDING.name())),
                 new Update().set("state", InvitationState.CANCELLED.name()).set("cancelledAt", Date.from(now)),
                 MongoInvitations.COLLECTION);
         List<String> freed = invitationIds.stream().map(donorKeys::get).filter(Objects::nonNull).toList();

@@ -131,6 +131,10 @@ yawar:
       # published (PT50M at most, or the service does not start), every purge-cron (- turns it off): no donor id
       # outlives the hour here.
       command-retention: PT30M
+      # The id an invitation travels with (ms-notifications keeps it next to the donor) is forgotten here when its
+      # outcome arrives, and by the same purge this long after the invitation was created if none arrived (PT24H at
+      # most, or the service does not start). The invitation then stays as it is: a later outcome finds nothing.
+      id-retention: PT24H
       purge-cron: "0 */10 * * * *"
       # When the invitations of the campaigns that ended 90 days ago lose the key of their donor (- turns it off).
       # The totals stay; nothing says any more who was invited.

@@ -37,12 +37,18 @@ class MongoAppointments implements Appointments, InitializingBean {
 
     private final MongoTemplate mongo;
 
-    MongoAppointments(MongoTemplate mongo) {
+    /** @param cleaned asked for only so that what was stored before is cleaned first */
+    MongoAppointments(MongoTemplate mongo, StoredDataMigration cleaned) {
         this.mongo = mongo;
     }
 
     @Override
     public void afterPropertiesSet() {
+        prepare(mongo);
+    }
+
+    /** The collection, clustered, and its indexes. Safe to repeat. */
+    static void prepare(MongoTemplate mongo) {
         createClustered(mongo, COLLECTION);
         mongo.indexOps(COLLECTION).createIndex(new Index().on("campaignId", Sort.Direction.ASC)
                 .on("state", Sort.Direction.ASC).sparse().named("ix_appointment_campaign_state"));

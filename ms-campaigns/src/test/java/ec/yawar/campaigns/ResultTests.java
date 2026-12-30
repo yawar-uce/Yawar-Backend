@@ -77,13 +77,18 @@ abstract class ResultTests extends AbstractCampaignsIT {
                 && key(donor).equals(i.getString("donorKey"))).findFirst().orElseThrow();
     }
 
-    Document invitation(UUID invitationId) {
-        return all("invitations").stream().filter(i -> i.getString("_id").equals(invitationId.toString())).findFirst()
-                .orElseThrow();
+    /** By the id it is stored under, which stays when the one that travels is gone. */
+    Document invitationStored(String storedId) {
+        return all("invitations").stream().filter(i -> i.getString("_id").equals(storedId)).findFirst().orElseThrow();
     }
 
+    String storedId(Campaign campaign, UUID donor) {
+        return invitation(campaign, donor).getString("_id");
+    }
+
+    /** The id ms-notifications knows the invitation by; it is here only until its outcome arrives. */
     UUID invitationId(Campaign campaign, UUID donor) {
-        return UUID.fromString(invitation(campaign, donor).getString("_id"));
+        return UUID.fromString(invitation(campaign, donor).getString("publicId"));
     }
 
     /** The contact of that donor, or null when the donor is free. */
