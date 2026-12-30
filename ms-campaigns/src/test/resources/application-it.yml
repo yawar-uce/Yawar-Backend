@@ -11,6 +11,8 @@ yawar:
   campaigns:
     # No campaign is closed behind a test: each one moves the clock and runs the expiry itself.
     expiry-cron: "-"
+    # Nor is anything swept behind a test.
+    sweep-cron: "-"
     invitations:
       # No command is deleted behind a test: each one runs the purge itself.
       purge-cron: "-"
