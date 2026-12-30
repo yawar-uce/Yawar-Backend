@@ -351,7 +351,7 @@ jobs:
     name: functional
     needs: [scope, changes]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50        # every module (root pom.xml changed, or a pull request to qa) takes about 40 minutes
     permissions:
       contents: read
       checks: write            # the "functional results" check (dorny/test-reporter)
