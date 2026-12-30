@@ -22,16 +22,28 @@ import java.util.Set;
  * </ul>
  *
  * <p>A listed member keeps a scalar or a list of scalars; an object in its place is dropped, so nothing can travel
- * inside one. The two members that are objects ({@code units}, {@code totals}) list what is kept inside them.
+ * inside one. The members that are objects ({@code units}, {@code totals} and each total, which is a number and
+ * whether it is masked) list what is kept inside them.
  */
 public final class AllowedFields {
 
     /** The aggregate of these events is the donor. */
     private static final String DONORS = "donors.";
 
-    private final Map<String, Map<String, Set<String>>> lists;
+    /**
+     * A member that may be stored. With nothing inside it keeps a scalar or a list of scalars; otherwise it is an
+     * object, or a list of objects, of which only the members inside are kept.
+     */
+    private record Member(Map<String, Member> inside) {
 
-    private AllowedFields(Map<String, Map<String, Set<String>>> lists) {
+        boolean plain() {
+            return inside.isEmpty();
+        }
+    }
+
+    private final Map<String, Map<String, Member>> lists;
+
+    private AllowedFields(Map<String, Map<String, Member>> lists) {
         this.lists = lists;
     }
 
@@ -55,7 +67,7 @@ public final class AllowedFields {
                 "reservationId");
         lists.type("inventory.unit.expired", "unitId", "bankId", "bloodType", "component", "expiresAt");
         lists.type("inventory.units.reserved", "reservationId", "requestId", "bloodType", "component", "quantity",
-                "expiresAt").with("units", "unitId", "bankId", "expiresAt", "fridgeId");
+                "expiresAt", "units.unitId", "units.bankId", "units.expiresAt", "units.fridgeId");
         lists.type("inventory.reservation.rejected", "reservationId", "requestId", "bloodType", "component", "quantity",
                 "reason");
         lists.type("inventory.reservation.released", "reservationId", "requestId", "reason", "unitIds");
@@ -87,7 +99,9 @@ public final class AllowedFields {
         lists.type("campaigns.campaign.launched", "campaignId", "origin", "demo", "bloodType", "pointId", "templateId",
                 "templateVersion", "launchedAt", "closesAt");
         lists.type("campaigns.campaign.closed", "campaignId", "origin", "demo", "bloodType", "pointId", "launchedAt",
-                "closedAt", "closeReason").with("totals", "invited", "appointments", "donations");
+                "closedAt", "closeReason", "totals.invited.value", "totals.invited.masked",
+                "totals.appointments.value", "totals.appointments.masked", "totals.donations.value",
+                "totals.donations.masked");
         return new AllowedFields(lists.done());
     }
 
@@ -98,33 +112,56 @@ public final class AllowedFields {
 
     /** The names allowed for that type: the member, and for an object or a list of objects the members inside it. */
     public Map<String, Set<String>> of(String eventType) {
-        return lists.getOrDefault(eventType, Map.of());
+        Map<String, Set<String>> names = new LinkedHashMap<>();
+        lists.getOrDefault(eventType, Map.of()).forEach((name, member) -> names.put(name, member.inside().keySet()));
+        return names;
+    }
+
+    /** Every member that may be stored of that type, as a path with dots: {@code units.unitId}. */
+    public Set<String> paths(String eventType) {
+        Set<String> paths = new LinkedHashSet<>();
+        paths("", lists.getOrDefault(eventType, Map.of()), paths);
+        return paths;
+    }
+
+    private static void paths(String prefix, Map<String, Member> members, Set<String> paths) {
+        members.forEach((name, member) -> {
+            if (member.plain()) {
+                paths.add(prefix + name);
+            } else {
+                paths(prefix + name + ".", member.inside(), paths);
+            }
+        });
     }
 
     /** What may be stored of that event. */
     public StoredEvent keep(IncomingEvent event) {
-        Map<String, Set<String>> allowed = lists.get(event.eventType());
-        Map<String, Object> kept = new LinkedHashMap<>();
-        if (allowed != null && event.payload() != null) {
-            allowed.forEach((name, inside) -> {
-                if (event.payload().containsKey(name)) {
-                    Object value = event.payload().get(name);
-                    Object safe = inside.isEmpty() ? scalars(value) : objects(value, inside);
-                    if (safe != DROPPED) {
-                        kept.put(name, safe);
-                    }
-                }
-            });
-        }
+        Map<String, Member> allowed = lists.get(event.eventType());
+        Map<String, Object> kept = allowed == null || event.payload() == null ? Map.of()
+                : members(event.payload(), allowed);
         String aggregateId = event.eventType().startsWith(DONORS) ? "" : event.aggregateId();
         return new StoredEvent(event.eventId(), event.eventType(), event.producer(), aggregateId,
                 event.aggregateVersion(), event.occurredAt(), event.schemaVersion(), event.correlationId(),
-                allowed != null, Collections.unmodifiableMap(kept));
+                allowed != null, kept);
     }
 
     private static final Object DROPPED = new Object();
 
-    /** A scalar, or the scalars of a list. An object is never kept under a plain name. */
+    /** Of an object, the members that are listed, each with what it may keep. */
+    private static Map<String, Object> members(Map<?, ?> object, Map<String, Member> listed) {
+        Map<String, Object> kept = new LinkedHashMap<>();
+        listed.forEach((name, member) -> {
+            if (object.containsKey(name)) {
+                Object safe = member.plain() ? scalars(object.get(name)) : objects(object.get(name), member.inside());
+                if (safe != DROPPED) {
+                    kept.put(name, safe);
+                }
+            }
+        });
+        return Collections.unmodifiableMap(kept);
+    }
+
+    /** A scalar, or the scalars of a list. An object is never kept under a plain member. */
     private static Object scalars(Object value) {
         if (value instanceof Map<?, ?>) {
             return DROPPED;
@@ -136,7 +173,7 @@ public final class AllowedFields {
     }
 
     /** The listed members of an object, or of each object of a list. */
-    private static Object objects(Object value, Set<String> inside) {
+    private static Object objects(Object value, Map<String, Member> inside) {
         if (value instanceof Map<?, ?> object) {
             return members(object, inside);
         }
@@ -152,50 +189,36 @@ public final class AllowedFields {
         return value == null ? null : DROPPED;
     }
 
-    private static Map<String, Object> members(Map<?, ?> object, Set<String> inside) {
-        Map<String, Object> kept = new LinkedHashMap<>();
-        for (String name : inside) {
-            if (object.containsKey(name) && scalar(object.get(name))) {
-                kept.put(name, object.get(name));
-            }
-        }
-        return Collections.unmodifiableMap(kept);
-    }
-
     private static boolean scalar(Object value) {
         return value == null || value instanceof String || value instanceof Number || value instanceof Boolean;
     }
 
-    /** Builds the lists in the order they are written. */
+    /** Builds the lists in the order they are written. A dot in a name goes inside an object. */
     private static final class Lists {
 
-        private final Map<String, Map<String, Set<String>>> lists = new LinkedHashMap<>();
-        private Map<String, Set<String>> current;
+        private final Map<String, Map<String, Member>> lists = new LinkedHashMap<>();
+        private Map<String, Member> current;
 
-        Lists type(String eventType, String... names) {
+        Lists type(String eventType, String... paths) {
             current = new LinkedHashMap<>();
             if (lists.put(eventType, current) != null) {
                 throw new IllegalStateException(eventType + " is listed twice");
             }
-            return and(names);
+            return and(paths);
         }
 
-        Lists and(String... names) {
-            for (String name : names) {
-                current.put(name, Set.of());
+        Lists and(String... paths) {
+            for (String path : paths) {
+                Map<String, Member> level = current;
+                for (String name : path.split("\\.")) {
+                    level = level.computeIfAbsent(name, added -> new Member(new LinkedHashMap<>())).inside();
+                }
             }
             return this;
         }
 
-        Lists with(String object, String... inside) {
-            current.put(object, Collections.unmodifiableSet(new LinkedHashSet<>(List.of(inside))));
-            return this;
-        }
-
-        Map<String, Map<String, Set<String>>> done() {
-            Map<String, Map<String, Set<String>>> copy = new LinkedHashMap<>();
-            lists.forEach((type, names) -> copy.put(type, Collections.unmodifiableMap(names)));
-            return Collections.unmodifiableMap(copy);
+        Map<String, Map<String, Member>> done() {
+            return Collections.unmodifiableMap(lists);
         }
     }
 }

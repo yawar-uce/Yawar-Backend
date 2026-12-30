@@ -49,6 +49,39 @@ class AllowedFieldsTest {
         }
     }
 
+    /** A member that the contract describes as an object cannot be listed as if it were a number: it would be dropped. */
+    @Test
+    void everyListedMemberIsAPlainMemberOfTheContractHoweverDeepItIs() throws IOException {
+        Map<String, Set<String>> contract = contractPaths();
+        assertThat(allowed.eventTypes()).isNotEmpty();
+        for (String type : allowed.eventTypes()) {
+            assertThat(contract.get(type)).as(type).isNotNull().containsAll(allowed.paths(type));
+        }
+    }
+
+    @Test
+    void theTotalsOfAClosedCampaignKeepTheirNumberAndWhetherTheyAreMasked() {
+        Map<String, Object> donations = new LinkedHashMap<>();
+        donations.put("value", null);
+        donations.put("masked", true);
+        donations.put("donorId", DONOR);
+        Map<String, Object> totals = new LinkedHashMap<>();
+        totals.put("invited", Map.of("value", 100, "masked", false));
+        totals.put("appointments", Map.of("value", 12, "masked", false, "names", List.of("someone")));
+        totals.put("donations", donations);
+        totals.put("notSent", Map.of("value", 3, "masked", true));
+
+        StoredEvent closed = allowed.keep(event("campaigns.campaign.closed", "c-1", Map.of("totals", totals)));
+
+        Map<String, Object> keptDonations = new LinkedHashMap<>();
+        keptDonations.put("value", null);
+        keptDonations.put("masked", true);
+        assertThat(closed.payload()).containsOnlyKeys("totals");
+        assertThat(closed.payload().get("totals")).isEqualTo(Map.of("invited", Map.of("value", 100, "masked", false),
+                "appointments", Map.of("value", 12, "masked", false), "donations", keptDonations));
+        assertThat(closed.toString()).doesNotContain(DONOR).doesNotContain("someone");
+    }
+
     @Test
     void noListNamesAPersonAFreeTextOrTheWayFromAUnitToAnAppointment() {
         assertThat(allowed.eventTypes()).isNotEmpty();
@@ -172,11 +205,11 @@ class AllowedFieldsTest {
         reserved.put("reservationId", "r-1");
         reserved.put("quantity", 1);
         reserved.put("units", List.of(unit, "not an object"));
-        Map<String, Object> totals = Map.of("invited", 10, "appointments", 4, "donations", 3, "notSent", 2);
 
         StoredEvent units = allowed.keep(event("inventory.units.reserved", "r-1", reserved));
-        StoredEvent closed = allowed.keep(event("campaigns.campaign.closed", "c-1", Map.of("totals", totals)));
         StoredEvent wrong = allowed.keep(event("campaigns.campaign.closed", "c-1", Map.of("totals", "ten")));
+        StoredEvent plainNumbers = allowed.keep(event("campaigns.campaign.closed", "c-1",
+                Map.of("totals", Map.of("invited", 10, "appointments", 4, "donations", 3))));
 
         Map<String, Object> keptUnit = new LinkedHashMap<>();
         keptUnit.put("unitId", "u-1");
@@ -185,8 +218,8 @@ class AllowedFieldsTest {
         keptUnit.put("fridgeId", null);
         assertThat(units.payload()).containsOnlyKeys("reservationId", "quantity", "units")
                 .containsEntry("units", List.of(keptUnit));
-        assertThat(closed.payload()).containsExactly(
-                Map.entry("totals", Map.of("invited", 10, "appointments", 4, "donations", 3)));
+        assertThat(plainNumbers.payload()).as("a number where the contract has an object is not kept")
+                .containsExactly(Map.entry("totals", Map.of()));
         assertThat(wrong.known()).isTrue();
         assertThat(wrong.payload()).isEmpty();
     }
@@ -237,6 +270,47 @@ class AllowedFieldsTest {
             }
         }
         return events;
+    }
+
+    /** Every plain member of the payload of every event of the contracts, as a path with dots. */
+    private static Map<String, Set<String>> contractPaths() throws IOException {
+        Map<String, Set<String>> events = new TreeMap<>();
+        for (Map.Entry<String, String> publisher : PUBLISHERS.entrySet()) {
+            Path file = Path.of("..", "docs", "asyncapi", publisher.getKey() + ".yaml");
+            Map<String, Object> document;
+            try (Reader reader = Files.newBufferedReader(file)) {
+                document = new Yaml().load(reader);
+            }
+            for (Object operation : object(document.get("operations")).values()) {
+                Map<String, Object> channel = resolved(document, object(operation).get("channel"));
+                String address = String.valueOf(channel.get("address"));
+                if (!"send".equals(object(operation).get("action")) || !address.startsWith(publisher.getValue())) {
+                    continue;
+                }
+                for (Object message : object(channel.get("messages")).values()) {
+                    Map<String, Object> envelope = resolved(document, resolved(document, message).get("payload"));
+                    Set<String> paths = new TreeSet<>();
+                    plain(document, resolved(document, properties(document, envelope).get("payload")), "", paths);
+                    events.put(address, paths);
+                }
+            }
+        }
+        return events;
+    }
+
+    /** Adds the members of the schema that are not objects; of those that are (or are lists of them), what is inside. */
+    private static void plain(Map<String, Object> document, Map<String, Object> schema, String prefix, Set<String> paths) {
+        properties(document, schema).forEach((name, described) -> {
+            Map<String, Object> member = resolved(document, described);
+            if (member.get("items") != null) {
+                member = resolved(document, member.get("items"));
+            }
+            if (properties(document, member).isEmpty()) {
+                paths.add(prefix + name);
+            } else {
+                plain(document, member, prefix + name + ".", paths);
+            }
+        });
     }
 
     /** The properties of a schema, with those of its {@code allOf} parts. */
