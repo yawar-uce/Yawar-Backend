@@ -149,10 +149,14 @@ class ResolveAudienceConsumerIT extends AbstractAudienceIT {
         double before = unreadable();
         Envelope command = command("COUNT", "AB_POS", point);
 
-        deliver(command);
+        try {
+            deliver(command);
 
-        assertThat(payloads(command)).singleElement().satisfies(p -> assertThat(p.get("total").asInt()).isEqualTo(3));
-        assertThat(unreadable() - before).isEqualTo(1.0);
+            assertThat(payloads(command)).singleElement().satisfies(p -> assertThat(p.get("total").asInt()).isEqualTo(3));
+            assertThat(unreadable() - before).isEqualTo(1.0);
+        } finally {
+            remove(donors.get(1));
+        }
     }
 
     @Test

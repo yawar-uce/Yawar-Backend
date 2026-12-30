@@ -84,6 +84,14 @@ abstract class AbstractAudienceIT extends AbstractDonorsIT {
         return id;
     }
 
+    /** Takes out the donors that a test damaged on purpose, with their consents. */
+    void remove(UUID... donors) {
+        for (UUID donor : donors) {
+            jdbc.sql("DELETE FROM consent WHERE donor_id = ?").param(donor).update();
+            jdbc.sql("DELETE FROM donor WHERE id = ?").param(donor).update();
+        }
+    }
+
     void consent(UUID donor, String purpose) {
         jdbc.sql("INSERT INTO consent (id, donor_id, purpose, policy_version, granted_at) VALUES (?, ?, ?, 'v1', now())")
                 .params(UUID.randomUUID(), donor, purpose).update();
