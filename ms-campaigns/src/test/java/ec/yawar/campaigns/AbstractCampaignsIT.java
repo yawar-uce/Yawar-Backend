@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.List;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -20,7 +21,10 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
@@ -31,6 +35,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.mongodb.MongoDBContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Real MongoDB 8.0 (a replica set of one node, as in every environment) and RabbitMQ 4.2, started once per JVM and
@@ -47,6 +53,7 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 public abstract class AbstractCampaignsIT {
 
     protected static final Instant NOW = Instant.parse("2090-03-04T15:00:00Z");
+    protected static final JsonMapper JSON = JsonMapper.builder().build();
     protected static final Duration PATIENCE = Duration.ofSeconds(Long.getLong("it.patience", 60));
 
     /** The image of the local stack and of the chart. */
@@ -115,6 +122,21 @@ public abstract class AbstractCampaignsIT {
 
     protected void moveClockTo(Instant instant) {
         clock.set(instant);
+    }
+
+    /** The payloads of the messages of that type in the outbox, published or not, in the order they were written. */
+    protected List<JsonNode> outbox(String eventType) {
+        return outboxDocuments(eventType).stream()
+                .map(document -> JSON.readTree(document.getString("payload"))).toList();
+    }
+
+    protected List<Document> outboxDocuments(String eventType) {
+        return mongo.find(new Query(Criteria.where("eventType").is(eventType))
+                .with(Sort.by("createdAt", "_id")), Document.class, "outbox");
+    }
+
+    protected long campaigns() {
+        return mongo.getCollection("campaigns").countDocuments();
     }
 
     /** A token with that realm role. */

@@ -1,6 +1,7 @@
 package ec.yawar.campaigns.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -25,6 +26,11 @@ class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/health/live", "/health/ready", "/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
+                        // Campaigns (docs/openapi/ms-campaigns.yaml): the auditor only reads.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/campaigns", "/api/v1/campaigns/**")
+                        .hasAnyRole("recruitment", "administrator", "auditor")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/campaigns")
+                        .hasAnyRole("recruitment", "administrator")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.
