@@ -70,6 +70,18 @@ info:
     | `internal-error` | 500 | Error interno | Ocurrió un error inesperado. Inténtalo de nuevo más tarde. |
     | `analytics-unavailable` | 503 | Indicadores no disponibles | No pudimos consultar los indicadores. Intenta de nuevo en unos segundos. |
 
+    That table is complete: the service answers no other code. What is **not** an error:
+
+    - A date that is not `YYYY-MM-DD`, or a missing `from`, `to` or `format` in the reports, is `invalid-request` with
+      `fields` naming the parameter and no `code`. A date after today is accepted: those days simply have no data. The
+      two date codes come with `fields: [from, to]` and mean the same in the dashboard and in the reports.
+    - There is no "a training is already running" error. `POST /models/train` with a new key while one runs answers
+      202 with a new run in QUEUED; with the same key and body, 202 with the same run.
+    - Too little history is never an HTTP error: the forecasts answer 200 with `status: INSUFFICIENT_DATA`, and a run
+      ends SUCCEEDED with `outcome: NO_DATA`. A run that FAILED says why in `errorCode` (DATABASE_UNAVAILABLE or
+      INTERNAL today; show a generic message for a value you do not know).
+    - The service has no rate limit of its own: a 429 always comes from the API Gateway.
+
     Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
     decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
     unavailable, 504 when the call was cut).
