@@ -109,12 +109,14 @@ yawar:
     clickhouse:
       # The HTTP interface of ClickHouse, with the account of this service (never `default`). No password here:
       # the service does not start without ANALYTICS_DB_PASSWORD.
-      # YAW-DOC-07 §9.4: no connection attempt waits longer than 2 s and no statement longer than 5 s.
+      # YAW-DOC-07 §9.4: no connection attempt waits longer than 2 s and no statement longer than 5 s. The wait for a
+      # connection is 1 s: with ClickHouse down the 503 of this service has to arrive before the API Gateway gives up
+      # at 2 s and answers 504 itself (GatewayBudgetTest).
       url: ${ANALYTICS_DB_URL:http://localhost:8123}
       database: ${ANALYTICS_DB_NAME:analytics_db}
       user: ${ANALYTICS_DB_USER:analytics_app}
       password: ${ANALYTICS_DB_PASSWORD}
-      connect-timeout: 2s
+      connect-timeout: 1s
       query-timeout: 5s
     ingestion:
       # The events of the queue analytics.events are stored in batches of batch-size or of batch-wait, whichever

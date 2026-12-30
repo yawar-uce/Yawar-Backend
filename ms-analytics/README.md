@@ -43,7 +43,8 @@ Everything comes from the environment; nothing in `application.yml` is a credent
 | `yawar.analytics.archive.command`, `yawar.analytics.archive.month` | none | only in the run of the command that archives or restores one month |
 | `RABBITMQ_*`, `KEYCLOAK_*`, `EUREKA_*`, `CONFIG_*`, `OTEL_EXPORTER_OTLP_ENDPOINT` | as in the other services | broker, tokens, discovery, configuration, traces |
 
-`yawar.analytics.clickhouse.connect-timeout` (2 s) and `query-timeout` (5 s) bound every call. `yawar-config` has no
+`yawar.analytics.clickhouse.connect-timeout` (1 s, less than the 2 s the API Gateway waits, so the 503 of the service
+arrives) and `query-timeout` (5 s) bound every call. `yawar-config` has no
 file for this service: its values are here, and `application*.yml` of that repository still applies.
 
 ## ClickHouse

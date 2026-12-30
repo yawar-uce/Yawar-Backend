@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -121,9 +122,8 @@ class AnalyticsForecastE2E {
         assertThat(forecasts.<List<Map<String, Object>>>path("items")).as("blood types by components").hasSize(32)
                 .anySatisfy(item -> assertThat(item.get("status")).isEqualTo("OK"));
 
-        Response models = get(stack, administrator, MODELS);
-        assertThat(models.statusCode()).as("models: %s", models.asString()).isEqualTo(200);
-        assertThat(models.asString()).contains("CURRENT");
+        assertThat(versions(stack, administrator)).as("one current version among all of them")
+                .filteredOn(version -> "CURRENT".equals(version.get("status"))).hasSize(1);
 
         LocalDate today = LocalDate.now(ZoneId.of("America/Guayaquil"));
         String period = "&dataset=DEMO&from=" + today.minusDays(89) + "&to=" + today;
@@ -156,6 +156,22 @@ class AnalyticsForecastE2E {
                 () -> assertThat(tooLong.statusCode()).as("too long: %s", tooLong.asString()).isEqualTo(400),
                 () -> assertThat(tooLong.contentType()).startsWith("application/problem+json"),
                 () -> assertThat(noFormat.statusCode()).as("no format: %s", noFormat.asString()).isEqualTo(400));
+    }
+
+    /**
+     * Every version of the fictitious dataset. They come in pages, the newest first, and the current one is as old as
+     * the last training that improved: in a stack that has trained many times it is not in the first page.
+     */
+    private static List<Map<String, Object>> versions(E2eEnvironment.Stack stack, String token) {
+        List<Map<String, Object>> all = new ArrayList<>();
+        int pages = 1;
+        for (int page = 0; page < pages; page++) {
+            Response answer = get(stack, token, MODELS + "&page=" + page);
+            assertThat(answer.statusCode()).as("models, page %s: %s", page, answer.asString()).isEqualTo(200);
+            all.addAll(answer.<List<Map<String, Object>>>path("items"));
+            pages = answer.<Integer>path("totalPages");
+        }
+        return all;
     }
 
     private static Response get(E2eEnvironment.Stack stack, String token, String path) {
