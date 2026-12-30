@@ -206,7 +206,7 @@ fails like the ones above, with `E2E_REQUIRE_ANALYTICS=true`. The training needs
 | `..._aTrainingOnTheFictitiousData_givesAForecast_andAReportThatSaysSo` | `POST /models/train` with DEMO -> 202 and the run; the same key is the same run; the run ends SUCCEEDED with a version -> 32 forecasts of the current model -> the report as CSV and as PDF |
 | `..._aPeriodThatEndsBeforeItStartsIs400_andOneOverAYearToo` | a period that goes backwards, one of 400 days and a report without format -> 400 problem+json |
 
-The class compiles and has not been run yet: it needs Keycloak, the platform, ClickHouse and ms-analytics at once.
+It needs Keycloak, the platform, ClickHouse and ms-analytics at once.
 The same rules are proved without the stack by the integration tests of the service.
 
 Leftovers: each run adds a training run and, when it is better, a model version of the dataset `DEMO`.
