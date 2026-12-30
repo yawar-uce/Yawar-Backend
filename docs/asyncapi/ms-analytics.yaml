@@ -327,7 +327,7 @@ components:
       name: ForecastUpdated
       title: Forecast updated
       summary: A new model version is the current one.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -368,7 +368,7 @@ components:
       name: ShortagePredicted
       title: Shortage predicted
       summary: Next week more units will be asked for than there will be.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:
@@ -409,7 +409,7 @@ components:
       name: Train
       title: Train
       summary: Run one training of the forecast models.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:

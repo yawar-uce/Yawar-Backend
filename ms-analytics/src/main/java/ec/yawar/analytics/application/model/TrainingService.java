@@ -34,19 +34,22 @@ public class TrainingService {
     private final RunStore runs;
     private final ModelStore models;
     private final DemandHistory history;
+    private final Announcer announcer;
     private final Clock clock;
 
-    public TrainingService(RunStore runs, ModelStore models, DemandHistory history, Clock clock) {
+    public TrainingService(RunStore runs, ModelStore models, DemandHistory history, Announcer announcer,
+            Clock clock) {
         this.runs = runs;
         this.models = models;
         this.history = history;
+        this.announcer = announcer;
         this.clock = clock;
     }
 
     /**
      * Trains the dataset of the run with the whole weeks there are, keeps the result as a new version, makes it the
-     * current one only if it is better over the same weeks, and leaves the forecast of today in force. A failure ends
-     * the run as FAILED; it is never thrown.
+     * current one only if it is better over the same weeks, leaves the forecast of today in force and keeps what
+     * the other services have to be told. A failure ends the run as FAILED; it is never thrown.
      *
      * @return false only when not even the state of the run could be read or written: the same run must then be
      *         handed in again later
@@ -101,7 +104,10 @@ public class TrainingService {
             models.retireBefore(made);
         }
         TrainedModel today = promoted ? made.model() : Training.refit(inForce.model(), histories, lastWeek);
-        models.saveForecast(new CurrentForecast(dataset, inForce.version(), inForce.trainedAt(), now, today));
+        CurrentForecast forecast = new CurrentForecast(dataset, inForce.version(), inForce.trainedAt(), now, today);
+        models.saveForecast(forecast);
+        // What the run has to say is kept before the run is written as ended: a run that ended has said it.
+        announcer.announce(run, inForce, forecast);
         return run.succeeded(promoted ? TrainingRun.Outcome.PROMOTED : TrainingRun.Outcome.KEPT_CURRENT,
                 made.version(), now);
     }

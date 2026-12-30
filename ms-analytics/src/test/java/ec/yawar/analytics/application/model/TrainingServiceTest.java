@@ -2,9 +2,14 @@ package ec.yawar.analytics.application.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ec.yawar.analytics.application.forecast.DemandHistory;
 import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
+import ec.yawar.analytics.application.indicators.IndicatorsReader;
+import ec.yawar.analytics.application.publication.InMemoryPublications;
 import ec.yawar.analytics.domain.forecast.ForecastMethod;
 import ec.yawar.analytics.domain.forecast.WeeklyDemand;
 import ec.yawar.analytics.domain.indicators.Dataset;
@@ -15,6 +20,7 @@ import ec.yawar.analytics.domain.model.TrainingRun;
 import ec.yawar.analytics.domain.model.TrainingRun.Outcome;
 import ec.yawar.analytics.domain.model.TrainingRun.Status;
 import ec.yawar.analytics.domain.model.TrainingRun.Trigger;
+import ec.yawar.analytics.domain.publication.Publication;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -72,7 +78,11 @@ class TrainingServiceTest {
         }
     };
 
-    private final TrainingService service = new TrainingService(store, store, history, clock);
+    private final InMemoryPublications publications = new InMemoryPublications();
+    private final IndicatorsReader reader = mock(IndicatorsReader.class);
+    private boolean publishDemoShortages;
+    private final Announcer announcer = new Announcer(reader, publications, () -> publishDemoShortages, clock);
+    private final TrainingService service = new TrainingService(store, store, history, announcer, clock);
 
     private UUID queued(Dataset dataset) {
         UUID id = UUID.randomUUID();
@@ -309,6 +319,86 @@ class TrainingServiceTest {
                 .containsExactly(ModelStatus.REPLACED, ModelStatus.CURRENT);
         assertThat(run(second).outcome()).isEqualTo(Outcome.PROMOTED);
         assertThat(store.forecasts.get(Dataset.REAL).modelVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void aRunThatEndsHasAlreadyKeptWhatItHasToSay() {
+        List<String> stateOfTheRunWhenItWasKept = new ArrayList<>();
+        InMemoryPublications watched = new InMemoryPublications() {
+            @Override
+            public synchronized boolean add(Publication publication) {
+                stateOfTheRunWhenItWasKept.add(publication.eventType() + " while "
+                        + store.find(UUID.fromString(publication.correlationId())).orElseThrow().status());
+                return super.add(publication);
+            }
+        };
+        TrainingService watchedService = new TrainingService(store, store, history,
+                new Announcer(reader, watched, () -> false, clock), clock);
+        UUID id = queued(Dataset.DEMO);
+
+        assertThat(watchedService.run(id)).isTrue();
+
+        assertThat(run(id).status()).isEqualTo(Status.SUCCEEDED);
+        assertThat(stateOfTheRunWhenItWasKept).containsExactly("analytics.forecast.updated while RUNNING");
+        assertThat(watched.kept.values()).hasSize(1);
+        Publication said = watched.kept.values().iterator().next();
+        assertThat(said.aggregateId()).isEqualTo("DEMO");
+        assertThat(said.aggregateVersion()).isEqualTo(1);
+        assertThat(said.correlationId()).isEqualTo(id.toString());
+        assertThat(said.occurredAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void theShortagesOfTheRealDatasetAreKeptWithTheRunAndNothingIsSaidWithoutData() {
+        when(reader.availableUnits(Dataset.REAL, Instant.parse("2090-03-06T05:00:00Z"))).thenReturn(List.of());
+        UUID id = queued(Dataset.REAL);
+
+        service.run(id);
+
+        assertThat(publications.kept.values()).extracting(one -> one.eventType() + " " + one.aggregateId())
+                .containsExactly("analytics.forecast.updated REAL",
+                        "analytics.shortage.predicted REAL:O_POS:RBC:2090-03-06");
+        assertThat(publications.kept.values()).extracting(Publication::correlationId).containsOnly(id.toString());
+
+        publications.kept.clear();
+        weeks = 2;
+        UUID withoutData = queued(Dataset.REAL);
+        service.run(withoutData);
+        assertThat(run(withoutData).outcome()).isEqualTo(Outcome.NO_DATA);
+        assertThat(publications.kept).isEmpty();
+    }
+
+    @Test
+    void aTrainingThatKeepsTheCurrentModelSaysNoNewVersion() {
+        when(reader.availableUnits(any(), any())).thenReturn(List.of());
+        service.run(queued(Dataset.REAL));
+        assertThat(publications.kept.values()).hasSize(2);
+        UUID second = queued(Dataset.REAL);
+
+        service.run(second);
+
+        assertThat(run(second).outcome()).isEqualTo(Outcome.KEPT_CURRENT);
+        assertThat(store.of(Dataset.REAL)).hasSize(2);
+        assertThat(publications.kept.values()).as("the rejected version is not announced").hasSize(2);
+        assertThat(publications.kept.values()).extracting(Publication::aggregateVersion).containsOnly(1);
+    }
+
+    @Test
+    void whenWhatItHasToSayCannotBeKeptTheRunFailsAndSaysWhy() {
+        publications.failure = new AnalyticsUnavailableException("down", null);
+        UUID id = queued(Dataset.DEMO);
+
+        assertThat(service.run(id)).isTrue();
+
+        assertThat(run(id).status()).isEqualTo(Status.FAILED);
+        assertThat(run(id).errorCode()).isEqualTo(TrainingRun.DATABASE_UNAVAILABLE);
+        publications.failure = null;
+        UUID next = queued(Dataset.DEMO);
+        service.run(next);
+        assertThat(run(next).status()).isEqualTo(Status.SUCCEEDED);
+        assertThat(publications.kept.values()).as("the next training says which version is the current one")
+                .extracting(one -> one.eventType() + " " + one.aggregateId() + " v" + one.aggregateVersion())
+                .containsExactly("analytics.forecast.updated DEMO v1");
     }
 
     @Test

@@ -29,6 +29,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
@@ -50,6 +51,12 @@ class TrainingQueueIT extends AbstractAnalyticsIT {
         for (String table : List.of("model_versions", "forecasts", "training_runs")) {
             clickHouse.execute("TRUNCATE TABLE " + table, Map.of());
         }
+    }
+
+    /** A training that is still running would write after the next test empties the tables. */
+    @AfterEach
+    void everyTrainingEnds() {
+        theTrainingsEnd();
     }
 
     /** What the broker says of a queue (its management API). */
