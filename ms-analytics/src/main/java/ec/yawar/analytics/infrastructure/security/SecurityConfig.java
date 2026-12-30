@@ -30,6 +30,8 @@ class SecurityConfig {
                         .hasAnyRole("recruitment", "logistics", "administrator", "auditor")
                         .requestMatchers(HttpMethod.GET, "/api/v1/analytics/expiry-risk")
                         .hasAnyRole("logistics", "administrator", "auditor")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/analytics/models/train").hasRole("administrator")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/analytics/models/runs/*").hasRole("administrator")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
                 // Stateless bearer-token API: no sessions, no cookies, so no CSRF tokens.

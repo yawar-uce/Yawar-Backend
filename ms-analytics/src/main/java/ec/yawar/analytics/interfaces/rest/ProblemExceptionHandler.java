@@ -1,6 +1,7 @@
 package ec.yawar.analytics.interfaces.rest;
 
 import ec.yawar.analytics.application.indicators.AnalyticsUnavailableException;
+import ec.yawar.analytics.application.model.IdempotencyKeyReusedException;
 import ec.yawar.analytics.domain.indicators.InvalidPeriodException;
 import java.net.URI;
 import java.util.List;
@@ -12,6 +13,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -48,6 +50,33 @@ class ProblemExceptionHandler {
         problem.setProperty("fields", List.of("from", "to"));
         problem.setProperty("code", inverted ? "date-range-inverted" : "date-range-too-long");
         return problem;
+    }
+
+    /** A body that is not there or is not JSON. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ProblemDetail unreadableBody(HttpMessageNotReadableException e) {
+        return invalidRequest();
+    }
+
+    @ExceptionHandler(IdempotencyKeyException.class)
+    ProblemDetail idempotencyKey(IdempotencyKeyException e) {
+        return e.reason() == IdempotencyKeyException.Reason.REQUIRED
+                ? problem(HttpStatus.BAD_REQUEST, "idempotency-key-required", "Falta Idempotency-Key",
+                        "Envía en Idempotency-Key una clave única para esta solicitud.")
+                : problem(HttpStatus.BAD_REQUEST, "idempotency-key-invalid", "Idempotency-Key no válida",
+                        "La clave debe tener de 8 a 64 letras, dígitos o los signos . _ : -");
+    }
+
+    @ExceptionHandler(IdempotencyKeyReusedException.class)
+    ProblemDetail idempotencyKeyReused(IdempotencyKeyReusedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "idempotency-key-reused", "Clave de idempotencia ya usada",
+                "Esa clave ya se usó para una solicitud con otros datos.");
+    }
+
+    @ExceptionHandler(TrainingRunNotFoundException.class)
+    ProblemDetail trainingRunNotFound(TrainingRunNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "training-run-not-found", "Entrenamiento no encontrado",
+                "No encontramos ese entrenamiento.");
     }
 
     /** ClickHouse does not answer: the client is told when to come back, never a figure in its place. */

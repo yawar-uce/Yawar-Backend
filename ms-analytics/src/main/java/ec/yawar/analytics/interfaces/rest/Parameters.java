@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Reads the query parameters of one request as the contract describes them and remembers the names of those that
@@ -58,6 +59,20 @@ final class Parameters {
         }
         invalid.add("dataset");
         return Dataset.REAL;
+    }
+
+    /** The dataset in a member of a JSON body; REAL when the member is not there. Anything but an object has no members. */
+    Dataset dataset(JsonNode body, String member) {
+        if (!body.isObject()) {
+            invalid.add(member);
+            return Dataset.REAL;
+        }
+        JsonNode value = body.get(member);
+        if (value == null) {
+            return Dataset.REAL;
+        }
+        // A null, a number or a list is not a dataset: a text that is none either.
+        return dataset(value.isString() ? value.asString() : "");
     }
 
     /** @throws InvalidParameterException when some parameter could not be read */
