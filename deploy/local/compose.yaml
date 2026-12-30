@@ -732,6 +732,8 @@ services:
       CAMPAIGNS_DB_USER: ${CAMPAIGNS_DB_USER:-campaigns_app}
       # Not `:?`: an .env created before this service must keep working for the other profiles.
       CAMPAIGNS_DB_PASSWORD: ${CAMPAIGNS_DB_PASSWORD:-}
+      # The secret the donor ids are hashed with. Without a value in .env, the one of the example.
+      CAMPAIGNS_CONTACT_KEY: ${CAMPAIGNS_CONTACT_KEY:-change-me-campaigns-contact-key-local}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}

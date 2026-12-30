@@ -2,9 +2,11 @@ package ec.yawar.campaigns.application;
 
 import ec.yawar.campaigns.application.port.CampaignResults;
 import ec.yawar.campaigns.domain.Campaign;
+import ec.yawar.campaigns.domain.CampaignTemplate;
 import ec.yawar.platform.outbox.OutboxMessage;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /** The messages of this service, as docs/asyncapi/ms-campaigns.yaml describes them. No message holds a person. */
 final class CampaignMessages {
@@ -12,6 +14,7 @@ final class CampaignMessages {
     static final String RESOLVE_AUDIENCE = "donors.resolve-audience";
     static final String CAMPAIGN_LAUNCHED = "campaigns.campaign.launched";
     static final String CAMPAIGN_CLOSED = "campaigns.campaign.closed";
+    static final String SEND_INVITATION = "notifications.send-invitation";
 
     private CampaignMessages() {
     }
@@ -50,6 +53,19 @@ final class CampaignMessages {
         published.put("donations", total(totals.donations()));
         payload.put("totals", published);
         return OutboxMessage.event(CAMPAIGN_CLOSED, "campaign", campaign.id().toString(), campaign.version(), payload);
+    }
+
+    /**
+     * One invitation for one donor. It names the invitation and the donor, and nothing of the campaign: no id of it,
+     * no blood type, no point. The text is the fixed one of the template.
+     */
+    static OutboxMessage invitation(UUID invitationId, UUID donorId, CampaignTemplate template) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("invitationId", invitationId.toString());
+        payload.put("donorId", donorId.toString());
+        payload.put("subject", template.subject());
+        payload.put("body", template.body());
+        return OutboxMessage.command(SEND_INVITATION, "invitation", invitationId.toString(), 1, payload);
     }
 
     private static Map<String, Object> identity(Campaign campaign) {

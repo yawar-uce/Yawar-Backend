@@ -1,6 +1,7 @@
 package ec.yawar.campaigns.infrastructure.messaging;
 
 import ec.yawar.campaigns.application.CampaignAutomation;
+import ec.yawar.campaigns.application.LaunchPages;
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.inbox.BaseConsumer;
 import ec.yawar.platform.inbox.ConsumerSupport;
@@ -24,12 +25,17 @@ public class AudienceResolvedConsumer extends BaseConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(AudienceResolvedConsumer.class);
     private static final Set<String> COUNT_MEMBERS = Set.of("audienceId", "mode", "total");
+    private static final Set<String> LAUNCH_MEMBERS =
+            Set.of("audienceId", "mode", "total", "page", "pages", "donorIds");
+    private static final int MOST_DONORS_IN_A_PAGE = 200;
 
     private final CampaignAutomation automation;
+    private final LaunchPages launchPages;
 
-    AudienceResolvedConsumer(ConsumerSupport support, CampaignAutomation automation) {
+    AudienceResolvedConsumer(ConsumerSupport support, CampaignAutomation automation, LaunchPages launchPages) {
         super(support);
         this.automation = automation;
+        this.launchPages = launchPages;
     }
 
     @Override
@@ -54,6 +60,18 @@ public class AudienceResolvedConsumer extends BaseConsumer {
                 log.info("Audience answer {}: the number of a campaign arrived", envelope.eventId());
             }
             case "LAUNCH" -> {
+                payload.onlyMembers(LAUNCH_MEMBERS);
+                payload.notNegative("total");
+                int page = payload.notNegative("page");
+                int pages = payload.positive("pages");
+                if (page >= pages) {
+                    throw payload.invalid("page is past the last one");
+                }
+                LaunchPages.Result result = launchPages.page(audienceId, page, pages,
+                        payload.uuids("donorIds", MOST_DONORS_IN_A_PAGE));
+                // The numbers only: a donor is never written to a log.
+                log.info("Audience answer {}: page {} of {} of a launch, {} with {} invitation(s)",
+                        envelope.eventId(), page + 1, pages, result.outcome(), result.invitations());
             }
             default -> throw payload.invalid("mode is not one of the contract");
         }
