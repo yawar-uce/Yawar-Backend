@@ -123,6 +123,13 @@ yawar:
       batch-wait: 1s
       retry-delay: 5s
       confirm-timeout: 5s
+    archive:
+      # When the month that ended is archived, if its file is not there yet (America/Guayaquil); "-" never.
+      cron: "${ANALYTICS_ARCHIVE_CRON:0 30 6 * * *}"
+      # The folder of the files (Parquet, one per month). Local work only: it must be a volume to outlive the pod.
+      folder: ${ANALYTICS_ARCHIVE_FOLDER:./archive}
+      # The longest wait for ClickHouse to write or read one file.
+      timeout: 60s
     demo:
       # Whether the shortages computed from fictitious demand are published too (always with demo = true).
       publish-shortages: ${ANALYTICS_DEMO_PUBLISH_SHORTAGES:false}
