@@ -66,12 +66,48 @@ public final class Forecaster {
                 }
             }
         }
+        return answer(history, chosen, shortHistory, backtestWeeks, ofChosen, chosen == baseline ? null : ofBaseline);
+    }
+
+    /**
+     * The forecast with a method already decided: that of a model version, fitted to the history of today. Without
+     * method, or with fewer weeks than it needs, there is no forecast.
+     */
+    public SeriesForecast forecast(double[] history, ForecastMethod method) {
+        int weeks = history.length;
+        if (method == null || weeks < MINIMUM_WEEKS) {
+            return SeriesForecast.insufficient(weeks);
+        }
+        int backtestWeeks = Math.min(BACKTEST_WEEKS, weeks - MINIMUM_WEEKS);
+        ForecastStrategy strategy = strategy(method);
+        if (weeks - backtestWeeks < strategy.minimumWeeks()) {
+            return SeriesForecast.insufficient(weeks);
+        }
+        Accuracy ofBaseline = backtestWeeks > 0 ? Backtest.run(baseline, history, backtestWeeks).accuracy() : null;
+        boolean isBaseline = method == baseline.method();
+        Accuracy ofMethod = isBaseline || backtestWeeks == 0 ? ofBaseline
+                : Backtest.run(strategy, history, backtestWeeks).accuracy();
+        return answer(history, isBaseline ? baseline : strategy, weeks < SHORT_HISTORY, backtestWeeks, ofMethod,
+                isBaseline ? null : ofBaseline);
+    }
+
+    /** The strategy of a method, as this forecaster uses it. */
+    public static ForecastStrategy strategy(ForecastMethod method) {
+        return switch (method) {
+            case MOVING_AVERAGE -> new MovingAverage();
+            case HOLT -> new Holt();
+            case HOLT_WINTERS -> new HoltWinters();
+        };
+    }
+
+    private SeriesForecast answer(double[] history, ForecastStrategy chosen, boolean shortHistory, int backtestWeeks,
+            Accuracy ofChosen, Accuracy ofBaseline) {
         ForecastStrategy.Fit fit = chosen.fit(history.clone());
         List<Interval> ahead = new ArrayList<>(HORIZON);
         for (int week = 1; week <= HORIZON; week++) {
             ahead.add(Interval.of(fit, week));
         }
-        return new SeriesForecast(ForecastStatus.OK, chosen.method(), shortHistory, weeks, backtestWeeks, ahead,
-                ofChosen, chosen == baseline ? null : ofBaseline);
+        return new SeriesForecast(ForecastStatus.OK, chosen.method(), fit.parameters(), shortHistory, history.length,
+                backtestWeeks, ahead, ofChosen, ofBaseline);
     }
 }

@@ -1,5 +1,7 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.Map;
+
 /**
  * A way to forecast a weekly series from its own past (Strategy). Every implementation is plain arithmetic of this
  * service: no library decides a number.
@@ -29,5 +31,10 @@ public interface ForecastStrategy {
          * mean of the squared errors one week ahead. Zero when there is nothing to compare.
          */
         double deviation();
+
+        /** The parameters the method ended with, by name: what a model version keeps of it. */
+        default Map<String, Double> parameters() {
+            return Map.of();
+        }
     }
 }

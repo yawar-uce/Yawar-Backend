@@ -1,5 +1,7 @@
 package ec.yawar.analytics.domain.forecast;
 
+import java.util.Map;
+
 /**
  * Holt-Winters with an additive season: a level, a trend and one term per week of the year, each smoothed
  * exponentially. It needs two whole seasons: the first two give the starting level (the mean of the first), the
@@ -101,6 +103,11 @@ public final class HoltWinters implements ForecastStrategy {
         @Override
         public double forecast(int weeksAhead) {
             return level + weeksAhead * trend + terms[(weeks + weeksAhead - 1) % terms.length];
+        }
+
+        @Override
+        public Map<String, Double> parameters() {
+            return Map.of("alpha", alpha, "beta", beta, "gamma", gamma, "seasonLength", (double) terms.length);
         }
     }
 }

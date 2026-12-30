@@ -43,4 +43,28 @@ public record Accuracy(int weeks, Double mape, int mapeSkippedWeeks, Double wape
                 weeks.isEmpty() ? null : (double) inside / weeks.size(),
                 absolute, demand);
     }
+
+    /** The errors of several series as one: every week of every series counts the same. */
+    public static Accuracy together(List<Accuracy> parts) {
+        int weeks = 0;
+        int skipped = 0;
+        double absolute = 0;
+        double demand = 0;
+        double percentages = 0;
+        double inside = 0;
+        for (Accuracy part : parts) {
+            weeks += part.weeks();
+            skipped += part.mapeSkippedWeeks();
+            absolute += part.absoluteError();
+            demand += part.demand();
+            percentages += part.mape() == null ? 0 : part.mape() * (part.weeks() - part.mapeSkippedWeeks());
+            inside += part.intervalCoverage() == null ? 0 : part.intervalCoverage() * part.weeks();
+        }
+        return new Accuracy(weeks,
+                weeks > skipped ? percentages / (weeks - skipped) : null,
+                skipped,
+                demand > 0 ? absolute / demand : null,
+                weeks > 0 ? inside / weeks : null,
+                absolute, demand);
+    }
 }
