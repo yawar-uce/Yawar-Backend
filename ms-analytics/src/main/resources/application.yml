@@ -92,6 +92,11 @@ info:
   yawar:
     environment: ${YAWAR_ENV:dev}
 
+logging:
+  level:
+    # PDFBox warns on every PDF that it measures the standard Helvetica with its own font: true, and of no use.
+    org.apache.pdfbox.pdmodel.font.PDType1Font: ERROR
+
 yawar:
   analytics:
     indicators:

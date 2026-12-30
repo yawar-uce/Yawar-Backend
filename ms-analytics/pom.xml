@@ -24,6 +24,8 @@
         <spring-cloud.version>2025.1.5</spring-cloud.version>
         <springdoc.version>3.2.1</springdoc.version>
         <archunit.version>1.5.1</archunit.version>
+        <!-- The PDF of the reports (YAW-422). Not managed by the Spring Boot parent: pinned here. -->
+        <pdfbox.version>3.0.8</pdfbox.version>
         <jacoco.version>0.8.16</jacoco.version>
         <!-- -DskipTests skips every test; -DskipUTs=true (make test-it / acceptance) skips only unit tests.
              skipUTs must default to skipTests: surefire's explicit <skipTests> would otherwise ignore -DskipTests. -->
@@ -91,6 +93,11 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
