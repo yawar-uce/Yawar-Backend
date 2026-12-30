@@ -120,11 +120,11 @@ management:
         live:
           include: livenessState
         ready:
-          # The database and the RabbitMQ outbox relay are needed to serve and to publish. Kafka and the MQTT broker
-          # are deliberately NOT here (YAW-DOC-07 §9.5, "Kafka down: stop acknowledging MQTT"): when one of them is
-          # down the ingestor pauses (the persistent MQTT session keeps the readings) while the REST API keeps
-          # answering from the database, so the pod must stay in the Service.
-          include: readinessState,db,rabbit
+          # Only the database is needed to serve. RabbitMQ is deliberately NOT here (ADR-048): the outbox keeps the
+          # events while it is down. Nor are Kafka and the MQTT broker (YAW-DOC-07 §9.5, "Kafka down: stop
+          # acknowledging MQTT"): when one of them is down the ingestor pauses (the persistent MQTT session keeps the
+          # readings) while the REST API keeps answering from the database, so the pod must stay in the Service.
+          include: readinessState,db
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}

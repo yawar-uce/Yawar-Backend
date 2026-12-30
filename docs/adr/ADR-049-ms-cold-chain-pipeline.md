@@ -57,10 +57,13 @@ deviation): the gateway keeps the path unchanged, like for the other services. O
 administrator) are added when a story needs them. The controllers arrive with YAW-242 and YAW-244; YAW-241 delivers
 the security matchers and the route.
 
-**Readiness.** `/health/ready` includes the database and RabbitMQ (the outbox relay), not Kafka and not the MQTT
-broker. YAW-DOC-07 §9.5 says that with Kafka down the ingestor stops acknowledging MQTT: the persistent session keeps
-the readings at the broker, while the REST API still answers from the database. If readiness depended on Kafka or
-Mosquitto, the pod would leave the Service and every query would fail for a fault that only affects ingestion.
+**Readiness.** `/health/ready` includes the database only: not RabbitMQ, not Kafka and not the MQTT broker. RabbitMQ
+was in it until YAW-341; while it is down the outbox keeps the events and the relay publishes them later (ADR-048).
+YAW-DOC-07 §9.5 says that with Kafka down the ingestor stops acknowledging MQTT: the persistent session keeps the
+readings at the broker, while the REST API still answers from the database. If readiness depended on any of the three,
+the pod would leave the Service and every query would fail for a fault that only affects ingestion or publication.
+RabbitMQ stays visible to alert on it: the gauge `rabbitmq.connections` is 0 and the health contributor `rabbit` is
+DOWN. YAW-DOC-07 §9.4 ("Health Check") and §12.3 ("Probes") still say "DB and broker" and must be corrected.
 
 **MQTT client.** MQTT 5 over Eclipse Paho: persistent session (`cleanStart=false`, session expiry 1 h), shared
 subscription `$share/coldchain-ingestors/yawar/coldchain/+/temp`, QoS 1, manual acknowledgement after the Kafka

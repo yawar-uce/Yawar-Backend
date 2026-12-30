@@ -140,10 +140,14 @@ class AudienceCandidatesIT extends AbstractAudienceIT {
         jdbc.sql("UPDATE donor SET blood_type_key_id = 'a-key-that-is-gone' WHERE id = ?").param(otherKey).update();
         jdbc.sql("UPDATE donor SET blood_type = '\\x0102'::bytea WHERE id = ?").param(tooShort).update();
 
-        Page page = candidates.next(TYPE, point, null, 500);
+        try {
+            Page page = candidates.next(TYPE, point, null, 500);
 
-        assertThat(page.donors()).containsExactly(expected);
-        assertThat(page.unreadable()).isEqualTo(3);
+            assertThat(page.donors()).containsExactly(expected);
+            assertThat(page.unreadable()).isEqualTo(3);
+        } finally {
+            remove(altered, otherKey, tooShort);
+        }
     }
 
     // --- helpers ------------------------------------------------------------------------------------------------

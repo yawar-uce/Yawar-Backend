@@ -99,7 +99,8 @@ management:
         live:
           include: livenessState
         ready:
-          include: readinessState,db,rabbit
+          # RabbitMQ is deliberately not here (ADR-048): the outbox keeps the events while it is down and the API answers.
+          include: readinessState,db
   tracing:
     sampling:
       probability: ${TRACING_SAMPLING:1.0}

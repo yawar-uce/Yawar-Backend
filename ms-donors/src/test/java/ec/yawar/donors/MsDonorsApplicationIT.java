@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint;
+import org.springframework.boot.health.actuate.endpoint.HealthEndpointGroups;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatusCode;
@@ -59,6 +61,8 @@ class MsDonorsApplicationIT {
     @Autowired ConsumerSupport consumerSupport;
     @Autowired PlatformScheduler scheduler;
     @Autowired CorrelationIdFilter correlationIdFilter;
+    @Autowired HealthEndpoint health;
+    @Autowired HealthEndpointGroups healthGroups;
 
     @Test
     void flywayCreatesTheDocumentedTablesAndThePlatformTables() {
@@ -105,8 +109,16 @@ class MsDonorsApplicationIT {
         assertThat(row).containsEntry("st", "5s").containsEntry("lt", "2s");
     }
 
+    /** RabbitMQ down delays the events, it does not stop the API (ADR-048); the general health still reports it. */
     @Test
-    void probesAreUpIncludingDatabaseAndBroker() throws Exception {
+    void theDatabaseDecidesWhetherItIsReadyAndTheBrokerDoesNot() {
+        assertThat(healthGroups.get("ready").isMember("db")).as("db in the group ready").isTrue();
+        assertThat(healthGroups.get("ready").isMember("rabbit")).as("rabbit in the group ready").isFalse();
+        assertThat(health.healthForPath("rabbit")).as("rabbit in the general health").isNotNull();
+    }
+
+    @Test
+    void probesAreUp() throws Exception {
         mvc.perform(get("/health/live")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
         mvc.perform(get("/health/ready")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
     }
