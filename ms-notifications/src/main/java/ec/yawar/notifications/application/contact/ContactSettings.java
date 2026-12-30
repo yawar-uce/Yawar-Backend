@@ -22,14 +22,16 @@ public class ContactSettings {
 
     private final RecipientStore recipients;
     private final ContactStore contacts;
+    private final OptOutStore optOuts;
     private final AppointmentStore appointments;
     private final TelegramBot bot;
     private final Clock clock;
 
-    ContactSettings(RecipientStore recipients, ContactStore contacts, AppointmentStore appointments,
-            TelegramBot bot, Clock clock) {
+    ContactSettings(RecipientStore recipients, ContactStore contacts, OptOutStore optOuts,
+            AppointmentStore appointments, TelegramBot bot, Clock clock) {
         this.recipients = recipients;
         this.contacts = contacts;
+        this.optOuts = optOuts;
         this.appointments = appointments;
         this.bot = bot;
         this.clock = clock;
@@ -41,9 +43,13 @@ public class ContactSettings {
         return settings(recipient, contacts.find(recipient.donorId()));
     }
 
-    /** @param version the one the donor read; empty when what was sent is not a version */
+    /**
+     * @param version     the one the donor read; empty when what was sent is not a version
+     * @param invitations whether to receive the invitations of campaigns; null leaves it as it is. It is about them
+     *                    alone: neither the consent nor the messages of the appointments change
+     */
     @Transactional
-    public Settings choose(String userId, OptionalLong version, Channel channel) {
+    public Settings choose(String userId, OptionalLong version, Channel channel, Boolean invitations) {
         Recipient recipient = recipients.lockByUser(userId).orElseThrow(ContactSettings::notReady);
         Contact contact = contacts.find(recipient.donorId());
         if (version.isEmpty() || version.getAsLong() != contact.version()) {
@@ -52,12 +58,16 @@ public class ContactSettings {
         if (channel == Channel.TELEGRAM && contact.chatId() == null) {
             throw new RefusedException(Refusal.TELEGRAM_NOT_LINKED);
         }
-        return settings(recipient, contact.channel() == channel ? contact : contacts.save(contact.choose(channel)));
+        boolean switched = invitations != null && (invitations ? optOuts.optIn(recipient.donorId())
+                : optOuts.optOut(recipient.donorId(), clock.instant()));
+        Contact chosen = contact.channel() == channel ? contact : contact.choose(channel);
+        // The switch is part of what the donor read, so turning it gives the settings a new version too.
+        return settings(recipient, switched || chosen != contact ? contacts.save(chosen) : contact);
     }
 
     private Settings settings(Recipient recipient, Contact contact) {
         return new Settings(recipient, contact, bot.available(),
-                appointments.upcoming(recipient.donorId(), clock.instant()));
+                appointments.upcoming(recipient.donorId(), clock.instant()), !optOuts.optedOut(recipient.donorId()));
     }
 
     /**

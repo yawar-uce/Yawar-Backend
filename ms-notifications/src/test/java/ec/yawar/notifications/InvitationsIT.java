@@ -5,15 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import ec.yawar.notifications.application.contact.ContactStore;
-import ec.yawar.notifications.application.delivery.Sender;
-import ec.yawar.notifications.domain.contact.Channel;
-import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.Exchanges;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -22,15 +14,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
-import org.springframework.amqp.core.MessageBuilder;
-import org.springframework.amqp.core.MessageProperties;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
@@ -39,33 +24,7 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * The invitations of the campaigns: from the command of ms-campaigns to the phone or the mailbox, and the answer that
  * tells how each one ended. The sender runs when the test says, as in {@link SendingIT}.
  */
-class InvitationsIT extends ApiIT {
-
-    private static final String COMMAND = "notifications.send-invitation";
-    private static final String OUTCOME = "campaigns.invitation-outcome";
-    private static final String SUBJECT = "Tu donación puede ayudar esta semana";
-    private static final String BODY = "Hola. En este momento necesitamos más donantes de sangre. Si puedes donar, "
-            + "reserva tu cita en el punto de donación que prefieras. Gracias por ser parte de Yawar.";
-    private static final String BOOK = "http://localhost:5173/donor/points";
-
-    @Autowired ContactStore contacts;
-    @Autowired Sender sender;
-    @Autowired TransactionTemplate tx;
-    @Autowired StringRedisTemplate redis;
-
-    private final String chat = Long.toString(ThreadLocalRandom.current().nextLong(1_000_000_000L, 9_000_000_000L));
-
-    /** A command as ms-campaigns sends it. */
-    private record Command(UUID invitation, Envelope envelope) {
-    }
-
-    @AfterEach
-    void nothingIsLeftForTheNextTest() {
-        jdbc.sql("UPDATE delivery SET status = 'CANCELLED', next_attempt_at = NULL WHERE status = 'PENDING'").update();
-        for (Channel channel : List.of(Channel.EMAIL, Channel.TELEGRAM)) {
-            redis.delete("notifications:pause:" + channel);
-        }
-    }
+class InvitationsIT extends InvitationTests {
 
     @Test
     void anInvitationIsInTheInboxAndInTheMailboxWithTheLinkToBook() throws Exception {
@@ -297,96 +256,5 @@ class InvitationsIT extends ApiIT {
                 .findFirst().orElseThrow();
         assertThat(row.path("kind").asString()).isEqualTo("CAMPAIGN_INVITATION");
         assertThat(row.path("donorId").isNull()).isTrue();
-    }
-
-    private Donor consenting() {
-        Donor donor = donor();
-        donors.change(donor.id(), r -> r.withCommunications(true, 1));
-        return donor;
-    }
-
-    private Donor withEmail() {
-        Donor donor = consenting();
-        tx.executeWithoutResult(t -> contacts.save(contacts.find(donor.id()).withEmail(donor.email())));
-        return donor;
-    }
-
-    private Donor withTelegram(boolean email) {
-        Donor donor = email ? withEmail() : consenting();
-        tx.executeWithoutResult(t -> contacts.save(contacts.find(donor.id()).link(chat, Instant.now())));
-        return donor;
-    }
-
-    /** The command arrived and was handled. */
-    private Command invite(Donor donor) {
-        Command command = command(donor.id());
-        handled(command);
-        return command;
-    }
-
-    private Command command(UUID donor) {
-        UUID invitation = UUID.randomUUID();
-        return new Command(invitation, envelope(invitation, donor, SUBJECT, BODY));
-    }
-
-    private void handled(Command command) {
-        send(command.envelope());
-        waitForTheInbox(command.envelope().eventId());
-    }
-
-    private Envelope envelope(UUID invitation, UUID donor, String subject, String body) {
-        return envelope(invitation, codec.mapper().createObjectNode().put("invitationId", invitation.toString())
-                .put("donorId", donor.toString()).put("subject", subject).put("body", body).toString());
-    }
-
-    private Envelope envelope(UUID invitation, String payload) {
-        return new Envelope(UUID.randomUUID(), COMMAND, invitation.toString(), 1, CLOCK.instant(), 1,
-                UUID.randomUUID().toString(), null, null, "ms-campaigns", codec.mapper().readTree(payload));
-    }
-
-    @Override
-    protected void send(Envelope envelope) {
-        rabbit.send(Exchanges.COMMANDS, envelope.eventType(), MessageBuilder.withBody(codec.write(envelope))
-                .setContentType(MessageProperties.CONTENT_TYPE_JSON).build());
-    }
-
-    /** What ms-campaigns was told about the invitation, the oldest first. */
-    private List<String> outcomes(Command command) {
-        return jdbc.sql("SELECT payload ->> 'outcome' FROM outbox WHERE event_type = ? AND aggregate_id = ? "
-                        + "ORDER BY created_at").param(OUTCOME).param(command.invitation().toString())
-                .query(String.class).list();
-    }
-
-    private long messages(Donor donor) {
-        return jdbc.sql("SELECT count(*) FROM notification WHERE audiences @> ARRAY[?]::text[]")
-                .param("donor:" + donor.id()).query(Long.class).single();
-    }
-
-    private List<Map<String, Object>> deliveries(Donor donor) {
-        return jdbc.sql("SELECT * FROM delivery WHERE donor_id = ?").param(donor.id()).query().listOfRows();
-    }
-
-    private Map<String, Object> delivery(Donor donor, String channel) {
-        List<Map<String, Object>> all = deliveries(donor).stream().filter(d -> channel.equals(d.get("channel"))).toList();
-        assertThat(all).as("deliveries by %s", channel).hasSize(1);
-        return all.getFirst();
-    }
-
-    private JsonNode onlyMail(Donor donor) throws Exception {
-        List<String> all = mails(donor);
-        assertThat(all).hasSize(1);
-        return mailpit("message/" + all.getFirst());
-    }
-
-    private List<String> mails(Donor donor) throws Exception {
-        return mailpit("search?query=to:" + donor.email()).path("messages").valueStream()
-                .map(m -> m.path("ID").asString()).toList();
-    }
-
-    private JsonNode mailpit(String path) throws Exception {
-        HttpResponse<String> response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://"
-                + MAILPIT.getHost() + ":" + MAILPIT.getMappedPort(8025) + "/api/v1/" + path)).build(),
-                HttpResponse.BodyHandlers.ofString());
-        return codec.mapper().readTree(response.body());
     }
 }
