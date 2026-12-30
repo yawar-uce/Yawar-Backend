@@ -102,6 +102,14 @@ class MongoInvitations implements Invitations, InitializingBean {
     }
 
     @Override
+    public Optional<UUID> latestCampaign(String donorKey) {
+        Query last = query(where("donorKey").is(donorKey)).with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);
+        last.fields().include("campaignId");
+        return Optional.ofNullable(mongo.findOne(last, Document.class, COLLECTION))
+                .map(found -> UUID.fromString(found.getString("campaignId")));
+    }
+
+    @Override
     public Optional<Invitation> latest(String donorKey, Instant notAfter) {
         Query last = query(where("donorKey").is(donorKey).and("createdAt").lte(Date.from(notAfter)))
                 .with(Sort.by(Sort.Direction.DESC, "createdAt")).limit(1);

@@ -4,20 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ec.yawar.campaigns.domain.AppointmentTrack;
 import ec.yawar.campaigns.domain.AppointmentTrack.State;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 
-/** One appointment, followed from the events of ms-appointments: they arrive in any order, and more than once. */
+/**
+ * One appointment, followed from the events of ms-appointments: they arrive in any order, and more than once. No
+ * instant is kept: the versions of the appointment say which booking was the first one.
+ */
 class AppointmentTrackTest {
 
-    private static final Instant BOOKED_AT = Instant.parse("2090-03-05T10:00:00Z");
-    private static final Instant MOVED_AT = Instant.parse("2090-03-06T09:00:00Z");
-
-    private static final UnaryOperator<AppointmentTrack> BOOKED = track -> track.booked(0, BOOKED_AT);
-    private static final UnaryOperator<AppointmentTrack> MOVED = track -> track.booked(1, MOVED_AT);
+    private static final UnaryOperator<AppointmentTrack> BOOKED = track -> track.booked(0);
+    private static final UnaryOperator<AppointmentTrack> MOVED = track -> track.booked(1);
     private static final UnaryOperator<AppointmentTrack> CANCELLED = track -> track.cancelled(2);
     private static final UnaryOperator<AppointmentTrack> DONATED = AppointmentTrack::donated;
 
@@ -26,18 +25,18 @@ class AppointmentTrackTest {
         AppointmentTrack unknown = AppointmentTrack.unknown("key");
 
         assertThat(unknown.live()).isFalse();
-        assertThat(unknown.bookedAt()).isNull();
+        assertThat(unknown.bookedVersion()).isNull();
         assertThat(unknown.state()).isEqualTo(State.UNKNOWN);
     }
 
     @Test
-    void aBookedAppointmentIsLiveFromItsFirstBooking() {
+    void aBookedAppointmentIsLiveAndItsFirstBookingIsTheOneOfTheLowestVersion() {
         for (List<UnaryOperator<AppointmentTrack>> order : orders(List.of(BOOKED, MOVED))) {
             AppointmentTrack track = after(order);
 
             assertThat(track.live()).isTrue();
             assertThat(track.state()).isEqualTo(State.BOOKED);
-            assertThat(track.bookedAt()).as("moving it does not book it again").isEqualTo(BOOKED_AT);
+            assertThat(track.bookedVersion()).as("moving it does not book it again").isEqualTo(0L);
         }
     }
 
@@ -48,7 +47,7 @@ class AppointmentTrackTest {
 
             assertThat(track.state()).isEqualTo(State.CANCELLED);
             assertThat(track.live()).isFalse();
-            assertThat(track.bookedAt()).isEqualTo(BOOKED_AT);
+            assertThat(track.bookedVersion()).isEqualTo(0L);
         }
     }
 
@@ -68,7 +67,7 @@ class AppointmentTrackTest {
 
             assertThat(track.state()).isEqualTo(State.DONATED);
             assertThat(track.live()).isTrue();
-            assertThat(track.bookedAt()).isEqualTo(BOOKED_AT);
+            assertThat(track.bookedVersion()).isEqualTo(0L);
         }
     }
 

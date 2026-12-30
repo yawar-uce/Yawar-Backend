@@ -149,7 +149,7 @@ class AppointmentResultsIT extends ResultTests {
         }
     }
 
-    /** Neither the appointment nor the donor: with this database alone nobody finds whose appointment it was. */
+    /** No id of the appointment or of the donor: only keys, as in the invitations. */
     @Test
     void nothingIsKeptOfWhoWasNotInvitedAndNoIdOfWhoWas() {
         List<UUID> donors = donors(1);
@@ -163,18 +163,19 @@ class AppointmentResultsIT extends ResultTests {
         UUID appointment = UUID.randomUUID();
         deliver(APPOINTMENTS, booked(appointment, donors.get(0), 0, LATER));
 
-        assertThat(all("appointments")).hasSize(1);
+        assertThat(all("appointments")).singleElement().satisfies(stored -> assertThat(stored.getString("donorKey"))
+                .as("how the appointments of a donor are found when the donor is forgotten").isEqualTo(key(donors.get(0))));
         for (String collection : List.of("appointments", "inbox", "campaigns")) {
             for (Document document : all(collection)) {
                 assertThat(document.toJson()).as(collection).doesNotContain(appointment.toString(),
-                        donors.get(0).toString(), key(donors.get(0)), stranger.toString(),
+                        donors.get(0).toString(), stranger.toString(),
                         appointmentOfTheStranger.toString());
             }
         }
     }
 
     @Test
-    void whatAForgottenDonorDidStillCounts_andWhatComesLaterBelongsToNobody() {
+    void whatAForgottenDonorDidStillCounts_andNothingThatComesLaterDoes() {
         List<UUID> donors = donors(2);
         Campaign campaign = everybodyGotTheInvitation(donors);
         UUID appointment = UUID.randomUUID();
@@ -185,12 +186,12 @@ class AppointmentResultsIT extends ResultTests {
                 7, Instant.now(), 1, "corr-" + UUID.randomUUID(), null, null, "ms-donors", revoked));
         assertThat(results.totals(campaign.id()).appointments()).isEqualTo(1);
 
-        // Another appointment of that person is of nobody this service knows; the one it followed is still followed.
+        // Neither another appointment of that person nor the one that was followed: its total is frozen.
         deliver(APPOINTMENTS, booked(UUID.randomUUID(), donors.get(0), 0, LATER.plusSeconds(900)));
         assertThat(all("appointments")).hasSize(1);
         deliver(APPOINTMENTS, donation(appointment, donors.get(0), 1, LATER.plusSeconds(7200)));
 
-        assertThat(results.totals(campaign.id())).isEqualTo(new Totals(2, 0, 2, 0, 1, 1));
+        assertThat(results.totals(campaign.id())).isEqualTo(new Totals(2, 0, 2, 0, 1, 0));
     }
 
     @Test

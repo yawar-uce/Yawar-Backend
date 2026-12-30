@@ -103,9 +103,9 @@ class ContactErasureIT extends ResultTests {
         assertThat(results.totals(campaign.id())).isEqualTo(before);
     }
 
-    /** The appointment is followed by its own key, so its donation still counts when nobody knows whose it was. */
+    /** Nothing follows the appointment any more: what the campaign achieved is frozen at the erasure. */
     @Test
-    void aDonationThatComesAfterTheErasureStillCounts() {
+    void aDonationThatComesAfterTheErasureNoLongerCounts() {
         List<UUID> donors = donors(5);
         UUID appointment = UUID.randomUUID();
         Campaign campaign = invited(BloodType.O_NEG, donors);
@@ -124,7 +124,7 @@ class ContactErasureIT extends ResultTests {
                 appointment.toString(), 1, closedAt.plus(KEPT).plusSeconds(60), 1, "corr-" + UUID.randomUUID(), null, null,
                 "ms-appointments", donation));
 
-        assertThat(results.totals(campaign.id())).isEqualTo(new Totals(5, 0, 5, 0, 1, 1));
+        assertThat(results.totals(campaign.id())).isEqualTo(new Totals(5, 0, 5, 0, 1, 0));
     }
 
     /** 6 recipients: 5 invitations went out, 1 failed, and one of the invited booked. */

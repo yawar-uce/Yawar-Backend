@@ -56,6 +56,9 @@ public interface Invitations {
      */
     int forgetCampaign(UUID campaignId);
 
+    /** The campaign of the latest invitation that names that donor; empty when none does. */
+    Optional<UUID> latestCampaign(String donorKey);
+
     /** The last invitation that donor had at that instant, whatever became of it. */
     Optional<Invitation> latest(String donorKey, Instant notAfter);
 
