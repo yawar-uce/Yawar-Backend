@@ -100,6 +100,13 @@ info:
     environment: ${YAWAR_ENV:dev}
 
 yawar:
+  campaigns:
+    # A draft born from an alert is launched by a person. With true the service launches it alone when its number of
+    # donors arrives, if they are no more than auto-launch-max; never a campaign born from fictitious data.
+    auto-launch: ${CAMPAIGNS_AUTO_LAUNCH:false}
+    auto-launch-max: 200
+    # After a campaign of a blood type and point ends, an alert waits this long before it creates the next draft.
+    auto-draft-wait: P7D
   platform:
     resilience:
       # The API Gateway gives a request 2 s; this service has no external adapter (no synchronous call to anything).
