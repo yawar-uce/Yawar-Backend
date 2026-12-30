@@ -166,6 +166,9 @@ make up PROFILE=campaigns        # MongoDB, RabbitMQ, config-server, discovery-s
 curl http://localhost:8088/health/ready
 ```
 
+`/health/ready` includes MongoDB and not RabbitMQ: with the broker down the API still answers, and what it has to say
+waits in the outbox until the broker is back (`ReadinessIT`).
+
 MongoDB runs in its own container (`mongo:8.0.40`, 512 MB, WiredTiger cache 0.25 GB) as a replica set of one node
 with access control. Its entrypoint (`deploy/local/mongodb/`) refuses an empty password, initiates the replica set
 and creates the account `campaigns_app`, which can only read and write `campaigns_db`. An `.env` written before this

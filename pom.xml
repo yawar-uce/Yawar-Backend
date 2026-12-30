@@ -35,6 +35,8 @@
         <module>coldchain-simulator</module>
         <!-- Runs the jars of ms-inventory and ms-distribution: needs Docker, not the stack. -->
         <module>saga-e2e-tests</module>
+        <!-- Runs the jars of ms-analytics and ms-campaigns: needs Docker, not the stack. -->
+        <module>shortage-e2e-tests</module>
     </modules>
 
     <profiles>

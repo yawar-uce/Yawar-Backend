@@ -59,7 +59,8 @@ An answer of ClickHouse is one of two things for the rest of the service:
 - `ClickHouseQueryException` with the code: the statement itself is wrong. Trying again changes nothing.
 
 `/health/ready` includes ClickHouse (`clickHouse`), so a replica that cannot reach it gets no traffic, and comes back
-alone when ClickHouse does.
+alone when ClickHouse does. It does not include RabbitMQ: with the broker down the reads and the reports answer with the
+figures stored so far, and only asking for a training is a 503 (`ReadinessIT`).
 
 ### Schema migrations
 
@@ -393,6 +394,12 @@ take 1.5 GB between them before either service starts.
 ```bash
 ./mvnw -pl ms-analytics -am verify
 ```
+
+`./mvnw -pl shortage-e2e-tests -am verify` runs the packaged jars of this service and of ms-campaigns with ClickHouse,
+MongoDB and RabbitMQ and nothing else (`ShortageDraftIT`): the fictitious demand is written by the command, an
+administrator trains on it, `analytics.shortage.predicted` is published with `demo: true`, and ms-campaigns opens a
+draft that it does not launch although it is told to launch alone, while a shortage of real data sent by the test is
+launched. About 1.5 GiB of containers.
 
 The integration tests start ClickHouse and RabbitMQ with Testcontainers; ClickHouse gets the same image, the same
 1 GiB and the same settings files as the local stack. Time is a fixed clock.

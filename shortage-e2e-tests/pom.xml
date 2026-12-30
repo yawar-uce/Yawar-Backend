@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  End-to-end test of the shortage forecast (YAW-423): the packaged jars of ms-analytics and ms-campaigns run in
+  containers with a real RabbitMQ, ClickHouse and MongoDB (Testcontainers), and the test drives them over REST and the
+  broker. It needs Docker and nothing else, so unlike e2e-tests it is a default module of the root aggregator:
+    ./mvnw -pl shortage-e2e-tests -am verify
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.3</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>ec.yawar</groupId>
+    <artifactId>shortage-e2e-tests</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <name>shortage-e2e-tests</name>
+    <description>End-to-end test of a shortage forecast with the real ms-analytics and ms-campaigns.</description>
+
+    <properties>
+        <java.version>21</java.version>
+        <skipUTs>false</skipUTs>   <!-- no unit tests here; make test-it passes it to every module -->
+    </properties>
+
+    <dependencies>
+        <!-- Only the order of the build: the jars must be packaged before this module runs them. Their classes and
+             dependencies stay out of the classpath, so the test can use nothing but what the services publish. -->
+        <dependency>
+            <groupId>ec.yawar</groupId>
+            <artifactId>ms-analytics</artifactId>
+            <version>${project.version}</version>
+            <type>pom</type>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>ec.yawar</groupId>
+            <artifactId>ms-campaigns</artifactId>
+            <version>${project.version}</version>
+            <type>pom</type>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Signs the access tokens that Keycloak would issue. -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-jose</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- The test plays ms-donors on the broker and listens to what the two services publish. -->
+        <dependency>
+            <groupId>com.rabbitmq</groupId>
+            <artifactId>amqp-client</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-mongodb</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <includes>
+                        <include>**/*IT.java</include>
+                    </includes>
+                    <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
+                    <systemPropertyVariables>
+                        <shortage.analytics.jar>${project.basedir}/../ms-analytics/target/ms-analytics-${project.version}.jar</shortage.analytics.jar>
+                        <shortage.campaigns.jar>${project.basedir}/../ms-campaigns/target/ms-campaigns-${project.version}.jar</shortage.campaigns.jar>
+                        <shortage.clickhouse.settings>${project.basedir}/../deploy/local/clickhouse</shortage.clickhouse.settings>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
