@@ -130,6 +130,19 @@ spring:
                     name: ms-campaigns
                     fallbackUri: forward:/fallback/ms-campaigns
                     statusCodes: 502,503,504
+            # ms-analytics (YAW-423): the indicators, the forecast and the reports, path unchanged like the other
+            # services. Own circuit; the default bulkhead. The fallback is a plain 503, never an old figure. No retry:
+            # a training is not asked for twice by the gateway.
+            - id: ms-analytics
+              uri: lb://ms-analytics
+              predicates:
+                - Path=/api/v1/analytics/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    name: ms-analytics
+                    fallbackUri: forward:/fallback/ms-analytics
+                    statusCodes: 502,503,504
             # ms-cold-chain (YAW-241): fridges and their readings, path unchanged like the other services. Own circuit
             # and bulkhead. The fallback is a plain 503, never a cached temperature (ADR-049).
             - id: ms-cold-chain

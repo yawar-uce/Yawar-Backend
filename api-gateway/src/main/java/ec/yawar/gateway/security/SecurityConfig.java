@@ -118,6 +118,17 @@ class SecurityConfig {
                                 "/api/v1/campaigns/*/launch", "/api/v1/campaigns/*/cancel", "/api/v1/campaigns/*/close")
                         .hasAnyRole("recruitment", "administrator")
                         .pathMatchers(HttpMethod.PUT, "/api/v1/campaigns/*").hasAnyRole("recruitment", "administrator")
+                        // ms-analytics: the same rules as docs/openapi/ms-analytics.yaml. Donors and hospitals have
+                        // no access; the agent reads only the forecast; only an administrator trains.
+                        .pathMatchers(HttpMethod.GET, "/api/v1/analytics/dashboard", "/api/v1/analytics/reports",
+                                "/api/v1/analytics/models")
+                        .hasAnyRole("recruitment", "logistics", "administrator", "auditor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/analytics/expiry-risk")
+                        .hasAnyRole("logistics", "administrator", "auditor")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/analytics/forecasts")
+                        .hasAnyRole("recruitment", "logistics", "administrator", "auditor", "agent")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/analytics/models/train").hasRole("administrator")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/analytics/models/runs/*").hasRole("administrator")
                         // Reached only by the circuit breaker's forward: (which does not pass through this
                         // chain); a client calling it directly is denied like any unknown path.
                         .pathMatchers("/fallback/**").denyAll()

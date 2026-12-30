@@ -30,6 +30,10 @@ client -> Ingress (/api) -> CorrelationIdWebFilter -> CORS -> JWT + RBAC -> Requ
 | `POST /api/v1/notifications/campaigns/unsubscribe` | public: the code of the link is the proof, and the service limits the attempts per address (it needs `X-Forwarded-For`, which the gateway forwards) | `lb://ms-notifications` (YAW-410, YAW-412) |
 | `GET /api/v1/campaigns`, `GET /api/v1/campaigns/templates`, `GET /api/v1/campaigns/{id}`, `GET /api/v1/campaigns/{id}/results` | roles `recruitment`, `administrator`, `auditor` (the service masks the small totals for the auditor) | `lb://ms-campaigns` (YAW-412) |
 | `POST /api/v1/campaigns`, `PUT /api/v1/campaigns/{id}`, `POST /api/v1/campaigns/{id}/audience`, `/launch`, `/cancel`, `/close` | roles `recruitment`, `administrator` | `lb://ms-campaigns` |
+| `GET /api/v1/analytics/dashboard`, `GET /api/v1/analytics/reports`, `GET /api/v1/analytics/models` | roles `recruitment`, `logistics`, `administrator`, `auditor` | `lb://ms-analytics` (YAW-423) |
+| `GET /api/v1/analytics/expiry-risk` | roles `logistics`, `administrator`, `auditor` | `lb://ms-analytics` |
+| `GET /api/v1/analytics/forecasts` | roles `recruitment`, `logistics`, `administrator`, `auditor`, `agent` | `lb://ms-analytics` |
+| `POST /api/v1/analytics/models/train`, `GET /api/v1/analytics/models/runs/{id}` | role `administrator` | `lb://ms-analytics` |
 | `/health/live`, `/health/ready`, `/info` | public | the gateway itself |
 | every route | `X-Forwarded-For` reaches the service with one address: the caller as the gateway sees it (the last entry the proxy in front appended), never what the caller wrote | - |
 | `/fallback/**` | nobody from outside | circuit breaker fallback (`forward:` does not pass through the security chain) |

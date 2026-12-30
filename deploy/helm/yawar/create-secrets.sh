@@ -219,6 +219,15 @@ upsert ms-campaigns-secrets CAMPAIGNS_DB_USER campaigns_app CAMPAIGNS_DB_PASSWOR
   CAMPAIGNS_CONTACT_KEY "$campaigns_key" RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
   CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
 
+# ms-analytics and its ClickHouse (YAW-423). The password is kept: ClickHouse creates the account once, when its data
+# directory is empty, with the one both Secrets share. The account is never `default`. No AWS key is stored: the
+# archive in S3, when it is turned on, uses the role of the machine.
+analytics_db=$(keep ms-analytics-secrets ANALYTICS_DB_PASSWORD "$(random)")
+upsert clickhouse-secrets CLICKHOUSE_USER analytics_app CLICKHOUSE_PASSWORD "$analytics_db"
+upsert ms-analytics-secrets ANALYTICS_DB_USER analytics_app ANALYTICS_DB_PASSWORD "$analytics_db" \
+  RABBITMQ_USER yawar RABBITMQ_PASSWORD "$rabbit" \
+  CONFIG_SERVER_USER config CONFIG_SERVER_PASSWORD "$config" EUREKA_USER eureka EUREKA_PASSWORD "$eureka"
+
 # ms-notifications (YAW-392). The key encrypts the contacts and must never change: they could not be read any more. The bot
 # can be added or replaced. Only production writes to real mailboxes; qa keeps the in-cluster Mailpit.
 contact_key=$(keep ms-notifications-secrets NOTIFICATIONS_CONTACT_KEY "$(random)$(random)")

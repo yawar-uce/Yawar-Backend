@@ -372,6 +372,20 @@ ok "clickhouse: and what it starts is the entrypoint of the image" grep -q "^sta
 ok "clickhouse: the password is never printed" sh -c '! grep -q "s3cret-value" "$0/out"' "$(
   folder=$(mktemp -d -p "$tmp"); start_clickhouse "$folder" CLICKHOUSE_USER=analytics_app CLICKHOUSE_PASSWORD=s3cret-value \
     CLICKHOUSE_DB=analytics_db; echo "$folder")"
+# The monthly archive (YAW-422) outlives the container: a volume of its own, at a folder the image already has for the
+# user of the service (a named volume takes the owner of the folder it covers).
+ok "ms-analytics: the monthly archive goes to a volume of its own" python3 -c '
+import json, sys
+me = json.load(open(sys.argv[1]))["services"]["ms-analytics"]
+env = me.get("environment", {})
+mounts = [(v.get("type"), v.get("source"), v.get("target")) for v in me.get("volumes", [])]
+if env.get("ANALYTICS_ARCHIVE_STORE") != "folder" or env.get("ANALYTICS_ARCHIVE_FOLDER") != "/var/lib/yawar/archive":
+    sys.exit("  the archive is not told to use the folder: %s" % env.get("ANALYTICS_ARCHIVE_FOLDER"))
+if ("volume", "analytics-archive", "/var/lib/yawar/archive") not in mounts:
+    sys.exit("  no volume analytics-archive at the folder: %s" % mounts)
+' "$tmp/analytics.json"
+ok "ms-analytics: its image has the folder of the archive, owned by the user of the service" sh -c \
+  'grep -q "mkdir -p /var/lib/yawar/archive && chown 10001:10001 /var/lib/yawar/archive" "$0"' ms-analytics/Dockerfile
 ok "ms-analytics: its image is built from the repository root and listens on 8089" sh -c \
   'grep -q "^COPY ms-analytics/src" "$0" && grep -q "^EXPOSE 8089" "$0" && ! grep -qi "mongo" "$0"' ms-analytics/Dockerfile
 
