@@ -77,7 +77,9 @@ and ms-campaigns never launches by itself a draft born from one (ADR-057).
 ### 6. The forecast and its metrics
 Three methods per series (blood type and component): the mean of the last 8 weeks as the baseline, Holt, and
 Holt-Winters with a season of 52 weeks. Each series keeps the method with the lowest error in a rolling backtest of
-one week ahead. A new model replaces the current one only when its absolute error is strictly lower **on the same
+one week ahead over 8 weeks, and its error is measured over the 8 weeks after those, which had no part in the choice.
+The first version chose and measured over the same 8 weeks and published 16.0 % of WAPE, which was too good: measured
+apart it is 20.3 %. A new model replaces the current one only when its absolute error is strictly lower **on the same
 weeks**, with the methods of the current one refitted to today's history; otherwise the current one stays.
 
 With the fictitious data (default seed, 256 backtest weeks):
@@ -87,11 +89,46 @@ With the fictitious data (default seed, 256 backtest weeks):
 | Moving average | 20.6 % | 44.4 % | 77.7 % |
 | Holt | 19.2 % | 47.0 % | 81.6 % |
 | Holt-Winters | 16.8 % | 43.3 % | 69.1 % |
-| Chosen per series | 16.0 % | 40.4 % | 78.1 % |
+| Chosen per series | 20.3 % | 45.6 % | 76.2 % |
 
-WAPE is the figure to read: MAPE is inflated by the rare types, which ask for 0 to 2 units a week (74 weeks without
-demand are skipped). The interval of Holt-Winters covers less than its nominal 80 %. These figures describe the
-generator, not the network.
+The same weeks by blood type (four components, 32 weeks each):
+
+| Blood type | Units | Weeks without demand (of 32) | WAPE, chosen | WAPE, moving average | MAPE, chosen | MAPE, moving average |
+|---|---|---|---|---|---|---|
+| O positive | 3500 | 0 | 14.9 % | 14.9 % | 18.9 % | 18.9 % |
+| A positive | 895 | 1 | 19.4 % | 19.8 % | 30.3 % | 30.6 % |
+| B positive | 355 | 4 | 36.4 % | 40.6 % | 37.7 % | 42.2 % |
+| O negative | 146 | 4 | 51.8 % | 54.6 % | 65.4 % | 67.6 % |
+| AB positive | 64 | 10 | 78.3 % | 72.1 % | 73.0 % | 66.8 % |
+| A negative | 50 | 13 | 71.0 % | 63.0 % | 57.0 % | 45.1 % |
+| B negative | 29 | 16 | 100.0 % | 94.4 % | 53.7 % | 47.7 % |
+| AB negative | 7 | 26 | 136.2 % | 151.8 % | 54.5 % | 61.5 % |
+
+Holt-Winters for every series would have done better in these 8 weeks (16.8 %). Taking it for that reason would be
+choosing with the weeks that measure again, so the rule stays. The interval of Holt-Winters covers less than its
+nominal 80 %. These figures describe the generator, not the network.
+
+**RNF-14 is NOT met with these data.** It asks for a MAPE of 20 % or less and for beating the moving average:
+
+- The MAPE is 45.6 %. Only O positive is under 20 % (18.9 %).
+- The moving average is beaten by very little in WAPE (20.3 % against 20.6 %) and not at all in MAPE (45.6 % against
+  44.4 %). By blood type, the chosen method has the lower WAPE in four, the same in one and a higher one in three.
+
+Why:
+
+- **MAPE gives a week of one unit the same weight as a week of two hundred.** Most series are of rare types that ask
+  for a few units a week or none: failing by one unit over a demand of one or two is 50 to 100 %. The six types other
+  than O and A positive are 13 % of the units and three quarters of the series.
+- MAPE does not exist for a week without demand: 74 of the 256 weeks are left out of it, so it does not even see
+  whether the forecast of those weeks was right.
+- Eight weeks are few to choose a method with: the best method of the last 8 weeks, known only afterwards, would have
+  given 16.0 % of WAPE; the one chosen before them gave 20.3 %.
+
+**Proposal, pending confirmation with the professor:** measure RNF-14 with WAPE, which weighs each error by the units
+asked for and counts the weeks without demand, and keep publishing the MAPE and the moving average next to it. Changing
+the metric does not make the requirement met by itself: with the same limit of 20 %, the WAPE of all the series (20.3 %)
+is still slightly over it, and only O positive (14.9 %) and A positive (19.4 %) are under. The limit, and whether it
+applies to the whole or to each type, have to be agreed too. Until then RNF-14 stays as written, and not met.
 
 ### 7. Reports and the archive
 A report asks the dashboard and writes its figures, so the CSV, the PDF and the dashboard cannot differ; CSV cells
@@ -110,6 +147,10 @@ client of the JDK). S3 is off and holds no key.
 
 ## Pending
 - **RabbitMQ instead of Kafka: to be confirmed with the professor.**
+- **RNF-14 is not met with the fictitious data. Measuring it with WAPE, and its limit: to be confirmed with the
+  professor.**
+- A new model is compared with the current one over the last 8 weeks, the same that give its error. When a version
+  replaces another, that error is therefore still slightly favourable; the first version of a dataset is not affected.
 - The service is `enabled: false` in the chart and no environment runs it. Nothing was applied in AWS.
 - With the Edge API (ADR-051), its routes need their rows in `edge/routes.yaml` (list in `ms-analytics/README.md`).
 - The S3 store was only run against a simulated S3 inside a test. A bucket and the permission of the machine role

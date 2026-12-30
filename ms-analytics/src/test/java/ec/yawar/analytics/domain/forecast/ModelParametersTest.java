@@ -15,6 +15,10 @@ class ModelParametersTest {
     private static final double[] S1 = {12, 15, 14, 18, 20, 19, 23, 25, 24, 28, 30, 29};
     private static final double[] B1 = {12, 15, 14, 18, 20, 19, 23, 25, 24, 28, 30, 29, 0, 31, 35, 0, 36, 40, 38, 41};
 
+    /** B1 and eight weeks more: the moving average did best in the weeks that choose. */
+    private static final double[] STEADY = {12, 15, 14, 18, 20, 19, 23, 25, 24, 28, 30, 29, 0, 31, 35, 0, 36, 40, 38,
+            41, 39, 44, 42, 45, 43, 47, 46, 48};
+
     private final Forecaster forecaster = new Forecaster();
 
     private static double[] strongSeason(int weeks) {
@@ -35,8 +39,8 @@ class ModelParametersTest {
 
     @Test
     void theForecastOfASeriesCarriesThem() {
-        assertThat(forecaster.forecast(B1).parameters()).isEqualTo(Map.of("window", 8.0));
-        assertThat(forecaster.forecast(strongSeason(112)).parameters()).containsEntry("seasonLength", 52.0);
+        assertThat(forecaster.forecast(STEADY).parameters()).isEqualTo(Map.of("window", 8.0));
+        assertThat(forecaster.forecast(strongSeason(120)).parameters()).containsEntry("seasonLength", 52.0);
         assertThat(forecaster.forecast(new double[] {1, 2}).parameters()).isEmpty();
     }
 
@@ -49,7 +53,7 @@ class ModelParametersTest {
 
     @Test
     void withTheMethodDecidedItIsThatMethodEvenWhenAnotherWouldDoBetter() {
-        // Left to choose, this series keeps the moving average (WAPE 0.579 against 0.726 of Holt).
+        // Over the last eight weeks the moving average does better (WAPE 0.579 against 0.726 of Holt).
         SeriesForecast holt = forecaster.forecast(B1, ForecastMethod.HOLT);
 
         assertThat(holt.status()).isEqualTo(ForecastStatus.OK);
@@ -64,8 +68,8 @@ class ModelParametersTest {
 
     @Test
     void withTheBaselineDecidedItIsTheSameAnswerAsWhenTheBaselineWins() {
-        assertThat(forecaster.forecast(B1, ForecastMethod.MOVING_AVERAGE)).isEqualTo(forecaster.forecast(B1));
-        assertThat(forecaster.forecast(B1).method()).isEqualTo(ForecastMethod.MOVING_AVERAGE);
+        assertThat(forecaster.forecast(STEADY, ForecastMethod.MOVING_AVERAGE)).isEqualTo(forecaster.forecast(STEADY));
+        assertThat(forecaster.forecast(STEADY).method()).isEqualTo(ForecastMethod.MOVING_AVERAGE);
     }
 
     @Test

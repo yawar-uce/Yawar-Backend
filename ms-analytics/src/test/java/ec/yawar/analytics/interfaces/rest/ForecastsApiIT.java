@@ -225,10 +225,10 @@ class ForecastsApiIT extends AbstractAnalyticsIT {
         assertThat(current.path("trainedAt").asString()).isEqualTo("2090-03-04T15:00:00Z");
         assertThat(current.path("weeksUsed").asInt()).isEqualTo(156);
         assertThat(current.path("backtestWeeks").asInt()).isEqualTo(8);
-        assertThat(current.path("wape").asDouble()).as("the error of the fictitious data").isCloseTo(0.1595, within(0.0001));
-        assertThat(current.path("mape").asDouble()).isCloseTo(0.4041, within(0.0001));
+        assertThat(current.path("wape").asDouble()).as("the error of the fictitious data").isCloseTo(0.2028, within(0.0001));
+        assertThat(current.path("mape").asDouble()).isCloseTo(0.4563, within(0.0001));
         assertThat(current.path("mapeSkippedWeeks").asInt()).isEqualTo(74);
-        assertThat(current.path("intervalCoverage").asDouble()).isCloseTo(0.7813, within(0.0001));
+        assertThat(current.path("intervalCoverage").asDouble()).isCloseTo(0.7617, within(0.0001));
         assertThat(current.path("series")).hasSize(32);
         assertMembers(current.path("series").get(0), schemas, "ModelSeries");
         assertThat(current.path("series").get(0).path("bloodType").asString()).isEqualTo("O_NEG");
