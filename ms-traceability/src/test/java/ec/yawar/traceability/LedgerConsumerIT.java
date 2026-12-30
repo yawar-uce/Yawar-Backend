@@ -50,14 +50,14 @@ class LedgerConsumerIT extends AbstractTraceabilityIT {
         topology.forEach(d -> d.getDeclarablesByType(Binding.class).stream()
                 .filter(b -> b.getDestination().equals(QUEUE)).forEach(b -> bound.add(b.getRoutingKey())));
 
-        assertThat(bound).isEqualTo(documented).hasSize(6);
+        assertThat(bound).isEqualTo(documented).hasSize(7).contains("campaigns.#");
         assertThat(admin.getQueueInfo(QUEUE + ".retry")).isNotNull();
         assertThat(admin.getQueueInfo(DLQ)).isNotNull();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"donors.donor.registered", "appointments.donation.recorded", "inventory.unit.registered",
-            "coldchain.excursion.closed", "distribution.request.created", "notifications.notification.sent",
+            "coldchain.excursion.closed", "distribution.request.created", "notifications.notification.sent", "campaigns.campaign.closed",
             "inventory.something.nobody.knows"})
     void everyEventOfTheExchangeIsKeptAlsoOfAnUnknownType(String type) {
         Envelope sent = publish(type, UUID.randomUUID().toString(), 7, "{\"b\":1,\"a\":[true]}");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every service that runs in a compose profile of its own next to the platform must be tested by the CI, not only built
-# (YAW-383, YAW-392). For each one: it is a module that `unit` and `functional` select when it changes, `contracts` lints its
+# (YAW-383, YAW-392, YAW-412). For each one: it is a module that `unit` and `functional` select when it changes, `contracts` lints its
 # files, the parts of a promotion to production test it, and the job `records` of ci.yml builds it, starts it, makes its
 # absence a failure and runs its end-to-end classes and its k6 script.
 set -euo pipefail
@@ -51,6 +51,11 @@ service() { # <module> <profile> <prefix of its E2E classes>
 service ms-traceability traceability Traceability
 service ms-notifications notifications Notifications
 ok "ms-notifications: the job starts Mailpit, where its mails end" has mailpit "$tmp/job"
+service ms-campaigns campaigns Campaigns
+ok "ms-campaigns: the job pulls MongoDB, where its campaigns are" grep -qE 'pull --quiet .*\bmongodb\b' "$tmp/job"
+ok "ms-campaigns: the job starts MongoDB with the service" grep -qE '^ +([a-z-]+ )*mongodb ([a-z-]+ )*ms-campaigns$' "$tmp/job"
+ok "yawar-platform-mongo: a part of the promotion to production runs its unit and functional tests" \
+  unit_and_functional yawar-platform-mongo
 
 if [ "$failures" -gt 0 ]; then echo "$failures failed"; exit 1; fi
 echo "all passed"

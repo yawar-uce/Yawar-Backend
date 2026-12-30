@@ -113,6 +113,23 @@ channels:
     messages:
       DomainEvent:
         $ref: '#/components/messages/DomainEvent'
+  campaigns:
+    address: 'campaigns.#'
+    description: >-
+      Every event of ms-campaigns (`campaigns.campaign.<fact>`). They name a campaign and its blood type, never a
+      donor, and share no id with an event that names one.
+    servers:
+    - $ref: '#/servers/rabbitmq'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: yawar.events
+          type: topic
+          durable: true
+    messages:
+      DomainEvent:
+        $ref: '#/components/messages/DomainEvent'
 operations:
   recordDonors:
     action: receive
@@ -156,6 +173,13 @@ operations:
       $ref: '#/channels/notifications'
     messages:
     - $ref: '#/channels/notifications/messages/DomainEvent'
+  recordCampaigns:
+    action: receive
+    summary: Record the events of ms-campaigns (queue traceability.events)
+    channel:
+      $ref: '#/channels/campaigns'
+    messages:
+    - $ref: '#/channels/campaigns/messages/DomainEvent'
 components:
   messages:
     DomainEvent:

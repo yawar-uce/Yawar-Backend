@@ -8,7 +8,9 @@ the inbox of `yawar-platform`. It publishes nothing. Decisions: [ADR-054](../doc
 - Messages and the exact text of the hash: [`docs/asyncapi/ms-traceability.yaml`](../docs/asyncapi/ms-traceability.yaml).
 
 ## How it works
-1. One queue takes the events from `yawar.events`. `userId` is removed from the payload before anything is stored.
+1. One queue takes the events from `yawar.events`: `donors.#`, `appointments.#`, `inventory.#`, `coldchain.#`,
+   `distribution.#`, `notifications.#` and `campaigns.#`. The events of a campaign name its blood type and no donor, and
+   share no id and no `correlationId` with an event that names one (`CampaignLedgerJoinIT`). `userId` is removed from the payload before anything is stored.
 2. The event is added to `event_ledger` with the hash of the row before it. Triggers refuse any change or removal.
 3. In the same transaction, the chains of the units that the event touches are built again from the ledger, so the order of
    arrival does not matter. A link that has not arrived is listed in `missingLinks`.
