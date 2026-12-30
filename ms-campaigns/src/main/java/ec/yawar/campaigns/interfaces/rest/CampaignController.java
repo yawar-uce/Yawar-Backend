@@ -1,6 +1,7 @@
 package ec.yawar.campaigns.interfaces.rest;
 
 import ec.yawar.campaigns.application.CampaignService;
+import ec.yawar.campaigns.application.CampaignService.EditCampaign;
 import ec.yawar.campaigns.application.CampaignService.NewCampaign;
 import ec.yawar.campaigns.application.port.CampaignStore;
 import ec.yawar.campaigns.domain.BloodType;
@@ -16,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -78,6 +80,41 @@ class CampaignController {
     /** The ETag of this API: the strong single form {@code "<version>"} and nothing else. */
     private static String etag(Campaign campaign) {
         return "\"" + campaign.version() + "\"";
+    }
+
+    @PutMapping("/{id}")
+    ResponseEntity<CampaignResponse> edit(@PathVariable UUID id,
+                                          @RequestHeader(value = "If-Match", required = false) String ifMatch,
+                                          @Valid @RequestBody UpdateCampaignRequest request) {
+        return one(campaigns.edit(id, IfMatch.required(ifMatch), new EditCampaign(request.bloodType(),
+                request.pointId(), request.templateId(), request.durationDays())));
+    }
+
+    /** 202: the number arrives later; the campaign is read again to see it. */
+    @PostMapping("/{id}/audience")
+    ResponseEntity<CampaignResponse> recount(@PathVariable UUID id) {
+        Campaign campaign = campaigns.recount(id);
+        return ResponseEntity.accepted().eTag(etag(campaign)).body(CampaignResponse.of(campaign));
+    }
+
+    /** 202: the campaign is ACTIVE now and the invitations go out in the background. */
+    @PostMapping("/{id}/launch")
+    ResponseEntity<CampaignResponse> launch(@PathVariable UUID id,
+                                            @RequestHeader(value = "If-Match", required = false) String ifMatch) {
+        Campaign campaign = campaigns.launch(id, IfMatch.required(ifMatch));
+        return ResponseEntity.accepted().eTag(etag(campaign)).body(CampaignResponse.of(campaign));
+    }
+
+    @PostMapping("/{id}/cancel")
+    ResponseEntity<CampaignResponse> cancel(@PathVariable UUID id,
+                                            @RequestHeader(value = "If-Match", required = false) String ifMatch) {
+        return one(campaigns.cancel(id, IfMatch.required(ifMatch)));
+    }
+
+    @PostMapping("/{id}/close")
+    ResponseEntity<CampaignResponse> close(@PathVariable UUID id,
+                                           @RequestHeader(value = "If-Match", required = false) String ifMatch) {
+        return one(campaigns.close(id, IfMatch.required(ifMatch)));
     }
 
     private static ResponseEntity<CampaignResponse> one(Campaign campaign) {

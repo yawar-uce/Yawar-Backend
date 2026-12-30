@@ -5,7 +5,10 @@ import ec.yawar.campaigns.application.CampaignNotFoundException;
 import ec.yawar.campaigns.application.CampaignService;
 import ec.yawar.campaigns.application.ConcurrentChangeException;
 import ec.yawar.campaigns.application.IdempotencyKeyReusedException;
+import ec.yawar.campaigns.application.StaleCampaignException;
 import ec.yawar.campaigns.application.UnknownTemplateException;
+import ec.yawar.campaigns.domain.CampaignWithoutRecipientsException;
+import ec.yawar.campaigns.domain.InvalidCampaignTransitionException;
 import java.net.URI;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -57,6 +60,29 @@ class ProblemExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(StaleCampaignException.class)
+    ProblemDetail stale(StaleCampaignException e) {
+        return problem(HttpStatus.PRECONDITION_FAILED, "stale-campaign", "La campaña cambió",
+                "La campaña cambió mientras la veías. Vuelve a cargarla e intenta de nuevo.");
+    }
+
+    /** {@code from} and {@code to} are states of the campaign (enum names), not request data. */
+    @ExceptionHandler(InvalidCampaignTransitionException.class)
+    ProblemDetail invalidTransition(InvalidCampaignTransitionException e) {
+        ProblemDetail problem = problem(HttpStatus.CONFLICT, "invalid-campaign-transition",
+                "Cambio de estado no permitido",
+                "La campaña no puede pasar de " + e.from().name() + " a " + e.to().name() + ".");
+        problem.setProperty("from", e.from().name());
+        problem.setProperty("to", e.to().name());
+        return problem;
+    }
+
+    @ExceptionHandler(CampaignWithoutRecipientsException.class)
+    ProblemDetail withoutRecipients(CampaignWithoutRecipientsException e) {
+        return problem(HttpStatus.CONFLICT, "campaign-without-recipients", "Campaña sin destinatarios",
+                "Por ahora no hay donantes a quienes invitar con esta campaña.");
+    }
+
     @ExceptionHandler(UnknownTemplateException.class)
     ProblemDetail unknownTemplate(UnknownTemplateException e) {
         ProblemDetail problem = invalidRequest();
@@ -100,7 +126,7 @@ class ProblemExceptionHandler {
         return problem;
     }
 
-    /** A bad Idempotency-Key (400): the controller built the problem, this renders it. */
+    /** A missing If-Match (428) or a bad Idempotency-Key (400): the controller built the problem, this renders it. */
     @ExceptionHandler(ErrorResponseException.class)
     ResponseEntity<ProblemDetail> errorResponse(ErrorResponseException e) {
         return ResponseEntity.status(e.getStatusCode()).contentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -144,6 +170,13 @@ class ProblemExceptionHandler {
 
     static ProblemDetail invalidRequest() {
         return problem(HttpStatus.BAD_REQUEST, "invalid-request", "Datos no válidos", "Revisa los datos enviados.");
+    }
+
+    /** The 428 of a write without {@code If-Match}. */
+    static ErrorResponseException ifMatchRequired() {
+        ProblemDetail problem = problem(HttpStatus.PRECONDITION_REQUIRED, "if-match-required", "Falta If-Match",
+                "Envía en If-Match la versión que estás editando.");
+        return new ErrorResponseException(HttpStatus.PRECONDITION_REQUIRED, problem, null);
     }
 
     static ErrorResponseException idempotencyKeyRequired() {

@@ -29,7 +29,10 @@ class SecurityConfig {
                         // Campaigns (docs/openapi/ms-campaigns.yaml): the auditor only reads.
                         .requestMatchers(HttpMethod.GET, "/api/v1/campaigns", "/api/v1/campaigns/**")
                         .hasAnyRole("recruitment", "administrator", "auditor")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/campaigns")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/campaigns", "/api/v1/campaigns/*/audience",
+                                "/api/v1/campaigns/*/launch", "/api/v1/campaigns/*/cancel", "/api/v1/campaigns/*/close")
+                        .hasAnyRole("recruitment", "administrator")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/campaigns/*")
                         .hasAnyRole("recruitment", "administrator")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter)))
