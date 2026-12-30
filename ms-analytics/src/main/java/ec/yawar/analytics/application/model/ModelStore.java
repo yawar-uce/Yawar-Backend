@@ -3,6 +3,7 @@ package ec.yawar.analytics.application.model;
 import ec.yawar.analytics.domain.indicators.Dataset;
 import ec.yawar.analytics.domain.model.CurrentForecast;
 import ec.yawar.analytics.domain.model.ModelVersion;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,6 +21,12 @@ public interface ModelStore {
 
     /** The highest version number of the dataset; 0 before the first. */
     int lastVersion(Dataset dataset);
+
+    /** The versions of the dataset, the newest first: {@code limit} of them after skipping {@code offset}. */
+    List<ModelVersion> versions(Dataset dataset, long offset, int limit);
+
+    /** How many versions the dataset has. */
+    long count(Dataset dataset);
 
     /** Writes a version; writing it again with another status is how its status changes. */
     void save(ModelVersion version);

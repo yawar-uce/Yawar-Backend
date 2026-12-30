@@ -70,6 +70,21 @@ public class ClickHouseModelStore implements ModelStore, RunStore {
     }
 
     @Override
+    public List<ModelVersion> versions(Dataset dataset, long offset, int limit) {
+        return ask(() -> clickHouse.query(VERSION_COLUMNS
+                + "WHERE dataset = {dataset:String} ORDER BY version DESC LIMIT {limit:UInt32} OFFSET {offset:UInt64}",
+                Map.of("dataset", dataset.name(), "limit", String.valueOf(limit), "offset",
+                        String.valueOf(offset)))).stream().map(this::version).toList();
+    }
+
+    @Override
+    public long count(Dataset dataset) {
+        return ask(() -> clickHouse.query(
+                "SELECT count() AS versions FROM model_versions FINAL WHERE dataset = {dataset:String}",
+                Map.of("dataset", dataset.name()))).getFirst().get("versions").asLong();
+    }
+
+    @Override
     public void save(ModelVersion version) {
         ObjectNode row = mapper.createObjectNode();
         row.put("dataset", version.dataset().name());
