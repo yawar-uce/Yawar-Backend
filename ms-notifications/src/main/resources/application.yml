@@ -3,6 +3,9 @@
 server:
   port: ${NOTIFICATIONS_PORT:8086}
   shutdown: graceful
+  # The address of a request is the one the API Gateway forwards (X-Forwarded-For, read from the end and only
+  # through private addresses): the public request to stop the invitations is limited by address.
+  forward-headers-strategy: native
 
 spring:
   application:
@@ -160,6 +163,8 @@ yawar:
       retention-period: ${NOTIFICATIONS_LOOKBACK_RETENTION_PERIOD:}    # e.g. P30D; no default on purpose
       key: ${NOTIFICATIONS_LOOKBACK_KEY:}                              # never the one of contact.key
       purge-interval: 1h
+    invitations:
+      purge-interval: 1h                      # removes the codes to stop the invitations that expired (90 days)
     real-time:
       sweep-interval: 1s                      # looks for expired tokens, silent clients and pings that are due
     reminders:

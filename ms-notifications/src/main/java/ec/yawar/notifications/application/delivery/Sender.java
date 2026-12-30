@@ -48,7 +48,7 @@ public class Sender {
                 return;
             }
             Message message = ready.delivery().message();
-            Outcome outcome = channel.send(ready.address(), message.title(), text(message));
+            Outcome outcome = channel.send(ready.address(), message.title(), text(message), stop(ready));
             deliveries.record(ready, outcome);
             if (outcome.result() == Result.SLOW_DOWN) {
                 pause(channel.channel(), outcome);
@@ -59,6 +59,12 @@ public class Sender {
 
     private void pause(Channel channel, Outcome outcome) {
         rate.pause(channel, outcome.retryAfter() == null ? DEFAULT_PAUSE : outcome.retryAfter());
+    }
+
+    /** The page of the web app reads the code after the #, which no server ever receives. */
+    private Stop stop(Ready ready) {
+        String code = ready.stopCode();
+        return code == null ? null : new Stop(code, webUrl + "/unsubscribe#" + code);
     }
 
     private String text(Message message) {

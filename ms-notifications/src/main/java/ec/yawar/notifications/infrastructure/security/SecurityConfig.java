@@ -50,6 +50,8 @@ class SecurityConfig {
                         .hasRole("administrator")
                         .requestMatchers(HttpMethod.POST, "/api/v1/notifications/contact-requests")
                         .hasRole("administrator")
+                        // Who stops the invitations from an email does not sign in: the code of the link is the proof.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/notifications/campaigns/unsubscribe").permitAll()
                         // The handshake carries no token; the first frame does, and nothing is sent before it.
                         .requestMatchers(HttpMethod.GET, "/ws").permitAll()
                         .anyRequest().denyAll())

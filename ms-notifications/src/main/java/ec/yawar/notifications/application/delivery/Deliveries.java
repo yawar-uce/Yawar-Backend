@@ -1,6 +1,7 @@
 package ec.yawar.notifications.application.delivery;
 
 import ec.yawar.notifications.application.contact.ContactStore;
+import ec.yawar.notifications.application.contact.InvitationStop;
 import ec.yawar.notifications.application.contact.OptOutStore;
 import ec.yawar.notifications.application.invitation.InvitationOutcome;
 import ec.yawar.notifications.application.invitation.InvitationOutcomes;
@@ -48,25 +49,31 @@ public class Deliveries implements DonorData {
     private final RecipientStore recipients;
     private final ContactStore contacts;
     private final OptOutStore optOuts;
+    private final InvitationStop stop;
     private final RetainedContacts retained;
     private final DeliveryEvents events;
     private final InvitationOutcomes invitations;
     private final Clock clock;
 
     Deliveries(DeliveryStore store, RecipientStore recipients, ContactStore contacts, OptOutStore optOuts,
-            RetainedContacts retained, DeliveryEvents events, InvitationOutcomes invitations, Clock clock) {
+            InvitationStop stop, RetainedContacts retained, DeliveryEvents events, InvitationOutcomes invitations,
+            Clock clock) {
         this.store = store;
         this.recipients = recipients;
         this.contacts = contacts;
         this.optOuts = optOuts;
+        this.stop = stop;
         this.retained = retained;
         this.events = events;
         this.invitations = invitations;
         this.clock = clock;
     }
 
-    /** @param address null when the donor has none for that channel any more */
-    record Ready(Delivery delivery, String address) {
+    /**
+     * @param address  null when the donor has none for that channel any more
+     * @param stopCode the code that stops the invitations of campaigns, new for this try; null when it is not one
+     */
+    record Ready(Delivery delivery, String address, String stopCode) {
     }
 
     /**
@@ -118,7 +125,9 @@ public class Deliveries implements DonorData {
             Recipient donor = recipients.find(delivery.donorId());
             Optional<Contact> contact = contact(donor, delivery.message().kind());
             if (contact.isPresent()) {
-                return Optional.of(new Ready(delivery, address(contact.get(), channel)));
+                String address = address(contact.get(), channel);
+                return Optional.of(new Ready(delivery, address, address != null && isInvitation(delivery)
+                        ? stop.newCode(delivery.donorId()) : null));
             }
             store.cancel(delivery.id());
             if (isInvitation(delivery)) {

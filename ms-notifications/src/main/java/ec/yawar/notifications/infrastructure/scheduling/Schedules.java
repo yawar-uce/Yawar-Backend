@@ -1,6 +1,7 @@
 package ec.yawar.notifications.infrastructure.scheduling;
 
 import ec.yawar.notifications.application.appointment.Reminders;
+import ec.yawar.notifications.application.contact.InvitationStop;
 import ec.yawar.notifications.application.delivery.Sender;
 import ec.yawar.notifications.application.request.RetainedContacts;
 import org.slf4j.Logger;
@@ -19,11 +20,13 @@ class Schedules {
     private final Sender sender;
     private final Reminders reminders;
     private final RetainedContacts retained;
+    private final InvitationStop stop;
 
-    Schedules(Sender sender, Reminders reminders, RetainedContacts retained) {
+    Schedules(Sender sender, Reminders reminders, RetainedContacts retained, InvitationStop stop) {
         this.sender = sender;
         this.reminders = reminders;
         this.retained = retained;
+        this.stop = stop;
     }
 
     @Scheduled(initialDelayString = "${yawar.notifications.sending.interval}",
@@ -42,6 +45,12 @@ class Schedules {
             fixedDelayString = "${yawar.notifications.lookback.purge-interval}")
     void purge() {
         attempt("retention", retained::purge);
+    }
+
+    @Scheduled(initialDelayString = "${yawar.notifications.invitations.purge-interval}",
+            fixedDelayString = "${yawar.notifications.invitations.purge-interval}")
+    void forgetStopCodes() {
+        attempt("stop codes", stop::purge);
     }
 
     private static void attempt(String job, Runnable work) {
