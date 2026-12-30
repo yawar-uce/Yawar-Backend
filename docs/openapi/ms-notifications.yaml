@@ -649,9 +649,10 @@ components:
       type: string
       description: >-
         What the message is about, to choose an icon. For donors: APPOINTMENT_BOOKED, APPOINTMENT_RESCHEDULED,
-        APPOINTMENT_REMINDER, APPOINTMENT_CANCELLED (the point closed), DONATION_THANKS, CAN_DONATE_AGAIN and
-        CONTACT_BLOOD_BANK. For staff: STOCK_CRITICAL and REQUEST_FAILED. For hospitals: the REQUEST_ ones. New values
-        may be added
+        APPOINTMENT_REMINDER, APPOINTMENT_CANCELLED (the point closed), DONATION_THANKS, CAN_DONATE_AGAIN,
+        CONTACT_BLOOD_BANK and CAMPAIGN_INVITATION (an invitation to donate; its link is where a donor books). For
+        staff: STOCK_CRITICAL and REQUEST_FAILED. For hospitals: the REQUEST_ ones. New values may be added. In the
+        delivery log a CAMPAIGN_INVITATION never has a `donorId` and is not found by donor
       enum:
         - APPOINTMENT_BOOKED
         - APPOINTMENT_RESCHEDULED
@@ -660,6 +661,7 @@ components:
         - DONATION_THANKS
         - CAN_DONATE_AGAIN
         - CONTACT_BLOOD_BANK
+        - CAMPAIGN_INVITATION
         - STOCK_CRITICAL
         - REQUEST_RESERVED
         - REQUEST_DISPATCHED
@@ -854,7 +856,9 @@ components:
         donorId:
           type: [string, "null"]
           format: uuid
-          description: Pseudonymous id of the donor; null after the account was deleted
+          description: >-
+            Pseudonymous id of the donor; null after the account was deleted, and always for an invitation of a
+            campaign
         kind:
           $ref: "#/components/schemas/NotificationKind"
         channel:

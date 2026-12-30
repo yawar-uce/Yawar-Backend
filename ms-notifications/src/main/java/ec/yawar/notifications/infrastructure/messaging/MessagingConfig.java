@@ -23,6 +23,11 @@ class MessagingConfig {
     }
 
     @Bean
+    Declarables commandQueues() {
+        return ConsumerTopology.commands(InvitationCommandsConsumer.QUEUE, InvitationCommandsConsumer.SEND_INVITATION);
+    }
+
+    @Bean
     Declarables staffQueues() {
         return ConsumerTopology.events(StaffEventsConsumer.QUEUE, Stream.concat(
                 Stream.of(StaffEventsConsumer.STOCK_CRITICAL), StaffEventsConsumer.REQUESTS.keySet().stream().sorted())

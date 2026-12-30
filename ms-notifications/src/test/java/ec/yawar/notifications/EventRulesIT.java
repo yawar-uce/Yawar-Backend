@@ -72,7 +72,8 @@ class EventRulesIT extends ApiIT {
         send(event);
         send(event);
         send(event);
-        handled(BOOKED, 0, booked(donor().id(), ""));
+        // Of another appointment: the contexts of other tests read the same queue, so this one can be handled first.
+        handled(BOOKED, 0, booked(donor().id(), "").replace(appointment.toString(), UUID.randomUUID().toString()));
 
         only("donor:" + donor.id());
     }

@@ -19,6 +19,7 @@ public final class Texts {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM 'de' yyyy", SPANISH);
     private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("HH:mm", SPANISH);
     private static final String APPOINTMENTS = "/donor/appointments";
+    private static final String POINTS = "/donor/points";
 
     private Texts() {
     }
@@ -60,6 +61,14 @@ public final class Texts {
     public static Message canDonateAgain() {
         return new Message(Kind.CAN_DONATE_AGAIN, "Ya puedes volver a donar",
                 "Ya pasó el tiempo de espera desde tu última donación. Reserva una cita cuando quieras.", APPOINTMENTS);
+    }
+
+    /**
+     * An invitation of a campaign. The text is the one of a template of ms-campaigns, as it came: it names no blood
+     * type and no campaign. The link is where a donor books.
+     */
+    public static Message invitation(String subject, String body) {
+        return new Message(Kind.CAMPAIGN_INVITATION, subject, body, POINTS);
     }
 
     /** @param step one of the REQUEST_ kinds */
