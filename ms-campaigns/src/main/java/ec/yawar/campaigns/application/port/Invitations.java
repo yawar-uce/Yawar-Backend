@@ -29,4 +29,7 @@ public interface Invitations {
     void add(Page page, List<Invitation> invitations);
 
     Progress progress(UUID launchId);
+
+    /** Takes the key of a donor out of every invitation: they still count, and belong to nobody. */
+    void forgetDonor(String donorKey);
 }

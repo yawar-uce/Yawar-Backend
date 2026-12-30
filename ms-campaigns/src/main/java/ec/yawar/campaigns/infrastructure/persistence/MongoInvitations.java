@@ -14,6 +14,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -78,6 +79,11 @@ class MongoInvitations implements Invitations, InitializingBean {
             recipients += page.getInteger("recipients");
         }
         return new Progress(seen, expected, recipients);
+    }
+
+    @Override
+    public void forgetDonor(String donorKey) {
+        mongo.updateMulti(query(where("donorKey").is(donorKey)), new Update().unset("donorKey"), COLLECTION);
     }
 
     private static String pageId(UUID launchId, int page) {

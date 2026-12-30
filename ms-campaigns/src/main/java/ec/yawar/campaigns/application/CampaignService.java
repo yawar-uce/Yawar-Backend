@@ -3,6 +3,7 @@ package ec.yawar.campaigns.application;
 import ec.yawar.campaigns.application.port.CampaignResults;
 import ec.yawar.campaigns.application.port.CampaignStore;
 import ec.yawar.campaigns.application.port.IdempotencyKeys;
+import ec.yawar.campaigns.application.port.InvitationCommands;
 import ec.yawar.campaigns.application.port.UnitOfWork;
 import ec.yawar.campaigns.domain.BloodType;
 import ec.yawar.campaigns.domain.Campaign;
@@ -12,6 +13,7 @@ import ec.yawar.campaigns.domain.CampaignTemplate;
 import ec.yawar.campaigns.domain.CampaignTemplates;
 import ec.yawar.campaigns.domain.CloseReason;
 import ec.yawar.platform.outbox.Outbox;
+import ec.yawar.platform.support.SafeErrors;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -19,26 +21,32 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /** What staff does with the campaigns. Every change and its messages are stored in one transaction. */
 @Service
 public class CampaignService {
 
+    private static final Logger log = LoggerFactory.getLogger(CampaignService.class);
+
     private final CampaignStore store;
     private final IdempotencyKeys keys;
     private final Outbox outbox;
     private final UnitOfWork work;
     private final CampaignResults results;
+    private final InvitationCommands commands;
     private final Clock clock;
 
     CampaignService(CampaignStore store, IdempotencyKeys keys, Outbox outbox, UnitOfWork work,
-                    CampaignResults results, Clock clock) {
+                    CampaignResults results, InvitationCommands commands, Clock clock) {
         this.store = store;
         this.keys = keys;
         this.outbox = outbox;
         this.work = work;
         this.results = results;
+        this.commands = commands;
         this.clock = clock;
     }
 
@@ -132,12 +140,27 @@ public class CampaignService {
         return work.run(() -> CampaignLaunch.start(current(id, expectedVersion), now(), store, outbox));
     }
 
+    /**
+     * Cancels a campaign that has not ended. If it was launched, the invitations that have not left are stopped once
+     * the cancellation is stored; the ones that left are not taken back.
+     */
     public Campaign cancel(UUID id, OptionalLong expectedVersion) {
-        return work.run(() -> {
-            Campaign cancelled = current(id, expectedVersion).cancel(now());
-            store.update(cancelled);
-            return cancelled;
+        Campaign cancelled = work.run(() -> {
+            Campaign campaign = current(id, expectedVersion).cancel(now());
+            store.update(campaign);
+            return campaign;
         });
+        if (cancelled.launchedAt() != null) {
+            try {
+                int stopped = commands.withdraw(cancelled.id(), cancelled.audience().requestId(), now());
+                log.info("Campaign {} cancelled: {} invitation(s) stopped before they left", cancelled.id(), stopped);
+            } catch (RuntimeException e) {
+                // The campaign is cancelled whatever happens here; stopping its invitations can be repeated.
+                log.warn("Campaign {} cancelled, but its waiting invitations were not stopped: {}", cancelled.id(),
+                        SafeErrors.describe(e));
+            }
+        }
+        return cancelled;
     }
 
     /** Closes an ACTIVE campaign by hand and publishes it with its totals of that moment. */
