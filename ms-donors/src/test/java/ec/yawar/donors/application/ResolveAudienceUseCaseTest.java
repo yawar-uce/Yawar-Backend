@@ -122,7 +122,10 @@ class ResolveAudienceUseCaseTest {
         });
         assertThat(pages.stream().flatMap(p -> p.donorIds().stream()).toList())
                 .containsExactlyElementsOf(candidates.donors);
-        assertThat(written).allSatisfy(m -> assertThat(m.causationId()).isEqualTo(COMMAND.toString()));
+        // A page holds donor ids: it names no cause, so nothing ties it to the launch that asked (the privacy rule of
+        // docs/asyncapi/ms-campaigns.yaml). Its version is the page number plus 1.
+        assertThat(written).allSatisfy(m -> assertThat(m.causationId()).isNull());
+        assertThat(written).extracting(m -> m.aggregateVersion()).containsExactly(1L, 2L, 3L);
     }
 
     @Test

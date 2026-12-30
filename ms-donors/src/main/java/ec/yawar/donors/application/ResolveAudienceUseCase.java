@@ -59,7 +59,7 @@ public class ResolveAudienceUseCase {
     }
 
     /**
-     * @param commandId id of the command, the cause of every answer
+     * @param commandId id of the command, named as the cause of a count (never of a page with donor ids)
      * @param pointId   preferred point of the donors, or {@code null} for every point
      */
     @Transactional
@@ -76,17 +76,19 @@ public class ResolveAudienceUseCase {
         } while (read.more());
 
         if (mode == Mode.COUNT) {
-            answer(commandId, audienceId, new Counted(audienceId, mode, total));
+            // A number names nobody: it says which command it answers.
+            outbox.append(OutboxMessage.command(ANSWER, "audience", audienceId.toString(), 1,
+                    new Counted(audienceId, mode, total)).withCausationId(commandId.toString()));
             return new Outcome(total, 1, unreadable);
         }
-        return new Outcome(total, answerInPages(commandId, audienceId, type, pointId, total), unreadable);
+        return new Outcome(total, answerInPages(audienceId, type, pointId, total), unreadable);
     }
 
     /**
      * Reads the donors a second time and writes a page whenever {@value #IDS_PER_PAGE} ids are waiting, so at most one
      * page read and one page to answer are in memory. Every page needs the total, which is why the count comes first.
      */
-    private int answerInPages(UUID commandId, UUID audienceId, BloodType type, UUID pointId, long total) {
+    private int answerInPages(UUID audienceId, BloodType type, UUID pointId, long total) {
         int pages = (int) Math.max(1, (total + IDS_PER_PAGE - 1) / IDS_PER_PAGE);
         List<UUID> waiting = new ArrayList<>(IDS_PER_PAGE);
         int page = 0;
@@ -103,8 +105,7 @@ public class ResolveAudienceUseCase {
                     throw new AudienceChangedException();
                 }
                 if (waiting.size() == IDS_PER_PAGE) {
-                    answer(commandId, audienceId, new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages,
-                            List.copyOf(waiting)));
+                    page(new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages, List.copyOf(waiting)));
                     waiting.clear();
                 }
             }
@@ -114,15 +115,18 @@ public class ResolveAudienceUseCase {
             throw new AudienceChangedException();
         }
         if (!waiting.isEmpty() || total == 0) {
-            answer(commandId, audienceId, new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages,
-                    List.copyOf(waiting)));
+            page(new PageOfDonors(audienceId, Mode.LAUNCH, total, page++, pages, List.copyOf(waiting)));
         }
         return page;
     }
 
-    private void answer(UUID commandId, UUID audienceId, Object payload) {
-        outbox.append(OutboxMessage.command(ANSWER, "audience", audienceId.toString(), 1, payload)
-                .withCausationId(commandId.toString()));
+    /**
+     * A page holds donor ids, so it names no cause: nothing in its envelope may tie those donors to the launch that
+     * asked, and through it to a blood type (the privacy rule of docs/asyncapi/ms-campaigns.yaml). The caller gives the
+     * pages a correlation id of their own for the same reason. The version of the envelope is the page number plus 1.
+     */
+    private void page(PageOfDonors page) {
+        outbox.append(OutboxMessage.command(ANSWER, "audience", page.audienceId().toString(), page.page() + 1, page));
     }
 
     /** The donors changed between the count and the pages of a launch: nothing was answered, the command is retried. */
