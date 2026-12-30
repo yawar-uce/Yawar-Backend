@@ -492,7 +492,7 @@ components:
       name: AudienceResolved
       title: Audience resolved
       summary: The number of donors and, at the launch, one page of their ids. Never the blood type.
-      x-status: planned
+      x-status: implemented
       contentType: application/json
       payload:
         allOf:

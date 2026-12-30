@@ -11,6 +11,7 @@ database `donors_db` (PostgreSQL). `GET /donors/me` (HU-01), `PUT /donors/me` (H
 | Endpoints | `GET /api/v1/donors/me` · `PUT /api/v1/donors/me` (If-Match) · `POST /api/v1/donors/me/consents` · `GET /api/v1/donors/me/export` · `DELETE /api/v1/donors/me` (ADR-047) |
 | Publishes | DonorRegistered, ProfileCompleted, EligibilityChanged, ConsentRevoked (outbox). PersonalDataAccessed is documented but not published yet: no endpoint lets staff read a donor's personal data (ADR-047, ADR-048) |
 | Consumes | DonationRecorded (inbox, `BaseConsumer`) |
+| Answers | the command `donors.resolve-audience` of ms-campaigns (queue `donors.commands`) with `campaigns.audience-resolved`: how many donors of a blood type may be invited, or their ids in pages of 200. The type is decrypted in memory and never leaves the service; the outbox rows with ids are deleted 30 minutes after their publication (`yawar.donors.audience.*`); rows that cannot be decrypted are counted in the metric `yawar.donors.audience.unreadable` |
 
 ## `GET /api/v1/donors/me` (HU-01)
 Returns the caller's donor profile (role `donor`; the profile is found by the token's `sub`, never by an id in the
