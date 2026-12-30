@@ -17,9 +17,11 @@ info:
       twice counts once (by `eventId`).
     - **Allowed fields.** For each event type there is a list of the payload members that may be stored; anything else
       is dropped. `donorId` and `userId` are in no list. An event of an unknown type is stored with its envelope only,
-      without payload.
-    - **Failures.** A message that is not a Yawar envelope goes alone to the dead letter queue; the rest of its batch
-      goes on. While the database is down nothing is acknowledged and the messages wait in the queue.
+      without payload. Of the envelope, `causationId` and `traceparent` are not stored, and neither is the
+      `aggregateId` of a `donors.*` event, which is the donor id.
+    - **Failures.** A message that is not a Yawar envelope, or that is dated outside 1970–2199, goes alone to the dead
+      letter queue with the reason in the header `x-yawar-error`; the rest of its batch goes on. While the database
+      is down nothing is acknowledged and the messages wait in the queue; no attempt is counted.
 
     **What it publishes** (topic exchange `yawar.events`): `analytics.forecast.updated` when a new model version
     becomes the current one, and `analytics.shortage.predicted` when the forecast demand of next week is higher than the
