@@ -35,7 +35,9 @@ info:
     `method` says how it was computed: HOLT_WINTERS (two years of weeks or more), HOLT, or MOVING_AVERAGE (the baseline,
     and the only one with fewer than 12 weeks: then `shortHistory` is true). With fewer than 4 weeks there is no number:
     `status` is INSUFFICIENT_DATA and `weeks` is empty. The errors come from a backtest over the last 8 weeks: `wape`
-    always, and `mape` without the weeks of zero demand (`mapeSkippedWeeks` says how many were skipped).
+    always, and `mape` without the weeks of zero demand (`mapeSkippedWeeks` says how many were skipped). Each forecast
+    also brings `history` (the last real weeks, to draw before the forecast) and `baseline` (the errors the moving
+    average had over the same backtest weeks, to compare).
 
     **Models.** A training produces a version. It replaces the current one only when its error (`wape`) is lower over
     the same weeks; otherwise it is stored as REJECTED and the current one stays. Training is asked with `POST
@@ -52,6 +54,21 @@ info:
     `training-run-not-found` (404); `idempotency-key-reused` (422) and `analytics-unavailable` (503, with `Retry-After`:
     the analytical database does not answer; never zeros in its place). Any operation can also answer 404 `not-found`
     (no such path), 405 `method-not-allowed`, 415 `unsupported-media-type` and 500 `internal-error`.
+
+    | Code | Status | `title` | `detail` |
+    |---|---|---|---|
+    | `invalid-request` | 400 | Datos no válidos | Revisa los datos enviados. |
+    | `invalid-request` + `date-range-inverted` | 400 | Datos no válidos | La fecha final no puede ser anterior a la inicial. |
+    | `invalid-request` + `date-range-too-long` | 400 | Datos no válidos | El período no puede pasar de 366 días. |
+    | `idempotency-key-required` | 400 | Falta Idempotency-Key | Envía en Idempotency-Key una clave única para esta solicitud. |
+    | `idempotency-key-invalid` | 400 | Idempotency-Key no válida | La clave debe tener de 8 a 64 letras, dígitos o los signos . _ : - |
+    | `training-run-not-found` | 404 | Entrenamiento no encontrado | No encontramos ese entrenamiento. |
+    | `not-found` | 404 | No encontrado | La dirección solicitada no existe. |
+    | `method-not-allowed` | 405 | Método no permitido | Esa operación no existe para esta dirección. |
+    | `unsupported-media-type` | 415 | Formato no admitido | Envía el cuerpo de la solicitud como application/json. |
+    | `idempotency-key-reused` | 422 | Clave de idempotencia ya usada | Esa clave ya se usó para una solicitud con otros datos. |
+    | `internal-error` | 500 | Error interno | Ocurrió un error inesperado. Inténtalo de nuevo más tarde. |
+    | `analytics-unavailable` | 503 | Indicadores no disponibles | No pudimos consultar los indicadores. Intenta de nuevo en unos segundos. |
 
     Errors produced by the API Gateway itself, before a request reaches this service, have no error code of this list:
     decide by status (401 without a valid token, 403 without the role, 429 over the rate limit, 503 when the service is
@@ -246,6 +263,15 @@ paths:
                     mapeSkippedWeeks: 0
                     wape: 0.13
                     intervalCoverage: 0.75
+                    history:
+                      - weekStart: "2027-01-04"
+                        units: 38
+                      - weekStart: "2027-01-11"
+                        units: 44
+                    baseline:
+                      wape: 0.21
+                      mape: 0.23
+                      mapeSkippedWeeks: 0
                   - bloodType: AB_NEG
                     component: PLATELETS
                     status: INSUFFICIENT_DATA
@@ -257,6 +283,12 @@ paths:
                     mapeSkippedWeeks: 0
                     wape: null
                     intervalCoverage: null
+                    history:
+                      - weekStart: "2027-01-04"
+                        units: 0
+                      - weekStart: "2027-01-11"
+                        units: 1
+                    baseline: null
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -377,6 +409,29 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+              examples:
+                idempotencyKeyRequired:
+                  value:
+                    type: https://yawar.ec/problems/idempotency-key-required
+                    title: Falta Idempotency-Key
+                    status: 400
+                    detail: Envía en Idempotency-Key una clave única para esta solicitud.
+                    instance: /api/v1/analytics/models/train
+                idempotencyKeyInvalid:
+                  value:
+                    type: https://yawar.ec/problems/idempotency-key-invalid
+                    title: Idempotency-Key no válida
+                    status: 400
+                    detail: "La clave debe tener de 8 a 64 letras, dígitos o los signos . _ : -"
+                    instance: /api/v1/analytics/models/train
+                invalidRequest:
+                  value:
+                    type: https://yawar.ec/problems/invalid-request
+                    title: Datos no válidos
+                    status: 400
+                    detail: Revisa los datos enviados.
+                    instance: /api/v1/analytics/models/train
+                    fields: [dataset]
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -387,6 +442,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+              example:
+                type: https://yawar.ec/problems/idempotency-key-reused
+                title: Clave de idempotencia ya usada
+                status: 422
+                detail: Esa clave ya se usó para una solicitud con otros datos.
+                instance: /api/v1/analytics/models/train
         "503":
           $ref: "#/components/responses/Unavailable"
   /api/v1/analytics/models/runs/{id}:
@@ -578,14 +639,33 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
-          example:
-            type: https://yawar.ec/problems/invalid-request
-            title: Datos no válidos
-            status: 400
-            detail: El período no puede pasar de 366 días.
-            instance: /api/v1/analytics/dashboard
-            fields: [from, to]
-            code: date-range-too-long
+          examples:
+            dateRangeTooLong:
+              value:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: El período no puede pasar de 366 días.
+                instance: /api/v1/analytics/dashboard
+                fields: [from, to]
+                code: date-range-too-long
+            dateRangeInverted:
+              value:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: La fecha final no puede ser anterior a la inicial.
+                instance: /api/v1/analytics/dashboard
+                fields: [from, to]
+                code: date-range-inverted
+            otherField:
+              value:
+                type: https://yawar.ec/problems/invalid-request
+                title: Datos no válidos
+                status: 400
+                detail: Revisa los datos enviados.
+                instance: /api/v1/analytics/forecasts
+                fields: [bloodType]
     Unauthorized:
       description: >-
         Missing, expired or invalid token. Through the API Gateway the body is the one of the gateway; the service
@@ -979,6 +1059,38 @@ components:
           type: [number, "null"]
           format: double
           description: Fraction of the backtest weeks whose real demand fell inside the 80 % interval
+        history:
+          type: array
+          description: >-
+            What really happened in the last weeks the model was trained with, the oldest first, 26 at most, to draw
+            before `weeks`. A week without demand is there with 0. Empty when the series has no history
+          maxItems: 26
+          items:
+            $ref: "#/components/schemas/WeekUnits"
+        baseline:
+          oneOf:
+            - $ref: "#/components/schemas/BaselineErrors"
+            - type: "null"
+          description: >-
+            Errors of the moving average over the same backtest weeks, to compare with `mape` and `wape`. Null when
+            `method` is MOVING_AVERAGE (they are the same figures) or there is no backtest
+    BaselineErrors:
+      type: object
+      description: Errors of the moving average (the baseline) over the backtest weeks of a series
+      required: [wape, mape, mapeSkippedWeeks]
+      properties:
+        wape:
+          type: [number, "null"]
+          format: double
+          description: As `Forecast.wape`
+        mape:
+          type: [number, "null"]
+          format: double
+          description: As `Forecast.mape`; null when every week was skipped
+        mapeSkippedWeeks:
+          type: integer
+          format: int32
+          minimum: 0
     ForecastWeek:
       type: object
       required: [weekStart, demand, low, high]
