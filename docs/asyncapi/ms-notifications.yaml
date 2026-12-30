@@ -40,10 +40,14 @@ info:
     **Events.** On RabbitMQ (topic exchange `yawar.events`, transactional outbox, at least once) the service tells how each
     message that left the app ended. Identifiers, channel and template only: never the address, the chat or the text.
 
-    It follows the events of the other services in three queues, each with its retry queue and its dead letter queue. The
-    command `notifications.send-invitation` of `yawar.commands` (queue `notifications.commands`) and its answer
-    `campaigns.invitation-outcome` belong to the campaigns of ms-campaigns: their contract is in
-    `docs/asyncapi/ms-campaigns.yaml`, and they do not exist in this service yet.
+    It follows the events of the other services in three queues, each with its retry queue and its dead letter queue.
+
+    **Invitations of campaigns.** The service also takes the command `notifications.send-invitation` of
+    `yawar.commands` (queue `notifications.commands`, with its retry queue and its dead letter queue) and answers each
+    one, once, with the command `campaigns.invitation-outcome`: `SENT`, `FAILED`, `SKIPPED_CONSENT` or
+    `SKIPPED_OPT_OUT`, in the conversation of the command and with its id as the cause. Both belong to the campaigns
+    of ms-campaigns and their contract is in `docs/asyncapi/ms-campaigns.yaml`. The answer has no donor, and an
+    invitation publishes none of the events of this file: together they would say who was invited to which campaign.
 servers:
   rabbitmq:
     host: rabbitmq:5672

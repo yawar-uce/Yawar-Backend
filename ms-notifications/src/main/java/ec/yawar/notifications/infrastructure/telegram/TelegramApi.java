@@ -17,14 +17,22 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The two operations of the Bot API that this service uses. The client is built here and not taken from Spring Boot on
+ * The operations of the Bot API that this service uses. The client is built here and not taken from Spring Boot on
  * purpose: that one records the address of each call in the traces, and here the address holds the token.
  */
 @Component
 class TelegramApi implements TelegramBot {
 
-    /** A text written to the bot in a private chat. */
-    record Update(long id, String chatId, String text) {
+    /**
+     * A text written to the bot in a private chat, or a button pressed there.
+     *
+     * @param press null when it is not a button
+     */
+    record Update(long id, String chatId, String text, Press press) {
+    }
+
+    /** A button under a message of the bot that somebody pressed. */
+    record Press(String id, String data) {
     }
 
     private static final Duration CONNECT = Duration.ofSeconds(2);
@@ -55,12 +63,27 @@ class TelegramApi implements TelegramBot {
     /** The messages from {@code offset} on; asking for an offset makes Telegram forget the ones before it. */
     List<Update> updates(long offset) {
         JsonNode result = call("getUpdates", Map.of("offset", offset, "timeout", properties.pollTimeout().toSeconds(),
-                "allowed_updates", List.of("message")));
+                "allowed_updates", List.of("message", "callback_query")));
         return result.valueStream().map(u -> {
-            boolean mine = "private".equals(u.at("/message/chat/type").asString(""));
-            return new Update(u.path("update_id").asLong(), u.at("/message/chat/id").asString(""),
-                    mine ? u.at("/message/text").asString("") : "");
+            JsonNode pressed = u.path("callback_query");
+            JsonNode message = pressed.isObject() ? pressed.path("message") : u.path("message");
+            boolean mine = "private".equals(message.at("/chat/type").asString(""));
+            return new Update(u.path("update_id").asLong(), message.at("/chat/id").asString(""),
+                    mine && !pressed.isObject() ? message.path("text").asString("") : "",
+                    mine && pressed.isObject() ? new Press(pressed.path("id").asString(""),
+                            pressed.path("data").asString("")) : null);
         }).toList();
+    }
+
+    /** Tells Telegram that the press was heard: until then the button shows that it waits. */
+    void answer(String pressId) {
+        call("answerCallbackQuery", Map.of("callback_query_id", pressId));
+    }
+
+    /** @param data what comes back when the button is pressed; Telegram takes up to 64 bytes */
+    void send(String chatId, String text, String button, String data) {
+        call("sendMessage", Map.of("chat_id", chatId, "text", text, "reply_markup",
+                Map.of("inline_keyboard", List.of(List.of(Map.of("text", button, "callback_data", data))))));
     }
 
     void send(String chatId, String text) {

@@ -6,6 +6,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import ec.yawar.platform.envelope.Envelope;
 import ec.yawar.platform.envelope.EnvelopeCodec;
 import ec.yawar.platform.envelope.Exchanges;
+import ec.yawar.platform.resilience.ExternalCallExecutor;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -81,6 +82,18 @@ public abstract class AbstractNotificationsIT {
     @AfterEach
     void theClockGoesBack() {
         CLOCK.reset();
+    }
+
+    @Autowired ExternalCallExecutor externalCalls;
+
+    /**
+     * The circuits of Telegram and of the mail count the calls of every test that shares this context: the outage
+     * that one test stages must not open them for the next one.
+     */
+    @AfterEach
+    void theCircuitsCloseAgain() {
+        externalCalls.circuitBreaker("telegram").reset();
+        externalCalls.circuitBreaker("smtp").reset();
     }
 
     @MockitoBean protected JwtDecoder jwtDecoder;
